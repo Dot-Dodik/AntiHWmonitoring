@@ -458,20 +458,22 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    body:not([data-role="admin"]) :is(#addHost, [data-edit], #editHost, #inventory button, .admin-only),
+    body[data-role="viewer"] :is(#ack, #undo, #poll, [data-read]) { display: none !important; }
   </style>
 
   <main>
     <article id="login">
-      <h3>RustMon · Operator login</h3>
+      <h3>RustMon · Login</h3>
       <form class="pad" id="signin">
-        <p>Masukkan ADMIN_TOKEN dari file .env lokal.</p>
+        <p>Masukkan token Viewer, Operator, atau Admin.</p>
         <div class="row">
           <input
             id="key"
             type="password"
             autocomplete="off"
             required
-            aria-label="Admin token"
+            aria-label="Token akses"
           /><button class="green">Masuk</button>
         </div>
       </form>
@@ -488,7 +490,7 @@
           Hosts
         </button>
         <button id="inbox" onclick="inbox(true)">Notifikasi</button>
-        <span class="demo">LIVE</span><small id="stamp" class="end"></small
+        <small id="role"></small><span class="demo">LIVE</span><small id="stamp" class="end"></small
         ><button onclick="location.reload()">Keluar</button>
       </header>
       <section id="hostView" hidden>
@@ -694,6 +696,8 @@
             }),
         );
         if (ticket !== seq) return;
+        document.body.dataset.role = r.role || "viewer";
+        $("role").textContent = document.body.dataset.role.toUpperCase();
         $("login").hidden = true;
         $("panel").hidden = false;
         inbox();
@@ -830,7 +834,7 @@
     }
     function ruleForm(c) {
       const match = c.rule_unit === c.unit;
-      return '<details><summary>Aturan ambang · ' + (match ? 'Kustom' : 'Dari agen') +
+      return '<details class="admin-only"><summary>Aturan ambang · ' + (match ? 'Kustom' : 'Dari agen') +
         '</summary><p>WARN lebih besar dari CRIT berarti nilai rendah lebih buruk. Berlaku mulai laporan berikutnya.</p>' +
         '<form id="rule" class="row"><label>WARN ' + esc(c.unit) +
         '<input required type="number" step="any" id="warn" value="' + (match ? c.rule_warn : '') +
@@ -1105,7 +1109,7 @@
         openHostDialog(`<small>Service discovery · ${esc(h.site)} · ${h.mode} · ${h.status}</small><h2>${esc(h.host)}</h2>
  <p>Last report · ${h.last_seen ? new Date(h.last_seen).toLocaleString() : "Belum ada laporan"}</p>
  <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode !== "push" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
- ${active ? '<details><summary>Agent Bakery · Linux / Windows</summary><p>Unduh profil JSON tanpa token. Nama plugin dipisahkan koma.</p><form id="bake"><label>Interval push (detik)<input type="number" required min="5" max="120" id="bakeInterval" value="60"></label><label>Plugin lokal<input id="bakePlugins" placeholder="queue, orders"></label><button class="green">Unduh profil</button></form></details>' : ""}
+ ${active ? '<details class="admin-only"><summary>Agent Bakery · Linux / Windows</summary><p>Unduh profil JSON tanpa token. Nama plugin dipisahkan koma.</p><form id="bake"><label>Interval push (detik)<input type="number" required min="5" max="120" id="bakeInterval" value="60"></label><label>Plugin lokal<input id="bakePlugins" placeholder="queue, orders"></label><button class="green">Unduh profil</button></form></details>' : ""}
  <p class="muted">${active ? "Service tambahan memerlukan persetujuan. Vanished berarti tidak muncul dalam dua laporan lengkap." : "Aktifkan host untuk mengelola service."}</p>
  <div class="scroll"><table><thead><tr><th>Service</th><th>Discovery</th><th>Last value</th><th>Action</th></tr></thead>
  <tbody id="inventory">${services.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${s.lifecycle}</td><td>${measurement(s)}</td><td>${active && s.decision !== "active" && !s.misses ? '<button data-i="' + i + '" data-choice="active" class="chip active">Accept</button> ' : ""}${active && s.decision !== "ignored" ? '<button data-i="' + i + '" data-choice="ignored" class="chip">Ignore</button>' : ""}</td></tr>`).join("")}</tbody></table></div>${services.length ? "" : "<p>Menunggu laporan agen.</p>"}`);

@@ -36,6 +36,7 @@ jobs:
         id: configure
         run: |
           sh scripts/init.sh
+          printf 'VIEWER_TOKEN=%s\nOPERATOR_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" >> .env
           docker compose config --quiet
 
       - name: Build server and agent

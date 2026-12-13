@@ -31,7 +31,21 @@ assert [r['state'] for r in page['rows']]==['CRIT','WARN','OK']
 check=page['rows'][0]
 path='checks/'+str(check['id'])
 ack=dict(note='investigating',changed=check['changed'])
-api(path+'/ack',admin,ack,204)
+assert page['role']=='admin'
+if os.getenv('VIEWER_TOKEN') and os.getenv('OPERATOR_TOKEN'):
+    viewer,operator=os.environ['VIEWER_TOKEN'],os.environ['OPERATOR_TOKEN']
+    for key,role in [(viewer,'viewer'),(operator,'operator')]:
+        assert api('dashboard',key)['role']==role
+        api(path,key)
+        api('reports',key)
+        api('notifications',key)
+        api('hosts',key,dict(site='ci',host=host,alias='Node',mode='push',status='enabled'),403)
+        api('ingest',key,report,401)
+    api(path+'/ack',viewer,ack,403)
+    api(path+'/ack',operator,ack,204)
+    print('PASS viewer, operator, admin and ingestion permissions')
+else:
+    api(path+'/ack',admin,ack,204)
 api('ingest',agent,report,204)
 assert api(path)['check']['ack']==ack['note']
 api('ingest',agent,dict(report,cpu=10),204)

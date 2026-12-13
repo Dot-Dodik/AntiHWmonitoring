@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.0.0
+# HWMonitoring · RustMon 1.1.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -452,3 +452,34 @@ dalam 131 ms. Ini uji singkat push HTTP lokal. Uji ini belum mengukur
 10.000 koneksi serentak, operasi 24 jam, efek retensi, TLS, latensi WAN,
 atau failover selama beban puncak. Ukur ulang di perangkat tujuan sebelum
 menetapkan kapasitas produksi.
+
+## v1.1.0 · Hak akses dashboard dan API
+
+Gunakan satu token berbeda per peran untuk instalasi lab. Instalasi lama
+tetap berjalan dengan ADMIN_TOKEN. Jika ingin mengaktifkan peran tambahan,
+buat nilai terpisah dengan `openssl rand -hex 32` untuk setiap variabel
+opsional di .env privat. Jangan masukkan .env ke Git. Terapkan ulang
+Compose pada seluruh replika. Gunakan jaringan privat dan TLS di proxy.
+
+| Variabel | Izin |
+| --- | --- |
+| VIEWER_TOKEN | Baca dashboard, detail, inventaris, worker, notifikasi dan laporan semua site |
+| OPERATOR_TOKEN | Semua izin Viewer, ACK, tandai dibaca dan jalankan pull manual |
+| ADMIN_TOKEN | Semua izin Operator, ubah host, discovery, aturan dan profil Bakery |
+
+Pengaturan kosong menonaktifkan peran opsional. API mengembalikan 401
+untuk token tidak dikenal dan 403 untuk peran dengan izin kurang.
+Token agen tetap terpisah. Hak akses ini global dan belum membedakan
+pengguna individual atau membatasi akses per site.
+
+## Target pengembangan v2.0.0
+
+- v1.2 · Identitas pengguna, audit perubahan dan integrasi direktori LDAP.
+- v1.3 · Antrean notifikasi eksternal dengan pengujian penerima lokal.
+- v1.4 · Pemantauan SNMP untuk perangkat terdaftar di lab.
+- v1.5 · Paket agen per platform tanpa menyimpan rahasia di repositori.
+- v1.6 · Dashboard responsif, tampilan masalah dan laporan SLA.
+- v1.7 · Replikasi dan pengujian failover database.
+- v1.8 · Validasi agen lintas platform dan pemulihan saat koneksi terputus.
+- v1.9 · Uji ketahanan sintetis 24 jam di lingkungan terisolasi.
+- v2.0 · Uji upgrade dari v1, regresi Docker, dokumentasi dan stabilisasi.

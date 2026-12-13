@@ -27,7 +27,42 @@ struct App {
     writers: ingestion::Writers,
     agent: String,
     admin: String,
+    viewer: Option<String>,
+    operator: Option<String>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Role {
+    Viewer,
+    Operator,
+    Admin,
+}
+
+impl App {
+    fn require(&self, h: &HeaderMap, minimum: Role) -> Result<&'static str> {
+        let (role, label) = if authorize(h, &self.admin).is_ok() {
+            (Role::Admin, "admin")
+        } else if self
+            .operator
+            .as_ref()
+            .is_some_and(|k| authorize(h, k).is_ok())
+        {
+            (Role::Operator, "operator")
+        } else if self
+            .viewer
+            .as_ref()
+            .is_some_and(|k| authorize(h, k).is_ok())
+        {
+            (Role::Viewer, "viewer")
+        } else {
+            return Err(Code::UNAUTHORIZED);
+        };
+        if role < minimum {
+            return Err(Code::FORBIDDEN);
+        }
+        Ok(label)
+    }
+}
+
 type Shared = State<Arc<App>>;
 fn authorize(h: &HeaderMap, key: &str) -> Result<()> {
     if h.get("authorization")
@@ -89,20 +124,21 @@ struct Filter {
     page: u32,
 }
 async fn dashboard(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    let role = a.require(&h, Role::Viewer)?;
     let offset = i64::from(f.page) * 50;
-    Ok(Json(
+    let mut data: Value =
         a.db.query_one(
             include_str!("../dashboard.sql"),
             &[&f.site, &f.status, &f.q, &offset],
         )
         .await
         .map_err(db_err)?
-        .get(0),
-    ))
+        .get(0);
+    data["role"] = Value::from(role);
+    Ok(Json(data))
 }
 async fn detail(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Viewer)?;
     let row=a.db.query_opt("SELECT jsonb_build_object('check',c,'history',(SELECT jsonb_agg(x ORDER BY ts) FROM (SELECT ts,value FROM samples WHERE check_id=c.id AND unit=c.unit ORDER BY ts DESC LIMIT 120)x),'events',(SELECT jsonb_agg(y ORDER BY id DESC) FROM (SELECT * FROM events WHERE check_id=c.id ORDER BY id DESC LIMIT 20)y)) FROM checks c WHERE id=$1",&[&id]).await.map_err(db_err)?.ok_or(Code::NOT_FOUND)?;
     Ok(Json(row.get(0)))
 }
@@ -117,7 +153,7 @@ async fn ack(
     Path(id): Path<i64>,
     Json(v): Json<Ack>,
 ) -> Result<Code> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Operator)?;
     if v.note.len() > 500 || v.changed.len() > 64 {
         return Err(Code::BAD_REQUEST);
     }
@@ -189,7 +225,21 @@ async fn main() {
             "worker requires targets"
         );
     }
+    let optional = |name: &str| {
+        if role == "worker" || std::env::var_os(name).is_none_or(|v| v.is_empty()) {
+            return None;
+        }
+        let key = secret(name);
+        assert!(key != admin && key != agent, "duplicate role key");
+        pull.verify_separation(&agent, &key);
+        Some(key)
+    };
+    let viewer = optional("VIEWER_TOKEN");
+    let operator = optional("OPERATOR_TOKEN");
+    assert!(viewer.is_none() || viewer != operator, "duplicate role key");
     let a = Arc::new(App {
+        viewer,
+        operator,
         writers: ingestion::Writers::open().await,
         db,
         agent,

@@ -5,13 +5,15 @@ services:
     environment:
       WORKER_ID: api-a
   replica:
-    image: rustmon:1.0.0
+    image: rustmon:1.1.0
     pull_policy: never
     depends_on:
       db:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://rustmon:${DB_PASSWORD}@db:5432/rustmon
+      VIEWER_TOKEN: ${VIEWER_TOKEN:-}
+      OPERATOR_TOKEN: ${OPERATOR_TOKEN:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
       AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
       BIND_ADDR: 0.0.0.0:8080

@@ -203,7 +203,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
     }
 }
 pub async fn workers(State(a): Shared, h: HeaderMap) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Viewer)?;
     let row=a.db.query_one("SELECT coalesce(jsonb_agg(to_jsonb(w)||jsonb_build_object('online',heartbeat>now()-interval '45 seconds') ORDER BY name),'[]') FROM poll_workers w",&[]).await.map_err(db_err)?;
     Ok(Json(row.get(0)))
 }
@@ -219,7 +219,7 @@ pub struct Config {
     revision: Option<i64>,
 }
 pub async fn save(State(a): Shared, h: HeaderMap, Json(c): Json<Config>) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Admin)?;
     if !valid_id(&c.site)
         || !valid_id(&c.host)
         || c.alias.len() > 200
@@ -259,7 +259,7 @@ pub async fn save(State(a): Shared, h: HeaderMap, Json(c): Json<Config>) -> Resu
     Ok(Json(row.get(0)))
 }
 pub async fn list(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Viewer)?;
     Ok(Json(
         a.db.query_one(
             include_str!("hosts.sql"),
@@ -271,7 +271,7 @@ pub async fn list(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> Re
     ))
 }
 pub async fn inventory(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Viewer)?;
     Ok(Json(
         a.db.query_opt(include_str!("inventory.sql"), &[&id])
             .await
@@ -281,7 +281,7 @@ pub async fn inventory(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> R
     ))
 }
 pub async fn poll(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Code> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Operator)?;
     let row=a.db.query_opt("SELECT site,host,revision FROM monitored_hosts WHERE id=$1 AND mode IN ('pull','hybrid') AND status='enabled'",&[&id]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
     let _slot = a
         .pull
@@ -303,7 +303,7 @@ pub async fn decide(
     Path((id, check)): Path<(i64, i64)>,
     Json(d): Json<Decision>,
 ) -> Result<Code> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Admin)?;
     if !matches!(d.decision.as_str(), "active" | "ignored") {
         return Err(Code::BAD_REQUEST);
     }
@@ -336,7 +336,7 @@ pub async fn bake(
     Path(id): Path<i64>,
     Json(recipe): Json<Recipe>,
 ) -> Result<Json<rustmon::bakery::Profile>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Admin)?;
     let row=a.db.query_opt("SELECT site,host,mode FROM monitored_hosts WHERE id=$1 AND revision=$2 AND status='enabled'",&[&id,&recipe.revision]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
     let profile = rustmon::bakery::Profile {
         version: 1,
@@ -358,7 +358,7 @@ pub async fn reporting(
     h: HeaderMap,
     Query(f): Query<Filter>,
 ) -> Result<Json<Value>> {
-    authorize(&h, &a.admin)?;
+    a.require(&h, Role::Viewer)?;
     if !f.site.is_empty() && !valid_id(&f.site) {
         return Err(Code::BAD_REQUEST);
     }
