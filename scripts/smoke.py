@@ -176,3 +176,13 @@ assert isinstance(workers,list)
 if os.getenv('TEST_PULL')=='1':
     assert any(w['online'] and 'lab' in w['sites'] for w in workers)
 print('PASS authenticated polling worker health and site assignment')
+
+api('reports',agent,expect=401)
+summary=api('reports?site=backfill')
+assert summary['total']==1 and summary['sites'][0]['health']=='OK'
+r=summary['rows'][0]
+# Four live reports with three metrics each. CPU was WARN twice. Replays have no evaluated state.
+assert r['active']==3 and r['samples']==12 and r['ok_pct']==83.33 and r['last_problem']
+assert not api('reports?site=backfill&page=1')['rows']
+assert api('reports?site=mobile')['sites'][0]['unknown']==1
+print('PASS site rollup, inventory pagination and evaluated sample report')

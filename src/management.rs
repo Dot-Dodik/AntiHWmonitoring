@@ -349,3 +349,22 @@ pub async fn bake(
     }
     Ok(Json(profile))
 }
+
+pub async fn reporting(
+    State(a): Shared,
+    h: HeaderMap,
+    Query(f): Query<Filter>,
+) -> Result<Json<Value>> {
+    authorize(&h, &a.admin)?;
+    if !f.site.is_empty() && !valid_id(&f.site) {
+        return Err(Code::BAD_REQUEST);
+    }
+    let row =
+        a.db.query_one(
+            include_str!("reporting.sql"),
+            &[&f.site, &(100 * i64::from(f.page))],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}

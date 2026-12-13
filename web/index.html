@@ -552,7 +552,7 @@
             id="q"
             placeholder="Search host or service…"
             aria-label="Search"
-          /><button class="end" onclick="refresh()">Refresh</button>
+          /><button id="reportsButton" onclick="reports()">Laporan</button><button class="end" onclick="refresh()">Refresh</button>
         </div>
         <div class="grid" id="rings"></div>
         <article>
@@ -1034,6 +1034,56 @@
           hostError(err);
         }
       };
+    }
+    function saveCsv(rows) {
+      const keys = ["site","host","alias","status","mode","health","last_seen","active","pending","ignored","samples","ok_pct","last_problem"];
+      function quote(value) {
+        let text = String(value ?? "");
+        if (/^[\s\u0000-\u001f]*[=+@-]/.test(text)) text = "'" + text;
+        return '"' + text.replaceAll('"','""') + '"';
+      }
+      const lines = [keys.join(","), ...rows.map(r=>keys.map(k=>quote(r[k])).join(","))];
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(["\ufeff"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"}));
+      link.download = "hwmonitoring-inventory.csv";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href), 10000);
+    }
+    async function reports(page=0,site=$("scope").value) {
+      const load = n => api("reports?" + new URLSearchParams({site, page:n}));
+      try {
+        const data = await load(page);
+        const health = x => x ? badge(x) : "—";
+        openHostDialog(`<h2>Laporan · ${esc(site || "Semua site")}</h2>
+          <small>${esc(new Date(data.generated).toLocaleString())} · ${data.total} host</small>
+          <h3>Kondisi site</h3>
+          <div class="scroll"><table><thead><tr><th>Site</th><th>Status</th><th>Aktif</th><th>OK</th><th>WARN</th><th>CRIT</th><th>UNKNOWN</th></tr></thead>
+          <tbody>${data.sites.map(s=>`<tr><td>${esc(s.site)}</td><td>${health(s.health)}</td><td>${s.enabled}/${s.hosts}</td><td>${s.ok}</td><td>${s.warn}</td><td>${s.crit}</td><td>${s.unknown}</td></tr>`).join("")}</tbody></table></div>
+          <h3>Inventaris host</h3><small>OK 24 jam = persentase sampel berstatus OK. Waktu tanpa sampel tidak dihitung.</small>
+          <div class="scroll"><table id="reportTable"><thead><tr><th>Site / Host</th><th>Kondisi</th><th>Mode</th><th>Layanan aktif</th><th>Sampel</th><th>OK 24 jam</th></tr></thead>
+          <tbody>${data.rows.map(r=>`<tr><td>${esc(r.site)} / ${esc(r.host)}</td><td>${r.health?health(r.health):esc(r.status)}</td><td>${esc(r.mode)}</td><td>${r.active}</td><td>${r.samples}</td><td>${r.ok_pct==null?"—":r.ok_pct+"%"}</td></tr>`).join("")}</tbody></table></div>
+          <div class="row"><button id="reportPrev" ${page?"":"disabled"}>Sebelumnya</button><span>Halaman ${page+1}</span>
+          <button id="reportNext" ${(page+1)*100>=data.total?"disabled":""}>Berikutnya</button>
+          <button class="green" id="exportCsv">Ekspor semua CSV</button></div>`);
+        $("reportPrev").onclick=()=>reports(page-1,site);
+        $("reportNext").onclick=()=>reports(page+1,site);
+        $("exportCsv").onclick=async e=>{
+          const button=e.currentTarget;
+          button.disabled=true;
+          try {
+            const rows=[];
+            for(let n=0;n<Math.ceil(data.total/100);n++) {
+              const batch=n===page?data:await load(n);
+              if(!button.isConnected || !$("modal").open)return;
+              rows.push(...batch.rows);
+            }
+            if(rows.length!==data.total || new Set(rows.map(x=>x.id)).size!==rows.length)
+              throw Error("Inventaris berubah. Muat ulang laporan.");
+            saveCsv(rows);
+          } catch(err) {hostError(err);}
+          finally {button.disabled=false;}
+        };
+      } catch(err) {hostError(err);}
     }
     async function showWorkers() {
       try {

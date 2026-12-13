@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.7.0
+# HWMonitoring · RustMon 0.8.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -369,3 +369,19 @@ PostgreSQL membagi pekerjaan maksimal 32 host sekaligus dengan SKIP LOCKED
 dan menetapkan waktu polling berikutnya secara atomik. Worker dengan target
 tumpang tindih dapat mengambil alih pada siklus berikutnya. Permintaan manual
 tetap terpisah. Heartbeat yang lebih tua dari 45 detik ditampilkan offline.
+
+## v0.8.0 · Laporan, inventaris dan BI per site
+
+Pilih site pada dashboard, lalu **Laporan**. Status site mengikuti kondisi
+terburuk host aktif dengan prioritas CRIT, UNKNOWN, WARN, OK. Host yang belum
+melapor, lewat 180 detik atau tanpa layanan aktif berstatus UNKNOWN. Host
+paused dan archived tetap ada di inventaris tanpa memengaruhi status site.
+
+GET /api/reports?site=lab&page=0 memakai ADMIN_TOKEN dan mengembalikan hingga
+100 host per halaman. Kosongkan site untuk semua lokasi. **Ekspor semua CSV**
+mengambil semua halaman pada site pilihan. Data dapat berubah selama ekspor.
+
+OK 24 jam adalah persentase sampel langsung bernilai numerik dengan status OK
+dari seluruh sampel yang dinilai selama 24 jam terakhir. Sampel sebelum migrasi,
+replay, nilai kosong dan waktu tanpa data tidak masuk hitungan. Kolom ini bukan
+ukuran uptime atau SLA. Jika tidak ada sampel, hasilnya kosong.

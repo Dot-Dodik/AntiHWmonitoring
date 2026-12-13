@@ -20,7 +20,7 @@ WITH accepted AS (
         CASE WHEN checks.rule_unit=excluded.unit THEN checks.rule_warn END,
         checks.rule_crit) AS next_state) AS computed
  )
- RETURNING id,value,unit,decision
+ RETURNING id,value,unit,decision,state
 ), missing AS (
  UPDATE checks c SET misses=misses+1,
  state=CASE WHEN misses>=1 THEN 'UNKNOWN' ELSE state END,
@@ -29,6 +29,6 @@ WITH accepted AS (
  FROM accepted a WHERE c.site=a.site AND c.host=a.host
  AND $8::boolean AND misses<2 AND NOT (service=ANY($3::text[]))
 ), recorded AS (
- INSERT INTO samples(check_id,value,unit,sample_ms,ts) SELECT id,value,unit,$10::bigint,coalesce(to_timestamp($10::bigint/1000.0),now()) FROM updated WHERE value IS NOT NULL AND decision='active' ON CONFLICT DO NOTHING
+ INSERT INTO samples(check_id,value,unit,state,sample_ms,ts) SELECT id,value,unit,state,$10::bigint,coalesce(to_timestamp($10::bigint/1000.0),now()) FROM updated WHERE value IS NOT NULL AND decision='active' ON CONFLICT DO NOTHING
 )
 SELECT EXISTS(SELECT 1 FROM accepted)

@@ -98,3 +98,6 @@ CREATE INDEX IF NOT EXISTS due_pull ON monitored_hosts(next_poll,id) WHERE statu
 CREATE TABLE IF NOT EXISTS poll_workers(
  name text PRIMARY KEY, sites text[] NOT NULL, heartbeat timestamptz NOT NULL,
  succeeded bigint NOT NULL DEFAULT 0, failed bigint NOT NULL DEFAULT 0);
+
+-- v0.8.0. Historical measurements before this migration lack an evaluated state.
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS state text;

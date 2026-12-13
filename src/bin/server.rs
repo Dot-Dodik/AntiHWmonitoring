@@ -212,6 +212,7 @@ async fn main() {
         .route("/api/hosts/{id}/poll", post(management::poll))
         .route("/api/hosts/{id}/services/{check}", post(management::decide))
         .route("/api/workers", get(management::workers))
+        .route("/api/reports", get(management::reporting))
         .route("/api/dashboard", get(dashboard))
         .route("/api/checks/{id}", get(detail))
         .route("/api/checks/{id}/ack", post(ack))

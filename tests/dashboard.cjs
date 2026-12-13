@@ -58,6 +58,28 @@ async function test() {
   await wait(() => !first.isConnected);
   $("modal").close();
   console.log("PASS DOM rule override, reset and mark notification read");
+  $("reportsButton").click();
+  await wait(()=>$("modal").open && $("reportTable"));
+  assert.ok($("reportTable").textContent.includes("ci / "));
+  assert.ok($("reportPrev").disabled);
+  let csv;
+  w.URL.createObjectURL = blob => { csv=blob; return "blob:report"; };
+  w.URL.revokeObjectURL = () => {};
+  w.HTMLAnchorElement.prototype.click = function() {
+    assert.equal(this.download, "hwmonitoring-inventory.csv");
+  };
+  $("exportCsv").click();
+  await wait(()=>csv);
+  const content=await new Promise((resolve,reject)=>{
+    const reader=new w.FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=reject;
+    reader.readAsText(csv);
+  });
+  assert.match(content,/site,host,alias/);
+  assert.match(content,/"ci","test-/);
+  $("modal").close();
+  console.log("PASS DOM site report and inventory");
   $("showHosts").click();
   await wait(() => $("hostRows").textContent.includes("collector"));
   const collector = [...$("hostRows").children].find(
