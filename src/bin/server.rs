@@ -1,0 +1,152 @@
+use axum::{
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::Html,
+    routing::{get, post},
+    Json, Router,
+};
+use rustmon::{secret, severity, Report};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+use tokio_postgres::{Client, NoTls};
+type Code = StatusCode;
+type Result<T> = std::result::Result<T, Code>;
+struct App {
+    db: Client,
+    agent: String,
+    admin: String,
+}
+type Shared = State<Arc<App>>;
+fn authorize(h: &HeaderMap, key: &str) -> Result<()> {
+    if h.get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        == Some(key)
+    {
+        Ok(())
+    } else {
+        Err(Code::UNAUTHORIZED)
+    }
+}
+fn db_err(e: tokio_postgres::Error) -> Code {
+    eprintln!("postgres: {e:?}");
+    Code::SERVICE_UNAVAILABLE
+}
+async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<Report>) -> Result<Code> {
+    authorize(&h, &a.agent)?;
+    if !r.valid() {
+        return Err(Code::BAD_REQUEST);
+    }
+    let vals = vec![r.cpu, r.memory, r.disk];
+    let names = vec!["CPU", "Memory", "Filesystem /"];
+    let states = vals
+        .iter()
+        .map(|v| severity(*v, 80., 95.))
+        .collect::<Vec<_>>();
+    a.db.execute(
+        include_str!("../report.sql"),
+        &[&r.site, &r.host, &names, &vals, &states],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(Code::NO_CONTENT)
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Filter {
+    site: String,
+    status: String,
+    q: String,
+    page: u32,
+}
+async fn dashboard(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> Result<Json<Value>> {
+    authorize(&h, &a.admin)?;
+    let offset = i64::from(f.page) * 50;
+    Ok(Json(
+        a.db.query_one(
+            include_str!("../dashboard.sql"),
+            &[&f.site, &f.status, &f.q, &offset],
+        )
+        .await
+        .map_err(db_err)?
+        .get(0),
+    ))
+}
+async fn detail(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
+    authorize(&h, &a.admin)?;
+    let row=a.db.query_opt("SELECT jsonb_build_object('check',c,'history',(SELECT jsonb_agg(x ORDER BY ts) FROM (SELECT ts,value FROM samples WHERE check_id=c.id ORDER BY ts DESC LIMIT 120)x),'events',(SELECT jsonb_agg(y ORDER BY id DESC) FROM (SELECT * FROM events WHERE check_id=c.id ORDER BY id DESC LIMIT 20)y)) FROM checks c WHERE id=$1",&[&id]).await.map_err(db_err)?.ok_or(Code::NOT_FOUND)?;
+    Ok(Json(row.get(0)))
+}
+#[derive(Deserialize)]
+struct Ack {
+    note: String,
+    changed: String,
+}
+async fn ack(
+    State(a): Shared,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Json(v): Json<Ack>,
+) -> Result<Code> {
+    authorize(&h, &a.admin)?;
+    if v.note.len() > 500 || v.changed.len() > 64 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let count=a.db.execute("UPDATE checks SET ack=$2 WHERE id=$1 AND state<>'OK' AND changed=$3::text::timestamptz",&[&id,&v.note.trim(),&v.changed]).await.map_err(db_err)?;
+    if count == 0 {
+        return Err(Code::CONFLICT);
+    }
+    Ok(Code::NO_CONTENT)
+}
+async fn health(State(a): Shared) -> Result<Code> {
+    a.db.simple_query("SELECT 1").await.map_err(db_err)?;
+    Ok(Code::OK)
+}
+#[tokio::main]
+async fn main() {
+    let admin = secret("ADMIN_TOKEN");
+    let agent = secret("AGENT_TOKEN");
+    assert!(admin != agent, "separate keys required");
+    let (db, conn) =
+        tokio_postgres::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"), NoTls)
+            .await
+            .expect("database connection");
+    tokio::spawn(async move {
+        let _ = conn.await;
+        eprintln!("database disconnected");
+        std::process::exit(1)
+    });
+    db.batch_execute(include_str!("../schema.sql"))
+        .await
+        .expect("schema");
+    let a = Arc::new(App { db, agent, admin });
+    let worker = a.clone();
+    tokio::spawn(async move {
+        let mut ticks = 0;
+        loop {
+            if let Err(e)=worker.db.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
+            if ticks == 0 {
+                if let Err(e)=worker.db.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'").await{db_err(e);}
+            }
+            ticks = (ticks + 1) % 240;
+            tokio::time::sleep(Duration::from_secs(15)).await;
+        }
+    });
+    let router = Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../../web/index.html")) }),
+        )
+        .route("/healthz", get(health))
+        .route("/api/ingest", post(ingest))
+        .route("/api/dashboard", get(dashboard))
+        .route("/api/checks/{id}", get(detail))
+        .route("/api/checks/{id}/ack", post(ack))
+        .layer(DefaultBodyLimit::max(16384))
+        .with_state(a);
+    let addr = std::env::var("BIND_ADDR").unwrap_or("127.0.0.1:8080".into());
+    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+    println!("RustMon listening on {addr}");
+    axum::serve(listener, router).await.unwrap();
+}
