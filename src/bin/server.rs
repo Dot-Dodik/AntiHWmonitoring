@@ -15,6 +15,8 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{Client, NoTls};
 type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
+#[path = "../ingestion.rs"]
+mod ingestion;
 #[path = "../management.rs"]
 mod management;
 #[path = "../rules.rs"]
@@ -22,6 +24,7 @@ mod rules;
 struct App {
     pull: management::Pull,
     db: Client,
+    writers: ingestion::Writers,
     agent: String,
     admin: String,
 }
@@ -148,19 +151,31 @@ async fn main() {
         assert!(admin != agent, "separate keys required");
         (admin, agent)
     };
-    let (db, conn) =
-        tokio_postgres::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"), NoTls)
-            .await
-            .expect("database connection");
-    tokio::spawn(async move {
-        let _ = conn.await;
-        eprintln!("database disconnected");
-        std::process::exit(1)
-    });
+    let mut db = ingestion::connect().await;
     if role != "worker" {
-        db.batch_execute(include_str!("../schema.sql"))
+        // Never repeat DDL while another replica is preparing queries.
+        // Increment the revision when changing schema.sql.
+        let tx = db.transaction().await.expect("migration transaction");
+        tx.batch_execute(
+            "SELECT pg_advisory_xact_lock(78462001);
+            CREATE TABLE IF NOT EXISTS rustmon_migrations(revision integer PRIMARY KEY)",
+        )
+        .await
+        .expect("migration lock");
+        if tx
+            .execute(
+                "INSERT INTO rustmon_migrations VALUES (9) ON CONFLICT DO NOTHING",
+                &[],
+            )
             .await
-            .expect("schema");
+            .expect("migration revision")
+            == 1
+        {
+            tx.batch_execute(include_str!("../schema.sql"))
+                .await
+                .expect("schema");
+        }
+        tx.commit().await.expect("commit migration");
     }
     let pull = management::Pull::load();
     if role != "worker" {
@@ -175,6 +190,7 @@ async fn main() {
         );
     }
     let a = Arc::new(App {
+        writers: ingestion::Writers::open().await,
         db,
         agent,
         admin,
@@ -186,13 +202,27 @@ async fn main() {
     if role == "embedded" {
         tokio::spawn(management::schedule(a.clone(), name));
     }
-    let worker = a.clone();
     tokio::spawn(async move {
+        // This session owns the lock until disconnect. Other replicas retry.
+        let maintenance = ingestion::connect().await;
+        loop {
+            match maintenance
+                .query_one("SELECT pg_try_advisory_lock(78462002)", &[])
+                .await
+            {
+                Ok(row) if row.get::<_, bool>(0) => break,
+                Ok(_) => {}
+                Err(e) => {
+                    db_err(e);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
         let mut ticks = 0;
         loop {
-            if let Err(e)=worker.db.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
+            if let Err(e)=maintenance.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
             if ticks == 0 {
-                if let Err(e)=worker.db.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'; DELETE FROM notifications WHERE ts<now()-interval '30 days'").await{db_err(e);}
+                if let Err(e)=maintenance.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'; DELETE FROM notifications WHERE ts<now()-interval '30 days'").await{db_err(e);}
             }
             ticks = (ticks + 1) % 240;
             tokio::time::sleep(Duration::from_secs(15)).await;

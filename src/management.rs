@@ -100,10 +100,12 @@ pub async fn store(
     let states: Vec<_> = r.metrics.iter().map(|m| m.state()).collect();
     let units: Vec<_> = r.metrics.iter().map(|m| m.unit.symbol()).collect();
     let mode = if rev.is_some() { "pull" } else { "push" };
+    let writer = a.writers.next();
     if replay {
-        let ok: bool =
-            a.db.query_one(
-                include_str!("replay.sql"),
+        let ok: bool = writer
+            .db
+            .query_one(
+                &writer.replay,
                 &[&r.site, &r.host, &names, &vals, &units, &stamp],
             )
             .await
@@ -115,9 +117,10 @@ pub async fn store(
             Err(Code::CONFLICT)
         };
     }
-    let ok: bool =
-        a.db.query_one(
-            include_str!("report.sql"),
+    let ok: bool = writer
+        .db
+        .query_one(
+            &writer.report,
             &[
                 &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units, &stamp,
             ],

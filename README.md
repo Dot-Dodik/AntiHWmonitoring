@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.8.0
+# HWMonitoring · RustMon 0.9.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -385,3 +385,32 @@ OK 24 jam adalah persentase sampel langsung bernilai numerik dengan status OK
 dari seluruh sampel yang dinilai selama 24 jam terakhir. Sampel sebelum migrasi,
 replay, nilai kosong dan waktu tanpa data tidak masuk hitungan. Kolom ini bukan
 ukuran uptime atau SLA. Jika tidak ada sampel, hasilnya kosong.
+
+## v0.9.0 · Ketersediaan server aplikasi
+
+Untuk dua replika aplikasi dan satu gateway pada host Docker yang sama gunakan
+overlay berikut. Siapkan .env seperti pada instalasi biasa.
+
+```sh
+docker compose -f compose.yaml -f compose.ha.yaml up -d --build --wait
+curl -fsS http://127.0.0.1:8081/healthz
+```
+
+Arahkan klien ke port gateway HA_PORT (default 8081). Port 8080 langsung ke
+server pertama tetap tersedia untuk diagnosis. HAProxy memeriksa /healthz
+dan mengeluarkan replika setelah dua kegagalan. Permintaan yang sedang berjalan
+bisa gagal selama transisi. Aktifkan BUFFER_DIR di agen untuk pemulihan push.
+
+Kedua server memakai database yang sama. Migrasi diserialkan melalui advisory
+lock transaksi. Satu koneksi memegang lock pemeliharaan selama proses hidup.
+Replika lain mencoba mengambil alih setiap lima detik. Koneksi ingest terpisah
+memakai prepared statements. DB_WRITERS 1–16 (default 4) menentukan jumlahnya
+per proses. Hitung juga dua koneksi per server untuk API dan pemeliharaan,
+serta satu koneksi per worker di luar writer. Sesuaikan batas koneksi PostgreSQL.
+
+Ini menyediakan failover proses aplikasi. Mesin Docker, gateway dan PostgreSQL
+tetap masing-masing satu titik kegagalan. Uji dua proses dengan
+`cargo build --locked` lalu `sh scripts/test-ha.sh` pada host Linux non-root
+dengan PostgreSQL 16 di PATH. Gunakan port kosong 55645, 18081 dan 18082.
+Untuk menghentikan stack tanpa menghapus volume, jalankan
+`docker compose -f compose.yaml -f compose.ha.yaml down`.

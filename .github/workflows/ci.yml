@@ -55,10 +55,27 @@ jobs:
           python3 scripts/smoke.py
           node tests/dashboard.cjs
 
+      - name: Verify gateway failover on the disposable Compose stack
+        run: |
+          export COMPOSE_FILE=compose.yaml:compose.ha.yaml
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 180
+          curl --retry 10 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8081/healthz
+          docker compose stop server
+          curl --retry 12 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8081/healthz
+          sleep 5
+          for attempt in 1 2 3; do
+            curl -fsS http://127.0.0.1:8081/healthz
+          done
+          docker compose exec -T collector agent --once
+
       - name: Show container status on failure
         if: failure() && steps.configure.outcome == 'success'
-        run: docker compose ps -a
+        run: |
+          export COMPOSE_FILE=compose.yaml:compose.ha.yaml
+          docker compose ps -a
+          docker compose logs --tail=50 gateway
 
       - name: Remove temporary CI containers and volumes
         if: always() && steps.configure.outcome == 'success'
-        run: docker compose down -v
+        run: docker compose -f compose.yaml -f compose.ha.yaml down -v

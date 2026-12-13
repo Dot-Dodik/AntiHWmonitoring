@@ -1,0 +1,48 @@
+# Use this overlay together with compose.yaml. The regular server port stays
+# available for diagnostics. The extra loopback port is the HA endpoint.
+services:
+  server:
+    environment:
+      WORKER_ID: api-a
+  replica:
+    image: rustmon:0.9.0
+    pull_policy: never
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rustmon:${DB_PASSWORD}@db:5432/rustmon
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
+      AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
+      BIND_ADDR: 0.0.0.0:8080
+      WORKER_ID: api-b
+      DB_WRITERS: ${DB_WRITERS:-4}
+      POLL_ROLE: ${POLL_ROLE:-embedded}
+      PULL_TARGETS: ${PULL_TARGETS:-}
+      PULL_TOKEN: ${PULL_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+  gateway:
+    image: haproxy:3.0-alpine
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "127.0.0.1:${HA_PORT:-8081}:8080"
+    depends_on:
+      server:
+        condition: service_healthy
+      replica:
+        condition: service_healthy
+    restart: unless-stopped
+  collector:
+    environment:
+      SERVER_ADDR: gateway:8080
+    depends_on:
+      gateway:
+        condition: service_started
