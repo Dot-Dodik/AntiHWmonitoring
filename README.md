@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.3.0
+# HWMonitoring · RustMon 0.3.1
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -199,3 +199,41 @@ memperlihatkan kontrak untuk pengembangan agen berikutnya.
   Jalankan `cargo test --locked --no-default-features` untuk core, lalu
   `cargo test --locked` untuk build standar. Collector Windows dan aplikasi Android
   belum disertakan. Format teks Checkmk memerlukan adapter tersendiri.
+
+## Agen Linux v0.3.1
+
+Untuk memeriksa data lokal tanpa server atau token, jalankan dari root repo pada Linux
+dengan Rust dan GNU coreutils.
+
+```sh
+cargo build --locked --release --bin agent
+SITE=lab MONITOR_HOST=node-01 target/release/agent --print-report
+```
+
+Laporan v2 menambahkan Uptime dalam detik, Inodes.root dalam persen, serta
+PSI.cpu.avg60, PSI.memory.avg60 dan PSI.io.avg60 bila kernel menyediakan
+/proc/pressure. PSI mengukur persentase waktu ketika sebagian pekerjaan menunggu
+sumber daya selama rata-rata 60 detik. Terima metrik baru di inventaris host.
+
+Untuk host dengan systemd, gunakan konfigurasi lokal seperti
+`LINUX_SERVICES=nginx.service,postgresql.service` untuk memantau maksimal 16 unit.
+Metrik Systemd.<nama>.unavailable memakai 0 saat aktif, 80 saat transisi,
+100 saat gagal atau nonaktif, dan UNKNOWN bila status tidak tersedia.
+Collector Docker membaca lingkungan container. Pasang agen langsung di host
+untuk memantau unit systemd dan filesystem host.
+
+Contoh pemasangan systemd setelah build release di atas. Siapkan
+/etc/hwmonitoring/agent.env yang hanya dapat dibaca root, satu KEY=value per baris.
+Isi SITE, MONITOR_HOST, AGENT_MODE dan LINUX_SERVICES bila diperlukan.
+Untuk push tambahkan SERVER_ADDR dan AGENT_TOKEN. Untuk pull tambahkan
+PULL_BIND dan PULL_TOKEN. Jangan masukkan file lingkungan itu ke Git.
+
+```sh
+sudo install -m 0755 target/release/agent /usr/local/bin/hwmonitoring-agent
+sudo install -m 0644 hwmonitoring-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now hwmonitoring-agent.service
+systemctl status hwmonitoring-agent.service
+```
+
+Untuk menghentikan agen gunakan `sudo systemctl disable --now hwmonitoring-agent.service`.
