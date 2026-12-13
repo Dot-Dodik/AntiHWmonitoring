@@ -14,7 +14,7 @@ services:
       retries: 20
     restart: unless-stopped
   server:
-    image: rustmon:0.6.0
+    image: rustmon:0.7.0
     build: .
     depends_on:
       db:
@@ -22,6 +22,8 @@ services:
     environment:
       DATABASE_URL: postgres://rustmon:${DB_PASSWORD}@db:5432/rustmon
       BIND_ADDR: 0.0.0.0:8080
+      POLL_ROLE: ${POLL_ROLE:-embedded}
+      WORKER_ID: ${SERVER_ID:-embedded}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
       AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
       PULL_TARGETS: ${PULL_TARGETS:-}
@@ -36,8 +38,24 @@ services:
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
+  poller:
+    profiles: ["distributed"]
+    image: rustmon:0.7.0
+    pull_policy: never
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      POLL_ROLE: worker
+      WORKER_ID: ${WORKER_ID:-poller-1}
+      DATABASE_URL: postgres://rustmon:${DB_PASSWORD}@db:5432/rustmon
+      PULL_TARGETS: ${WORKER_TARGETS:-}
+      PULL_TOKEN: ${PULL_TOKEN:-}
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
   collector:
-    image: rustmon:0.6.0
+    image: rustmon:0.7.0
     pull_policy: never
     command: ["agent"]
     depends_on:
@@ -54,7 +72,7 @@ services:
     cap_drop: [ALL]
   pull-demo:
     profiles: ["pull-demo"]
-    image: rustmon:0.6.0
+    image: rustmon:0.7.0
     pull_policy: never
     command: ["agent"]
     environment:

@@ -130,9 +130,24 @@ async fn health(State(a): Shared) -> Result<Code> {
 }
 #[tokio::main]
 async fn main() {
-    let admin = secret("ADMIN_TOKEN");
-    let agent = secret("AGENT_TOKEN");
-    assert!(admin != agent, "separate keys required");
+    let role = std::env::var("POLL_ROLE").unwrap_or("embedded".into());
+    assert!(
+        matches!(role.as_str(), "embedded" | "central" | "worker"),
+        "invalid POLL_ROLE"
+    );
+    let name = std::env::var("WORKER_ID").unwrap_or_else(|_| {
+        assert_ne!(role, "worker", "set WORKER_ID for standalone pollers");
+        "embedded".into()
+    });
+    assert!(rustmon::valid_id(&name), "invalid WORKER_ID");
+    let (admin, agent) = if role == "worker" {
+        (String::new(), String::new())
+    } else {
+        let admin = secret("ADMIN_TOKEN");
+        let agent = secret("AGENT_TOKEN");
+        assert!(admin != agent, "separate keys required");
+        (admin, agent)
+    };
     let (db, conn) =
         tokio_postgres::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"), NoTls)
             .await
@@ -142,18 +157,35 @@ async fn main() {
         eprintln!("database disconnected");
         std::process::exit(1)
     });
-    db.batch_execute(include_str!("../schema.sql"))
-        .await
-        .expect("schema");
+    if role != "worker" {
+        db.batch_execute(include_str!("../schema.sql"))
+            .await
+            .expect("schema");
+    }
     let pull = management::Pull::load();
-    pull.verify_separation(&agent, &admin);
+    if role != "worker" {
+        pull.verify_separation(&agent, &admin);
+    } else {
+        assert!(
+            !std::env::var("PULL_TARGETS")
+                .unwrap_or_default()
+                .trim()
+                .is_empty(),
+            "worker requires targets"
+        );
+    }
     let a = Arc::new(App {
         db,
         agent,
         admin,
         pull,
     });
-    tokio::spawn(management::schedule(a.clone()));
+    if role == "worker" {
+        return management::schedule(a, name).await;
+    }
+    if role == "embedded" {
+        tokio::spawn(management::schedule(a.clone(), name));
+    }
     let worker = a.clone();
     tokio::spawn(async move {
         let mut ticks = 0;
@@ -179,6 +211,7 @@ async fn main() {
         .route("/api/hosts/{id}/profile", post(management::bake))
         .route("/api/hosts/{id}/poll", post(management::poll))
         .route("/api/hosts/{id}/services/{check}", post(management::decide))
+        .route("/api/workers", get(management::workers))
         .route("/api/dashboard", get(dashboard))
         .route("/api/checks/{id}", get(detail))
         .route("/api/checks/{id}/ack", post(ack))

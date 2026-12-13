@@ -91,3 +91,10 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS check_notification ON checks;
 CREATE TRIGGER check_notification AFTER INSERT OR UPDATE ON checks FOR EACH ROW EXECUTE FUNCTION notify_transition();
+
+-- v0.7.0. Claims are shared by schedulers using the same database.
+ALTER TABLE monitored_hosts ADD COLUMN IF NOT EXISTS next_poll timestamptz NOT NULL DEFAULT now()+interval '60 seconds';
+CREATE INDEX IF NOT EXISTS due_pull ON monitored_hosts(next_poll,id) WHERE status='enabled' AND mode IN ('pull','hybrid');
+CREATE TABLE IF NOT EXISTS poll_workers(
+ name text PRIMARY KEY, sites text[] NOT NULL, heartbeat timestamptz NOT NULL,
+ succeeded bigint NOT NULL DEFAULT 0, failed bigint NOT NULL DEFAULT 0);

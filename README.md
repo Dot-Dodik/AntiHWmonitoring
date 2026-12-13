@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.6.0
+# HWMonitoring · RustMon 0.7.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -336,3 +336,36 @@ Nama metrik wajib plugin.<nama>. File hilang, rusak, kedaluwarsa atau melampaui
 batas laporan menghasilkan inventaris parsial. Layanan lainnya tetap dikirim.
 Terima layanan baru lewat Service discovery. Tidak ada eksekusi skrip dari server.
 Uji profil secara lokal melalui agent --print-report sebelum mengaktifkan push.
+
+## v0.7.0 · Distributed monitoring
+
+Worker mandiri dapat mengumpulkan laporan pull dari site yang berbeda ke satu
+PostgreSQL. Semua proses harus memakai schema dan versi server yang sama.
+Mode bawaan embedded tetap menjalankan API, penjadwal, dan retensi dalam satu
+proses. Gunakan **Hosts → Poll workers** atau GET /api/workers dengan ADMIN_TOKEN
+untuk melihat heartbeat, daftar site dan jumlah polling terjadwal berhasil/gagal.
+
+Untuk uji Compose dengan agen pull-demo dan satu worker terpisah, gunakan token
+pull yang dikonfigurasi sebelumnya lalu jalankan berikut ini di jaringan lab.
+
+```sh
+export POLL_ROLE=central WORKER_ID=poller-lab
+export PULL_TARGETS=lab/pull-demo=pull-demo:9876
+export WORKER_TARGETS="$PULL_TARGETS"
+docker compose --profile pull-demo --profile distributed up -d --build --wait
+```
+
+Tambahkan host lab/pull-demo melalui Hosts dengan mode Pull. Poll otomatis
+pertama dimulai setelah sekitar 60 detik. Server central tetap membutuhkan
+daftar target untuk validasi dan akses langsung untuk tombol Pull now.
+Untuk worker di mesin terpisah, jalankan binary server dengan POLL_ROLE=worker,
+WORKER_ID unik, DATABASE_URL, PULL_TOKEN dan PULL_TARGETS khusus worker tersebut.
+Worker tidak membuka port HTTP dan tidak memerlukan token admin atau push.
+Jalankan central terlebih dahulu agar migrasi selesai. Gunakan jaringan privat
+atau tunnel terenkripsi untuk koneksi ke database serta agen. Implementasi ini
+bergantung pada database bersama dan belum mendukung site terputus secara mandiri.
+
+PostgreSQL membagi pekerjaan maksimal 32 host sekaligus dengan SKIP LOCKED
+dan menetapkan waktu polling berikutnya secara atomik. Worker dengan target
+tumpang tindih dapat mengambil alih pada siklus berikutnya. Permintaan manual
+tetap terpisah. Heartbeat yang lebih tua dari 45 detik ditampilkan offline.

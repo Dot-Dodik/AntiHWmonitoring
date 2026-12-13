@@ -145,29 +145,64 @@ async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code>
     }
     store(a, report, Some(revision), None, false).await
 }
-pub async fn schedule(a: Arc<App>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(60));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+pub async fn schedule(a: Arc<App>, name: String) {
+    let targets: Vec<_> = a.pull.targets.keys().cloned().collect();
+    let mut sites: Vec<_> = targets
+        .iter()
+        .filter_map(|k| k.split_once('/').map(|v| v.0))
+        .collect();
+    sites.sort_unstable();
+    sites.dedup();
+    let (mut good, mut bad) = (0i64, 0i64);
     loop {
-        interval.tick().await;
-        let rows=match a.db.query("SELECT site,host,revision FROM monitored_hosts WHERE (mode='pull' OR (mode='hybrid' AND (last_seen IS NULL OR last_seen<now()-interval '125 seconds'))) AND status='enabled' ORDER BY last_seen NULLS FIRST",&[]).await{
-            Ok(rows)=>rows,Err(e)=>{db_err(e);continue}
+        if let Err(e)=a.db.execute("INSERT INTO poll_workers(name,sites,heartbeat,succeeded,failed)
+          VALUES($1,$2,now(),$3,$4) ON CONFLICT(name) DO UPDATE SET sites=excluded.sites,heartbeat=now(),
+          succeeded=poll_workers.succeeded+excluded.succeeded,failed=poll_workers.failed+excluded.failed",
+          &[&name,&sites,&good,&bad]).await{
+            db_err(e);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue
+        }
+        (good, bad) = (0, 0);
+        let rows = match a.db.query(include_str!("claim.sql"), &[&targets]).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                db_err(e);
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
         };
+        let full = rows.len() == 32;
         let mut tasks = tokio::task::JoinSet::new();
         for row in rows {
             let a = a.clone();
-            let permit = a.pull.slots.clone().acquire_owned().await.unwrap();
             tasks.spawn(async move {
-                let _permit = permit;
+                let _permit = a.pull.slots.clone().acquire_owned().await.unwrap();
                 let site: String = row.get(0);
                 let host: String = row.get(1);
                 if let Err(e) = collect(&a, &site, &host, row.get(2)).await {
-                    eprintln!("pull {site}/{host}: {e}")
+                    eprintln!("pull {site}/{host}: {e}");
+                    return false;
                 }
+                true
             });
         }
-        while tasks.join_next().await.is_some() {}
+        while let Some(done) = tasks.join_next().await {
+            if matches!(done, Ok(true)) {
+                good += 1
+            } else {
+                bad += 1
+            }
+        }
+        if !full && good + bad == 0 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
     }
+}
+pub async fn workers(State(a): Shared, h: HeaderMap) -> Result<Json<Value>> {
+    authorize(&h, &a.admin)?;
+    let row=a.db.query_one("SELECT coalesce(jsonb_agg(to_jsonb(w)||jsonb_build_object('online',heartbeat>now()-interval '45 seconds') ORDER BY name),'[]') FROM poll_workers w",&[]).await.map_err(db_err)?;
+    Ok(Json(row.get(0)))
 }
 
 #[derive(Deserialize)]

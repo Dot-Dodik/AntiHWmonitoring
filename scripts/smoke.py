@@ -169,3 +169,10 @@ api(bake,admin,dict(recipe,plugins=['invalid/name']),400)
 profile=api(bake,admin,recipe)
 assert profile==dict(recipe,site='mobile',host=phone,mode='push',version=1)
 print('PASS host-specific deployment profile, revision checks and plugin selection')
+
+api('workers',agent,expect=401)
+workers=api('workers')
+assert isinstance(workers,list)
+if os.getenv('TEST_PULL')=='1':
+    assert any(w['online'] and 'lab' in w['sites'] for w in workers)
+print('PASS authenticated polling worker health and site assignment')

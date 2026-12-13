@@ -503,6 +503,7 @@
             <option>paused</option>
             <option>archived</option></select
           ><button onclick="hosts()">Refresh</button
+          ><button id="workers" onclick="showWorkers()">Poll workers</button
           ><button class="green end" id="addHost" onclick="editHost()">
             + Add host
           </button>
@@ -1033,6 +1034,17 @@
           hostError(err);
         }
       };
+    }
+    async function showWorkers() {
+      try {
+        const rows = await api("workers");
+        openHostDialog("<h2>Poll workers</h2><small>Lintas site · offline setelah 45 detik tanpa heartbeat</small>" +
+          (rows.length ? rows.map(w =>
+            "<p>" + badge(w.online ? "OK" : "UNKNOWN") + " " + esc(w.name) + " · " +
+            esc(w.sites.join(", ") || "Tanpa target") + "<br>" + w.succeeded + " berhasil · " +
+            w.failed + " gagal · " + new Date(w.heartbeat).toLocaleString() + "</p>"
+          ).join("") : "<p>Belum ada worker terdaftar.</p>"));
+      } catch (e) { hostError(e); }
     }
     async function discover(id, edit = false) {
       const path = "hosts/" + id;
