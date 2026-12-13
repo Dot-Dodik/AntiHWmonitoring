@@ -1,0 +1,54 @@
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: rustmon
+      POSTGRES_DB: rustmon
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Generate .env first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rustmon", "-d", "rustmon"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+  server:
+    image: rustmon:0.1.0
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rustmon:${DB_PASSWORD}@db:5432/rustmon
+      BIND_ADDR: 0.0.0.0:8080
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
+      AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+  collector:
+    image: rustmon:0.1.0
+    pull_policy: never
+    command: ["agent"]
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      SERVER_ADDR: server:8080
+      AGENT_TOKEN: ${AGENT_TOKEN}
+      SITE: local
+      MONITOR_HOST: collector
+      INTERVAL: "15"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+volumes:
+  pgdata:
