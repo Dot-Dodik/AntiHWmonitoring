@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.2.0
+# HWMonitoring · RustMon 0.3.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -145,7 +145,7 @@ GitHub Actions menjalankan build, unit test dan integrasi Compose di runner seme
 | Method | Path | Akses |
 |---|---|---|
 | GET | /healthz | Tanpa token, memeriksa koneksi database |
-| POST | /api/ingest | AGENT_TOKEN, JSON site, host, cpu, memory, disk dalam persen |
+| POST | /api/ingest | AGENT_TOKEN, JSON v1 atau v2 |
 | GET | /api/dashboard?site=&status=&q=&page=0 | ADMIN_TOKEN, halaman dimulai dari nol |
 | GET | /api/checks/{id} | ADMIN_TOKEN, detail, sampel dan event |
 | POST | /api/checks/{id}/ack | ADMIN_TOKEN, JSON note dan changed dari detail terbaru. Note kosong menghapus ACK |
@@ -155,3 +155,47 @@ Gunakan Authorization dengan skema Bearer. Status 409 berarti insiden telah beru
 ## Batas versi ini
 
 Belum ada uji kapasitas 10.000 host. Satu koneksi PostgreSQL dan penulisan setiap sampel sesuai untuk percobaan kecil. Belum ada HA, antrean offline, retry SOFT/HARD, RBAC, mTLS, SNMP, agen Windows, integrasi agen Checkmk, notifikasi eksternal, Agent Bakery, BI, laporan SLA atau editor ruleset. Frontend masih JavaScript. Evaluasi kebutuhan ini sebelum pemakaian produksi.
+
+## v0.3.0 · Shared Core dan protokol JSON v2
+
+Upgrade server lebih dulu. Simpan cadangan database dan .env, lalu jalankan
+`docker compose up -d --build --wait`. Migrasi otomatis menandai data lama sebagai
+persen dan mengizinkan sensor tanpa nilai. Jangan jalankan server lama bersama
+server baru pada database ini. Untuk rollback gunakan cadangan sebelum migrasi.
+
+Agent Linux mengirim v2 secara default. Untuk server lama, set `AGENT_PROTOCOL=1`
+di lingkungan proses agent. Server v0.3 menerima JSON v1 dan v2 melalui POST
+/api/ingest atau saat mengambil GET /v1/report. Nama URL pull tetap sama.
+Pilih satu mode per host. Contoh data sintetis dari perangkat mobile berikut
+memperlihatkan kontrak untuk pengembangan agen berikutnya.
+
+```json
+{
+  "version": 2,
+  "site": "lab",
+  "host": "phone-01",
+  "complete": true,
+  "metrics": [
+    {"id":"Memory","value":54,"unit":"percent","limits":{"warn":80,"crit":95}},
+    {"id":"Battery","value":98,"unit":"percent","limits":{"warn":25,"crit":10}},
+    {"id":"WiFi","value":-83,"unit":"dbm","limits":{"warn":-70,"crit":-80}},
+    {"id":"Temperature","value":null,"unit":"celsius"}
+  ]
+}
+```
+
+- Batasi JSON hingga 16 KiB dan 1–67 metrik unik per laporan. Gunakan ID stabil
+  sepanjang 1–100 karakter ASCII berupa huruf, angka, titik, tanda hubung atau garis bawah.
+  CPU, Memory dan pengecualian nama `Filesystem /` aktif otomatis dan memakai persen.
+  Terima layanan tambahan melalui Hosts. Metrik yang tidak didukung boleh dihilangkan.
+- Unit yang diterima adalah percent, dbm, celsius, ms dan seconds. Nilai null berarti
+  UNKNOWN dan tidak menghasilkan sampel angka. Riwayat memakai waktu penerimaan server.
+- Ambang inklusif. Jika warn lebih besar dari crit maka nilai rendah lebih buruk.
+  Tanpa limits, angka valid berstatus OK. Pada contoh, Battery OK dan WiFi CRIT.
+- Pakai complete=false untuk laporan parsial. Dua laporan lengkap berturut-turut
+  tanpa ID yang sebelumnya ada membuat layanan tersebut vanished.
+- src/protocol.rs berisi Snapshot, Metric, Limits, Unit dan normalisasi WireReport.
+  Crate rustmon dapat digunakan dengan default-features=false tanpa server dan PostgreSQL.
+  Jalankan `cargo test --locked --no-default-features` untuk core, lalu
+  `cargo test --locked` untuk build standar. Collector Windows dan aplikasi Android
+  belum disertakan. Format teks Checkmk memerlukan adapter tersendiri.

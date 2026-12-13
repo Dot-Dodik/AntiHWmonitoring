@@ -736,8 +736,8 @@
               "</td><td>" +
               esc(c.service) +
               "</td><td>" +
-              c.value.toFixed(1) +
-              "%</td><td>" +
+              measurement(c) +
+              "</td><td>" +
               Math.max(0, c.age) +
               " s</td><td>" +
               esc(c.site) +
@@ -751,23 +751,29 @@
           e.message + " · Data sebelumnya mungkin kedaluwarsa.";
       }
     }
-    function chart(points) {
+    function measurement(c) {
+      return c.value == null ? "—" : c.value.toFixed(1) + " " + esc(c.unit || "%");
+    }
+    function chart(points, unit) {
       if (!points.length) return "<p>Belum ada sampel.</p>";
+      const values = points.map(p => p.value);
+      const lo = unit === "%" ? 0 : Math.min(...values, 0);
+      const hi = unit === "%" ? 100 : Math.max(...values, 0, lo + 1);
       const xy = points.map((s, i) => [
         36 + (i * 468) / Math.max(1, points.length - 1),
-        120 - s.value,
+        120 - 100 * (s.value - lo) / (hi - lo),
       ]);
       return (
         '<svg viewBox="0 0 520 150"><g fill="#bcd0db" font-size="11">' +
-        [0, 50, 80, 95]
+        [0, 50, 100]
           .map(
             (n) =>
               '<text x="6" y="' +
               (124 - n) +
               '">' +
-              n +
-              '%</text><path stroke="' +
-              (n === 80 ? "#ffca54" : n === 95 ? "#ff626c" : "#334046") +
+              Number((lo + n * (hi - lo) / 100).toPrecision(3)) +
+              '</text><path stroke="' +
+              "#334046" +
               '" stroke-dasharray="3,4" d="M36 ' +
               (120 - n) +
               'H504"/>',
@@ -790,8 +796,8 @@
               '" r="2" fill="#24d693"><title>' +
               new Date(points[i].ts).toLocaleString() +
               " · " +
-              points[i].value.toFixed(1) +
-              "%</title></circle>",
+              measurement({value: points[i].value, unit}) +
+              "</title></circle>",
           )
           .join("") +
         "</svg>"
@@ -811,12 +817,12 @@
           "<h2>" +
           esc(c.service) +
           " · " +
-          c.value.toFixed(1) +
-          "%</h2><p>Last seen " +
+          measurement(c) +
+          "</h2><p>Last seen " +
           new Date(c.seen).toLocaleString() +
           "</p>" +
-          chart(d.history || []) +
-          "<small>120 sampel terakhir · WARN ≥80% · CRIT ≥95%</small>" +
+          chart(d.history || [], c.unit || "%") +
+          "<small>Hingga 120 sampel terakhir dalam satuan yang sama</small>" +
           (c.state === "OK"
             ? ""
             : c.ack
@@ -991,7 +997,7 @@
  <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode === "pull" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
  <p class="muted">${active ? "Service tambahan memerlukan persetujuan. Vanished berarti tidak muncul dalam dua laporan lengkap." : "Aktifkan host untuk mengelola service."}</p>
  <div class="scroll"><table><thead><tr><th>Service</th><th>Discovery</th><th>Last value</th><th>Action</th></tr></thead>
- <tbody id="inventory">${services.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${s.lifecycle}</td><td>${s.value.toFixed(1)}%</td><td>${active && s.decision !== "active" && !s.misses ? '<button data-i="' + i + '" data-choice="active" class="chip active">Accept</button> ' : ""}${active && s.decision !== "ignored" ? '<button data-i="' + i + '" data-choice="ignored" class="chip">Ignore</button>' : ""}</td></tr>`).join("")}</tbody></table></div>${services.length ? "" : "<p>Menunggu laporan agen.</p>"}`);
+ <tbody id="inventory">${services.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${s.lifecycle}</td><td>${measurement(s)}</td><td>${active && s.decision !== "active" && !s.misses ? '<button data-i="' + i + '" data-choice="active" class="chip active">Accept</button> ' : ""}${active && s.decision !== "ignored" ? '<button data-i="' + i + '" data-choice="ignored" class="chip">Ignore</button>' : ""}</td></tr>`).join("")}</tbody></table></div>${services.length ? "" : "<p>Menunggu laporan agen.</p>"}`);
         $("reloadHost").onclick = () => discover(id);
         $("editHost").onclick = () => editHost(h);
         const update = async (url, body, b) => {

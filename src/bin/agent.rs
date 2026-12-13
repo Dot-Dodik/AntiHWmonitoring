@@ -1,5 +1,5 @@
 // Linux collector. No shell expansion or remote commands.
-use rustmon::{secret, Report};
+use rustmon::{protocol::Snapshot, secret, Report};
 use std::{
     env, fs,
     io::{Read, Write},
@@ -51,11 +51,18 @@ fn disk() -> Result<f64> {
         .trim_end_matches('%')
         .parse()?)
 }
-fn send(addr: &str, key: &str, r: &Report) -> Result<()> {
+fn encode(r: Report) -> Result<serde_json::Value> {
     if !r.valid() {
         return Err("invalid report".into());
     }
-    let body = serde_json::to_string(r)?;
+    match env::var("AGENT_PROTOCOL").as_deref().unwrap_or("2") {
+        "1" => Ok(serde_json::to_value(r)?),
+        "2" => Ok(serde_json::to_value(Snapshot::from(r))?),
+        _ => Err("expected AGENT_PROTOCOL 1 or 2".into()),
+    }
+}
+fn send(addr: &str, key: &str, r: Report) -> Result<()> {
+    let body = serde_json::to_string(&encode(r)?)?;
     let mut s = TcpStream::connect(addr)?;
     s.set_read_timeout(Some(Duration::from_secs(8)))?;
     s.set_write_timeout(Some(Duration::from_secs(8)))?;
@@ -128,7 +135,7 @@ async fn serve_pull() -> Result<()> {
                 .await
                 .ok()
                 .flatten()
-                .filter(Report::valid);
+                .and_then(|r| encode(r).ok());
                 r.map(Json).ok_or(StatusCode::SERVICE_UNAVAILABLE)
             }
         }),
@@ -153,7 +160,7 @@ fn main() -> Result<()> {
         .parse::<u64>()?
         .clamp(5, 120);
     loop {
-        let res = collect().and_then(|r| send(&addr, &key, &r));
+        let res = collect().and_then(|r| send(&addr, &key, r));
         if env::args().any(|v| v == "--once") {
             return res;
         }

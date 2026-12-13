@@ -7,14 +7,14 @@ WITH accepted AS (
  WHERE h.mode=$6 AND h.status='enabled' AND ($7::bigint IS NULL OR h.revision=$7)
  RETURNING site,host
 ), updated AS (
- INSERT INTO checks(site,host,service,value,state,decision)
- SELECT site,host,s,v,st,CASE WHEN s IN ('CPU','Memory','Filesystem /') THEN 'active' ELSE 'new' END
- FROM accepted CROSS JOIN unnest($3::text[],$4::float8[],$5::text[]) AS src(s,v,st)
+ INSERT INTO checks(site,host,service,value,unit,state,decision)
+ SELECT site,host,s,v,u,st,CASE WHEN s IN ('CPU','Memory','Filesystem /') THEN 'active' ELSE 'new' END
+ FROM accepted CROSS JOIN unnest($3::text[],$4::float8[],$5::text[],$9::text[]) AS src(s,v,st,u)
  ON CONFLICT(site,host,service) DO UPDATE SET
- value=excluded.value,seen=now(),state=excluded.state,misses=0,
+ value=excluded.value,unit=excluded.unit,seen=now(),state=excluded.state,misses=0,
  changed=CASE WHEN checks.state<>excluded.state THEN now() ELSE checks.changed END,
  ack=CASE WHEN checks.state<>excluded.state THEN '' ELSE checks.ack END
- RETURNING id,value,decision
+ RETURNING id,value,unit,decision
 ), missing AS (
  UPDATE checks c SET misses=misses+1,
  state=CASE WHEN misses>=1 THEN 'UNKNOWN' ELSE state END,
@@ -23,6 +23,6 @@ WITH accepted AS (
  FROM accepted a WHERE c.site=a.site AND c.host=a.host
  AND $8::boolean AND misses<2 AND NOT (service=ANY($3::text[]))
 ), recorded AS (
- INSERT INTO samples(check_id,value) SELECT id,value FROM updated WHERE decision='active'
+ INSERT INTO samples(check_id,value,unit) SELECT id,value,unit FROM updated WHERE value IS NOT NULL AND decision='active'
 )
 SELECT EXISTS(SELECT 1 FROM accepted)

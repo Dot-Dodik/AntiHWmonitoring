@@ -5,7 +5,10 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use rustmon::{secret, severity, Report};
+use rustmon::{
+    protocol::{Snapshot, WireReport},
+    secret,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -36,9 +39,9 @@ fn db_err(e: tokio_postgres::Error) -> Code {
     eprintln!("postgres: {e:?}");
     Code::SERVICE_UNAVAILABLE
 }
-async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<Report>) -> Result<Code> {
+async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Result<Code> {
     authorize(&h, &a.agent)?;
-    management::store(&a, r, None).await
+    management::store(&a, r.normalize().ok_or(Code::BAD_REQUEST)?, None).await
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -63,7 +66,7 @@ async fn dashboard(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> R
 }
 async fn detail(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
     authorize(&h, &a.admin)?;
-    let row=a.db.query_opt("SELECT jsonb_build_object('check',c,'history',(SELECT jsonb_agg(x ORDER BY ts) FROM (SELECT ts,value FROM samples WHERE check_id=c.id ORDER BY ts DESC LIMIT 120)x),'events',(SELECT jsonb_agg(y ORDER BY id DESC) FROM (SELECT * FROM events WHERE check_id=c.id ORDER BY id DESC LIMIT 20)y)) FROM checks c WHERE id=$1",&[&id]).await.map_err(db_err)?.ok_or(Code::NOT_FOUND)?;
+    let row=a.db.query_opt("SELECT jsonb_build_object('check',c,'history',(SELECT jsonb_agg(x ORDER BY ts) FROM (SELECT ts,value FROM samples WHERE check_id=c.id AND unit=c.unit ORDER BY ts DESC LIMIT 120)x),'events',(SELECT jsonb_agg(y ORDER BY id DESC) FROM (SELECT * FROM events WHERE check_id=c.id ORDER BY id DESC LIMIT 20)y)) FROM checks c WHERE id=$1",&[&id]).await.map_err(db_err)?.ok_or(Code::NOT_FOUND)?;
     Ok(Json(row.get(0)))
 }
 #[derive(Deserialize)]

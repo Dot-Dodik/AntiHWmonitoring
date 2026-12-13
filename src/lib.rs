@@ -1,5 +1,7 @@
+pub mod protocol;
 use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct Report {
     pub site: String,
     pub host: String,

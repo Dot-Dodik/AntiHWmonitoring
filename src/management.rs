@@ -59,7 +59,7 @@ impl Pull {
     }
 }
 
-async fn fetch(addr: &str, key: &str) -> Option<Report> {
+async fn fetch(addr: &str, key: &str) -> Option<Snapshot> {
     let io = TokioIo::new(TcpStream::connect(addr).await.ok()?);
     let (mut client, connection) = hyper::client::conn::http1::handshake(io).await.ok()?;
     tokio::spawn(async move {
@@ -80,33 +80,25 @@ async fn fetch(addr: &str, key: &str) -> Option<Report> {
         .await
         .ok()?
         .to_bytes();
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice::<WireReport>(&bytes)
+        .ok()?
+        .normalize()
 }
-pub async fn store(a: &App, r: Report, rev: Option<i64>) -> Result<Code> {
+pub async fn store(a: &App, r: Snapshot, rev: Option<i64>) -> Result<Code> {
     if !r.valid() {
         return Err(Code::BAD_REQUEST);
     }
-    let complete = r.services.is_some();
-    let mut vals = vec![r.cpu, r.memory, r.disk];
-    let mut names = vec![
-        "CPU".to_owned(),
-        "Memory".to_owned(),
-        "Filesystem /".to_owned(),
-    ];
-    for (k, v) in r.services.unwrap_or_default() {
-        names.push(k);
-        vals.push(v)
-    }
-    let states = vals
-        .iter()
-        .map(|v| severity(*v, 80., 95.))
-        .collect::<Vec<_>>();
+    let complete = r.complete;
+    let names: Vec<_> = r.metrics.iter().map(|m| m.id.as_str()).collect();
+    let vals: Vec<_> = r.metrics.iter().map(|m| m.value).collect();
+    let states: Vec<_> = r.metrics.iter().map(|m| m.state()).collect();
+    let units: Vec<_> = r.metrics.iter().map(|m| m.unit.symbol()).collect();
     let mode = if rev.is_some() { "pull" } else { "push" };
     let ok: bool =
         a.db.query_one(
             include_str!("report.sql"),
             &[
-                &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete,
+                &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units,
             ],
         )
         .await

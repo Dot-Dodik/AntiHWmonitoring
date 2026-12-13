@@ -91,3 +91,27 @@ if os.getenv('TEST_PULL')=='1':
     api('hosts',admin,dict(pull,mode='push'))
     api(hp+'/poll',admin,{},409)
     print('PASS authenticated pull and mode isolation')
+
+# A device may have no CPU reading. Null measurements must not become zeroes.
+phone='phone-'+uuid.uuid4().hex
+battery=dict(id='Battery',unit='percent',value=98,limits=dict(warn=25,crit=10))
+wifi=dict(id='WiFi',unit='dbm',value=-83,limits=dict(warn=-70,crit=-80))
+packet=dict(version=2,site='mobile',host=phone,complete=True,
+            metrics=[battery,wifi,dict(id='Memory',unit='percent',value=None)])
+api('ingest',agent,packet,204)
+row=api('dashboard?q='+phone)['rows'][0]
+assert row['state']=='UNKNOWN' and row['value'] is None
+assert not api('checks/'+str(row['id']))['history']
+device=api('hosts?site=mobile&q='+phone)[0]
+hp='hosts/'+str(device['id'])
+def readings():
+    return {x['name']:x for x in api(hp)['services']}
+values=readings()
+assert values['Battery']['state']=='OK'
+assert values['WiFi']['state']=='CRIT' and values['WiFi']['unit']=='dBm'
+api('ingest',agent,dict(packet,metrics=[battery,battery]),400)
+api('ingest',agent,dict(packet,version=3),400)
+battery['value']=10
+api('ingest',agent,dict(packet,complete=False,metrics=[battery]),204)
+assert readings()['Battery']['state']=='CRIT' and readings()['WiFi']['misses']==0
+print('PASS v2 optional sensors, inverse thresholds, unit labels and partial inventory')

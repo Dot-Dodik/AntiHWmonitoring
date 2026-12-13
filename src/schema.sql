@@ -39,3 +39,8 @@ ALTER TABLE checks ADD COLUMN IF NOT EXISTS decision text NOT NULL DEFAULT 'acti
  CHECK(decision IN ('new','active','ignored'));
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS misses integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS host_mode ON monitored_hosts(mode,status);
+
+-- v0.3.0. Preserve legacy percentage samples and represent unavailable sensors.
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS unit text NOT NULL DEFAULT '%';
+ALTER TABLE checks ALTER COLUMN value DROP NOT NULL;
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS unit text NOT NULL DEFAULT '%';

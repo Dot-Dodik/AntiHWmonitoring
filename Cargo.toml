@@ -1,15 +1,29 @@
 [package]
 name = "rustmon"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 default-run = "server"
 
 [dependencies]
-axum = "0.8"
+axum = {optional=true, version="0.8"}
 serde = {version="1", features=["derive"]}
 serde_json = "1"
-tokio = {version="1",features=["full"]}
-tokio-postgres = {version="0.7", features=["with-serde_json-1"]}
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-http-body-util = "0.1"
+tokio = {optional=true, version="1",features=["full"]}
+tokio-postgres = {optional=true, version="0.7", features=["with-serde_json-1"]}
+hyper = {optional=true,  version = "1", features = ["client", "http1"] }
+hyper-util = {optional=true,  version = "0.1", features = ["tokio"] }
+http-body-util = {optional=true, version="0.1"}
+
+[features]
+default = ["runtime"]
+runtime = ["dep:axum", "dep:tokio", "dep:tokio-postgres", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+
+[[bin]]
+name = "server"
+path = "src/bin/server.rs"
+required-features = ["runtime"]
+
+[[bin]]
+name = "agent"
+path = "src/bin/agent.rs"
+required-features = ["runtime"]
