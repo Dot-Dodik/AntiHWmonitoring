@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.2.0
+# HWMonitoring · RustMon 1.3.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -523,3 +523,33 @@ Setelah `cargo build --locked`, jalankan `python3 scripts/test-directory.py`
 sebagai pengguna non-root di Linux dengan OpenSSL dan PostgreSQL 16 di PATH.
 Uji memakai direktori LDAPS simulasi, sertifikat sementara, serta PostgreSQL
 lokal terpisah. Port loopback 18084 dan 55646 harus kosong.
+
+## v1.3.0 · Antrean notifikasi webhook
+
+Pengiriman keluar nonaktif secara bawaan. Untuk mengaktifkannya, atur
+WEBHOOK_ID dengan nama tujuan unik dan WEBHOOK_URL dengan URL HTTPS
+penerima yang dikelola sendiri pada semua replika. Gunakan endpoint
+tanpa kredensial, parameter kueri atau rahasia di URL. Penerima harus
+memiliki pembatasan akses jaringan sendiri. Dukungan HTTP tanpa TLS hanya
+untuk simulasi pada 127.0.0.1. Curl harus tersedia di PATH server Linux
+dan sudah disertakan di Docker. Pengiriman langsung tidak mengikuti
+redirect atau proxy. Jangan arahkan konfigurasi pengujian ke penerima nyata.
+
+Perubahan status yang menghasilkan notifikasi baru juga masuk antrean
+PostgreSQL dalam transaksi yang sama. Pesan JSON memuat id, time, site,
+host, service, previous dan state. Penerima harus menyimpan Idempotency-Key
+agar pengiriman ulang tidak menyebabkan aksi berulang. Respons 2xx menandai
+sukses. Maksimal lima percobaan dengan jeda 2, 4, 8 dan 16 detik. Klaim
+kedaluwarsa setelah 30 detik jika proses berhenti. Pengiriman dapat tiba
+di luar urutan. Gunakan time dan id untuk mengurutkan peristiwa.
+
+GET /api/delivery khusus Admin menunjukkan channel, pending, sent dan
+failed untuk tujuan aktif. Retensi mengikuti notifikasi selama 30 hari.
+Gunakan ID baru bila mengganti tujuan supaya antrean lama tidak diteruskan.
+Hapus kedua pengaturan dan mulai ulang semua replika untuk menonaktifkan.
+Mengaktifkan kembali ID yang sama akan melanjutkan antrean tersisa.
+
+Uji dengan `python3 scripts/test-delivery.py` setelah build debug. Skrip
+memerlukan PostgreSQL 16, Python dan curl serta port loopback 55647 dan
+18085. Penerima simulasi memakai port acak lokal. Tidak ada integrasi
+langsung dengan penyedia email atau aplikasi pesan.

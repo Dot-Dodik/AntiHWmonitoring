@@ -115,3 +115,21 @@ CREATE TABLE IF NOT EXISTS access_audit(
  ts timestamptz NOT NULL DEFAULT now(), actor text NOT NULL, role text NOT NULL,
  action text NOT NULL, status integer);
 CREATE INDEX IF NOT EXISTS audit_expiry ON access_audit(ts);
+
+-- v1.3. A channel is enabled explicitly by the API replicas on startup.
+CREATE TABLE IF NOT EXISTS webhook_config(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), channel text);
+CREATE TABLE IF NOT EXISTS webhook_queue(
+ notification bigint PRIMARY KEY REFERENCES notifications ON DELETE CASCADE,
+ channel text NOT NULL, attempts integer NOT NULL DEFAULT 0,
+ due timestamptz DEFAULT now(), delivered timestamptz, response integer);
+CREATE INDEX IF NOT EXISTS webhook_pending ON webhook_queue(channel,due,notification)
+ WHERE due IS NOT NULL;
+CREATE OR REPLACE FUNCTION queue_webhook() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ INSERT INTO webhook_queue(notification,channel)
+ SELECT NEW.id,channel FROM webhook_config WHERE channel IS NOT NULL;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS queue_delivery ON notifications;
+CREATE TRIGGER queue_delivery AFTER INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION queue_webhook();

@@ -38,6 +38,8 @@ enum Role {
     Admin,
 }
 
+#[path = "../delivery.rs"]
+mod delivery;
 #[path = "../identity.rs"]
 mod identity;
 use axum::Extension;
@@ -189,7 +191,7 @@ async fn main() {
         .expect("migration lock");
         if tx
             .execute(
-                "INSERT INTO rustmon_migrations VALUES (12) ON CONFLICT DO NOTHING",
+                "INSERT INTO rustmon_migrations VALUES (13) ON CONFLICT DO NOTHING",
                 &[],
             )
             .await
@@ -239,6 +241,7 @@ async fn main() {
     if role == "worker" {
         return management::schedule(a, name).await;
     }
+    delivery::start(a.clone()).await;
     if role == "embedded" {
         tokio::spawn(management::schedule(a.clone(), name));
     }
@@ -282,6 +285,7 @@ async fn main() {
         .route("/api/checks/{id}/rule", post(rules::save))
         .route("/api/notifications", get(rules::list))
         .route("/api/notifications/{id}/read", post(rules::read))
+        .route("/api/delivery", get(delivery::summary))
         .route("/api/audit", get(identity::audit))
         .route("/api/logout", post(identity::logout))
         .route_layer(axum::middleware::from_fn_with_state(

@@ -99,6 +99,7 @@ jobs:
           export PATH="$(pg_config --bindir):$PATH"
           postgres --version
           python3 scripts/test-directory.py
+          python3 scripts/test-delivery.py
           sh scripts/test-ha.sh
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
