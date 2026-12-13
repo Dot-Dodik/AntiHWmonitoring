@@ -434,6 +434,30 @@
         font-size: 16px;
       }
     }
+    .hostFields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin: 14px 0;
+    }
+    #hostForm input,
+    #hostForm select {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+    }
+    #hostForm input:read-only {
+      opacity: 0.68;
+    }
+    #hostView tr {
+      cursor: pointer;
+    }
+    #hostView small {
+      display: block;
+      max-width: 24ch;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   </style>
 
   <main>
@@ -455,60 +479,111 @@
     <div id="error" class="err" role="alert"></div>
     <div id="panel" hidden>
       <header>
-        <h1>RustMon / Main dashboard</h1>
+        <h1 id="viewTitle">RustMon / Main dashboard</h1>
+        <button
+          id="showHosts"
+          class="active"
+          onclick="showHosts($('hostView').hidden)"
+        >
+          Hosts
+        </button>
         <span class="demo">LIVE</span><small id="stamp" class="end"></small
         ><button onclick="location.reload()">Keluar</button>
       </header>
-      <div class="row">
-        <select id="scope" aria-label="Site">
-          <option value="">All sites</option>
-        </select>
-        <select id="status" aria-label="Status">
-          <option value="">All services</option>
-          <option>PROBLEM</option>
-          <option>CRIT</option>
-          <option>WARN</option>
-          <option>UNKNOWN</option>
-          <option>OK</option>
-          <option>ACK</option>
-        </select>
-        <input
-          id="q"
-          placeholder="Search host or service…"
-          aria-label="Search"
-        /><button class="end" onclick="refresh()">Refresh</button>
-      </div>
-      <div class="grid" id="rings"></div>
-      <article>
-        <h3>
-          Services <small id="matches"></small
-          ><button class="end chip" id="prev">← Prev</button
-          ><button id="next" class="chip">Next →</button>
-        </h3>
-        <div class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>State</th>
-                <th>Host</th>
-                <th>Service</th>
-                <th>Last value</th>
-                <th>Last seen</th>
-                <th>Site</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="rows"></tbody>
-          </table>
+      <section id="hostView" hidden>
+        <div class="row">
+          <input
+            placeholder="Search host, alias or site"
+            id="hostQ"
+            aria-label="Search hosts"
+          /><select id="hostStatus" aria-label="Host status">
+            <option value="">All hosts</option>
+            <option>enabled</option>
+            <option>paused</option>
+            <option>archived</option></select
+          ><button onclick="hosts()">Refresh</button
+          ><button class="green end" id="addHost" onclick="editHost()">
+            + Add host
+          </button>
         </div>
-        <div class="pad muted" id="empty" hidden>
-          Belum ada service yang cocok. Periksa filter atau koneksi agen.
+        <article>
+          <h3>
+            Host management <small id="hostPage"></small
+            ><button class="end chip" id="hostPrev">← Prev</button
+            ><button class="chip" id="hostNext">Next →</button>
+          </h3>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th>Site</th>
+                  <th>Mode</th>
+                  <th>Status</th>
+                  <th>Monitored</th>
+                  <th>New</th>
+                  <th>Vanished</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="hostRows"></tbody>
+            </table>
+          </div>
+          <p id="hostEmpty" class="pad" hidden>Tidak ada host yang cocok.</p>
+        </article>
+      </section>
+      <section id="monitor">
+        <div class="row">
+          <select id="scope" aria-label="Site">
+            <option value="">All sites</option>
+          </select>
+          <select id="status" aria-label="Status">
+            <option value="">All services</option>
+            <option>PROBLEM</option>
+            <option>CRIT</option>
+            <option>WARN</option>
+            <option>UNKNOWN</option>
+            <option>OK</option>
+            <option>ACK</option>
+          </select>
+          <input
+            id="q"
+            placeholder="Search host or service…"
+            aria-label="Search"
+          /><button class="end" onclick="refresh()">Refresh</button>
         </div>
-      </article>
-      <footer>
-        Refresh otomatis 15 detik · Host aktif jika laporan diterima dalam 180
-        detik · Klik service untuk grafik dan riwayat.
-      </footer>
+        <div class="grid" id="rings"></div>
+        <article>
+          <h3>
+            Services <small id="matches"></small
+            ><button class="end chip" id="prev">← Prev</button
+            ><button id="next" class="chip">Next →</button>
+          </h3>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>State</th>
+                  <th>Host</th>
+                  <th>Service</th>
+                  <th>Last value</th>
+                  <th>Last seen</th>
+                  <th>Site</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <div class="pad muted" id="empty" hidden>
+            Belum ada service yang cocok. Periksa filter atau koneksi agen.
+          </div>
+        </article>
+        <footer>
+          Refresh otomatis 15 detik · Host aktif jika laporan diterima dalam 180
+          detik · Klik service untuk grafik dan riwayat.
+        </footer>
+      </section>
     </div>
     <dialog id="modal">
       <div id="content"></div>
@@ -593,12 +668,17 @@
           res.status === 401
             ? "Token tidak valid"
             : res.status === 409
-              ? "Status berubah. Buka kembali detail service."
-              : "API error " + res.status,
+              ? "Data sudah berubah, host duplikat atau mode tidak sesuai. Muat ulang."
+              : res.status === 422
+                ? "Target pull belum terdaftar di PULL_TARGETS."
+                : [502, 504].includes(res.status)
+                  ? "Agen pull belum merespons. Periksa konfigurasi dan identitas host."
+                  : "API error " + res.status,
         );
       if (res.status !== 204) return res.json();
     }
     async function refresh() {
+      if ($("monitor").hidden) return;
       const ticket = ++seq;
       const site = $("scope").value;
       try {
@@ -805,7 +885,167 @@
       timer = setTimeout(refresh, 250);
     };
     setInterval(() => {
-      if (!$("panel").hidden) refresh();
+      if (!$("panel").hidden) $("hostView").hidden ? refresh() : hosts();
     }, 15000);
+    let hPage = 0,
+      hSeq = 0,
+      hTimer;
+    const hostError = (e) => {
+      const alert = $("modal").open ? $("hostError") : $("error");
+      if (alert) alert.textContent = e.message;
+    };
+    async function hosts() {
+      const ticket = ++hSeq;
+      try {
+        const result = await api(
+          "hosts?" +
+            new URLSearchParams({
+              q: $("hostQ").value,
+              status: $("hostStatus").value,
+              page: hPage,
+            }),
+        );
+        if (ticket !== hSeq) return;
+        $("error").textContent = "";
+        $("stamp").textContent = "Updated " + new Date().toLocaleTimeString();
+        $("hostPrev").disabled = hPage === 0;
+        $("hostNext").disabled = result.length < 51;
+        $("hostPage").textContent = "Page " + (hPage + 1);
+        $("hostRows").innerHTML = result
+          .slice(0, 50)
+          .map(
+            (h) =>
+              `<tr data-i="${h.id}"><td><strong>${esc(h.host)}</strong><br><small>${esc(h.alias)}</small></td><td>${esc(h.site)}</td><td>${h.mode.toUpperCase()}</td><td>${h.status} · ${h.freshness}</td><td>${h.active}</td><td>${h.pending}</td><td>${h.vanished}</td><td><button class="chip active">Discovery</button> <button class="chip" data-edit>Edit</button></td></tr>`,
+          )
+          .join("");
+        $("hostEmpty").hidden = result.length > 0;
+      } catch (e) {
+        hostError(e);
+      }
+    }
+    function showHosts(on) {
+      $("monitor").hidden = on;
+      $("hostView").hidden = !on;
+      $("viewTitle").textContent = on
+        ? "RustMon / Hosts"
+        : "RustMon / Main dashboard";
+      $("showHosts").textContent = on ? "Dashboard" : "Hosts";
+      if (on) {
+        ++seq;
+        hosts();
+      } else {
+        ++hSeq;
+        refresh();
+      }
+    }
+    function openHostDialog(html) {
+      $("content").innerHTML =
+        html + '<p role="alert" class="err" id="hostError"></p>';
+      if (!$("modal").open) $("modal").showModal();
+    }
+    function editHost(
+      h = { site: "", host: "", alias: "", mode: "push", status: "enabled" },
+    ) {
+      openHostDialog(`<h2>${h.id ? "Edit host" : "Add host"}</h2>
+ <form id="hostForm">
+ <div class="hostFields"><label>Site<input id="siteName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+"></label>
+ <label>Host<input id="hostName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+"></label></div>
+ <label>Alias<input id="alias" maxlength="100"></label>
+ <div class="hostFields"><label>Mode<select id="mode"><option value="push">Push</option><option value="pull">Pull</option></select></label>
+ <label>Status<select id="managedStatus"><option value="enabled">Enabled</option><option value="paused">Paused</option><option value="archived">Archived</option></select></label></div>
+ <p class="muted">Gunakan mode yang sama di agen. Pull memerlukan target terdaftar di server. Pause dan arsip menghentikan monitoring tanpa menghapus riwayat.</p>
+ <button class="green">Save host</button></form>`);
+      $("siteName").value = h.site;
+      $("hostName").value = h.host;
+      $("siteName").readOnly = $("hostName").readOnly = !!h.id;
+      $("alias").value = h.alias;
+      $("mode").value = h.mode;
+      $("managedStatus").value = h.status;
+      $("hostForm").onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const row = await api("hosts", {
+            id: h.id,
+            revision: h.revision,
+            site: $("siteName").value.trim(),
+            host: $("hostName").value.trim(),
+            alias: $("alias").value.trim(),
+            mode: $("mode").value,
+            status: $("managedStatus").value,
+          });
+          await hosts();
+          await discover(row.id);
+        } catch (err) {
+          hostError(err);
+        }
+      };
+    }
+    async function discover(id, edit = false) {
+      const path = "hosts/" + id;
+      try {
+        const { host: h, services } = await api(path);
+        if (edit) return editHost(h);
+        const active = h.status === "enabled";
+        openHostDialog(`<small>Service discovery · ${esc(h.site)} · ${h.mode} · ${h.status}</small><h2>${esc(h.host)}</h2>
+ <p>Last report · ${h.last_seen ? new Date(h.last_seen).toLocaleString() : "Belum ada laporan"}</p>
+ <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode === "pull" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
+ <p class="muted">${active ? "Service tambahan memerlukan persetujuan. Vanished berarti tidak muncul dalam dua laporan lengkap." : "Aktifkan host untuk mengelola service."}</p>
+ <div class="scroll"><table><thead><tr><th>Service</th><th>Discovery</th><th>Last value</th><th>Action</th></tr></thead>
+ <tbody id="inventory">${services.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${s.lifecycle}</td><td>${s.value.toFixed(1)}%</td><td>${active && s.decision !== "active" && !s.misses ? '<button data-i="' + i + '" data-choice="active" class="chip active">Accept</button> ' : ""}${active && s.decision !== "ignored" ? '<button data-i="' + i + '" data-choice="ignored" class="chip">Ignore</button>' : ""}</td></tr>`).join("")}</tbody></table></div>${services.length ? "" : "<p>Menunggu laporan agen.</p>"}`);
+        $("reloadHost").onclick = () => discover(id);
+        $("editHost").onclick = () => editHost(h);
+        const update = async (url, body, b) => {
+          b.disabled = true;
+          try {
+            await api(url, body);
+            await hosts();
+            if ($("modal").open && b.isConnected) await discover(id);
+          } catch (e) {
+            b.disabled = false;
+            hostError(e);
+          }
+        };
+        if ($("poll"))
+          $("poll").onclick = (e) => update(path + "/poll", {}, e.target);
+        $("inventory").onclick = (e) => {
+          const b = e.target.closest("button");
+          if (!b) return;
+          const s = services[b.dataset.i];
+          update(
+            path + "/services/" + s.id,
+            {
+              seen: s.seen,
+              previous: s.decision,
+              misses: s.misses,
+              decision: b.dataset.choice,
+            },
+            b,
+          );
+        };
+      } catch (e) {
+        hostError(e);
+      }
+    }
+    $("hostRows").onclick = (e) => {
+      const tr = e.target.closest("tr");
+      if (tr) discover(tr.dataset.i, e.target.hasAttribute("data-edit"));
+    };
+    $("hostQ").oninput = () => {
+      hPage = 0;
+      clearTimeout(hTimer);
+      hTimer = setTimeout(hosts, 250);
+    };
+    $("hostStatus").onchange = () => {
+      hPage = 0;
+      hosts();
+    };
+    $("hostPrev").onclick = () => {
+      hPage--;
+      hosts();
+    };
+    $("hostNext").onclick = () => {
+      hPage++;
+      hosts();
+    };
   </script>
 </html>

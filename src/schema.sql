@@ -22,3 +22,20 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS check_event ON checks;
 CREATE TRIGGER check_event AFTER INSERT OR UPDATE ON checks FOR EACH ROW EXECUTE FUNCTION log_check();
+
+-- v0.2.0: backfill existing installations without losing check IDs or ACKs.
+CREATE TABLE IF NOT EXISTS monitored_hosts(
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ site text NOT NULL, host text NOT NULL, alias text NOT NULL DEFAULT '',
+ mode text NOT NULL DEFAULT 'push' CHECK(mode IN ('push','pull')),
+ status text NOT NULL DEFAULT 'enabled' CHECK(status IN ('enabled','paused','archived')),
+ revision bigint NOT NULL DEFAULT 1, last_seen timestamptz,
+ UNIQUE(site,host));
+INSERT INTO monitored_hosts(site,host,last_seen)
+ SELECT site,host,max(seen) FROM checks GROUP BY site,host
+ ON CONFLICT (site,host) DO NOTHING;
+
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS decision text NOT NULL DEFAULT 'active'
+ CHECK(decision IN ('new','active','ignored'));
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS misses integer NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS host_mode ON monitored_hosts(mode,status);

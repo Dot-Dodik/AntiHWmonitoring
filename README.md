@@ -1,6 +1,6 @@
-# RustMon 0.1.0
+# HWMonitoring · RustMon 0.2.0
 
-Monitoring Linux untuk lab privat. Ekstrak ZIP dan gunakan isi direktori RustMon sebagai root repository GitHub. Paket berisi kode sumber lengkap untuk versi awal ini. Implementasi independen ini belum setara Checkmk Enterprise.
+Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
 ## Jalankan dengan Docker Compose
 
@@ -33,6 +33,58 @@ Collector membaca CPU selama satu detik dari /proc/stat, memori dari MemAvailabl
 CPU, memori dan disk memakai ambang tetap 80% WARN dan 95% CRIT. Mesin menerapkan perubahan langsung. Jika tidak ada laporan selama 180 detik, pemeriksaan berkala setiap 15 detik menandai status UNKNOWN. Nilai yang ditampilkan tetap observasi terakhir. ACTIVE menandakan laporan masih baru dan tidak memastikan semua service OK. Identitas unik terdiri dari site, host dan service. Gunakan nama host berbeda per site. Filter pencarian dan status hanya mengubah tabel. Statistik atas mengikuti site yang dipilih.
 
 Retensi sampel 24 jam dan riwayat event 30 hari, dibersihkan per jam. Grafik menampilkan maksimal 120 sampel dengan jarak horizontal seragam per observasi. Tabel menampilkan 50 service per halaman. Ringkasan site belum melakukan replikasi antarserver.
+
+## Host Management dan Service Discovery
+
+Pilih **Hosts → Add host**. Isi site dan host yang persis sama dengan SITE dan MONITOR_HOST pada agen. Identitas ini tetap. Gunakan alias untuk mengganti nama tampilan. Host baru tanpa laporan berstatus pending. Mode push tetap mendaftarkan host yang belum dikenal secara otomatis bila token agen valid.
+
+| Kontrol | Efek |
+|---|---|
+| Edit | Ubah alias, mode dan status. Simpan ditolak bila revisi sudah berubah |
+| Paused / Archived | Hentikan monitoring, tolak ingest dan sembunyikan dari dashboard. Riwayat mengikuti retensi. Pulihkan dengan Enabled |
+| Discovery | Baca inventaris dari laporan terakhir host itu. Tidak memindai jaringan |
+| Accept | Mulai merekam sampel tambahan sejak laporan berikutnya |
+| Ignore | Keluarkan dari monitoring, pertahankan identitas dan histori lama |
+| Refresh / Pull now | Baca ulang inventaris / minta laporan langsung untuk host pull aktif |
+
+CPU, Memory dan Filesystem / aktif otomatis agar agen lama tetap berfungsi. Agen Linux v0.2 juga mengirim CPU.iowait serta Swap jika tersedia. Service tambahan dimulai sebagai new. Agen bisa menyertakan objek services dengan maksimal 64 kunci berisi persentase 0–100, misalnya `"services":{"queue":83.5}`. Dua inventaris lengkap berturut-turut tanpa service menandainya vanished. Untuk service aktif ini berarti UNKNOWN. Saat kembali, ID dan pilihan sebelumnya tetap sama. Field services yang absen atau null menandakan inventaris parsial. Timeout tidak menghapus inventaris.
+
+### Push dan pull
+
+Push adalah default. Agent mengirim POST /api/ingest ke server dengan AGENT_TOKEN. Pada pull, agen hanya menyediakan GET /v1/report memakai PULL_TOKEN tersendiri. Server mengambil snapshot setiap 60 detik dengan timeout 8 detik dan maksimum 32 pengambilan paralel. Pull hanya diizinkan untuk pasangan site/host yang terdaftar pada konfigurasi server. Respons dengan identitas berbeda ditolak. Mengubah mode host di UI tidak mengonfigurasi proses agen. Ubah AGENT_MODE di mesin agen juga dan jalankan ulang.
+
+Gunakan jaringan privat yang tepercaya atau tunnel terenkripsi. HTTP ini tidak menyediakan TLS. Semua agen pull dalam satu instalasi berbagi PULL_TOKEN, gunakan token yang berbeda dari ADMIN_TOKEN dan AGENT_TOKEN. Jangan masukkan token ke alamat, repository, atau antarmuka. Protokol HWMonitoring belum kompatibel langsung dengan Checkmk Agent.
+
+### Coba pull di Docker
+
+Setelah membuat .env dan membangun server, jalankan dari direktori proyek. Skrip berikut menambahkan token untuk instalasi lama bila belum ada. Tidak ada port agen demo yang diterbitkan ke host.
+
+```sh
+grep -q '^PULL_TOKEN=' .env || printf '\nPULL_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
+export COMPOSE_PROFILES=pull-demo
+export PULL_TARGETS=lab/pull-demo=pull-demo:9876
+docker compose up -d --wait
+```
+
+Untuk pemakaian tetap, simpan COMPOSE_PROFILES dan PULL_TARGETS ke .env lokal. Dari **Hosts → Add host**, gunakan site **lab**, host **pull-demo**, mode **Pull**, status **Enabled**. Klik **Save host → Pull now**. Pilih Accept untuk CPU.iowait. Host local/collector tetap menggunakan push.
+
+Untuk agen Linux terpisah, set SITE, MONITOR_HOST, AGENT_MODE=pull, PULL_BIND dan PULL_TOKEN pada proses agent. Default bind 127.0.0.1:9876. Dalam container gunakan alamat yang dapat dijangkau dari server melalui jaringan internal. Format PULL_TARGETS di server adalah daftar dipisahkan koma, misalnya `lab/node01=node01:9876,lab/node02=node02:9876`. Restart server setelah mengubah daftar. Host pull baru belum dijadwalkan sampai ditambahkan di UI.
+
+### Upgrade dari v0.1
+
+Cadangkan database seperti pada bagian Operasi dan pertahankan .env serta volume PostgreSQL. Jalankan git pull --ff-only lalu docker compose build server dan docker compose up -d --wait. Pastikan server dan collector memakai image rustmon:0.2.0. Migrasi otomatis saat startup mengisi tabel host dari checks lama dalam mode push. Riwayat dan ACK tetap ada. Jangan menjalankan dua versi server pada database yang sama.
+
+### API operator
+
+Gunakan ADMIN_TOKEN seperti pada bagian Endpoint. Klien harus memuat ulang setelah HTTP 409. HTTP 422 pada konfigurasi pull berarti target belum didaftarkan.
+
+| Metode | Rute | Permintaan |
+|---|---|---|
+| GET | /api/hosts | Filter q, site, status, page. Halaman 50 host dengan baris ke-51 sebagai penanda halaman berikut |
+| POST | /api/hosts | site, host, alias, mode, status. Untuk mengedit tambahkan id dan revision dari pembacaan terakhir |
+| GET | /api/hosts/{id} | Data host dan daftar services |
+| POST | /api/hosts/{id}/poll | Tarik laporan dari host pull aktif |
+| POST | /api/hosts/{id}/services/{check} | decision active atau ignored, previous, seen dan misses dari inventaris terbaru |
 
 ## Agen Linux di luar container
 
@@ -79,6 +131,7 @@ GitHub Actions menjalankan build, unit test dan integrasi Compose di runner seme
 
 ## Peta kode
 
+- src/management.rs menangani konfigurasi host, inventaris, keputusan service dan penjadwalan pull.
 - src/bin/server.rs menangani API, stale check dan retensi.
 - src/bin/agent.rs mengoleksi metrik Linux.
 - src/lib.rs berisi tipe laporan, validasi dan aturan status.
@@ -102,16 +155,3 @@ Gunakan Authorization dengan skema Bearer. Status 409 berarti insiden telah beru
 ## Batas versi ini
 
 Belum ada uji kapasitas 10.000 host. Satu koneksi PostgreSQL dan penulisan setiap sampel sesuai untuk percobaan kecil. Belum ada HA, antrean offline, retry SOFT/HARD, RBAC, mTLS, SNMP, agen Windows, integrasi agen Checkmk, notifikasi eksternal, Agent Bakery, BI, laporan SLA atau editor ruleset. Frontend masih JavaScript. Evaluasi kebutuhan ini sebelum pemakaian produksi.
-
-## Upload ke GitHub
-
-Ekstrak dulu. Unggah seluruh isi folder, termasuk .github, .gitignore dan .dockerignore. Jika memakai Git dengan repository kosong, jalankan dari root proyek setelah mengganti URL contoh.
-
-```sh
-git init -b main
-git add .
-git status --short
-git commit -m "Initial RustMon Linux monitoring MVP"
-git remote add origin https://github.com/USERNAME/REPOSITORY.git
-git push -u origin main
-```

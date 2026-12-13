@@ -6,6 +6,9 @@ pub struct Report {
     pub cpu: f64,
     pub memory: f64,
     pub disk: f64,
+    /// Omitted means the inventory was incomplete, not that services vanished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<std::collections::BTreeMap<String, f64>>,
 }
 pub fn valid_id(v: &str) -> bool {
     (1..=100).contains(&v.len())
@@ -16,6 +19,14 @@ impl Report {
     pub fn valid(&self) -> bool {
         valid_id(&self.host)
             && valid_id(&self.site)
+            && self.services.as_ref().is_none_or(|m| {
+                m.len() <= 64
+                    && m.iter().all(|(k, v)| {
+                        valid_id(k)
+                            && !matches!(k.as_str(), "CPU" | "Memory")
+                            && (0.0..=100.).contains(v)
+                    })
+            })
             && [self.cpu, self.memory, self.disk]
                 .iter()
                 .all(|x| (0.0..=100.).contains(x))
@@ -59,7 +70,8 @@ mod tests {
             host: "h".into(),
             cpu: 101.,
             memory: 0.,
-            disk: 0.
+            disk: 0.,
+            services: None
         }
         .valid())
     }

@@ -12,7 +12,10 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{Client, NoTls};
 type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
+#[path = "../management.rs"]
+mod management;
 struct App {
+    pull: management::Pull,
     db: Client,
     agent: String,
     admin: String,
@@ -35,22 +38,7 @@ fn db_err(e: tokio_postgres::Error) -> Code {
 }
 async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<Report>) -> Result<Code> {
     authorize(&h, &a.agent)?;
-    if !r.valid() {
-        return Err(Code::BAD_REQUEST);
-    }
-    let vals = vec![r.cpu, r.memory, r.disk];
-    let names = vec!["CPU", "Memory", "Filesystem /"];
-    let states = vals
-        .iter()
-        .map(|v| severity(*v, 80., 95.))
-        .collect::<Vec<_>>();
-    a.db.execute(
-        include_str!("../report.sql"),
-        &[&r.site, &r.host, &names, &vals, &states],
-    )
-    .await
-    .map_err(db_err)?;
-    Ok(Code::NO_CONTENT)
+    management::store(&a, r, None).await
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -120,12 +108,20 @@ async fn main() {
     db.batch_execute(include_str!("../schema.sql"))
         .await
         .expect("schema");
-    let a = Arc::new(App { db, agent, admin });
+    let pull = management::Pull::load();
+    pull.verify_separation(&agent, &admin);
+    let a = Arc::new(App {
+        db,
+        agent,
+        admin,
+        pull,
+    });
+    tokio::spawn(management::schedule(a.clone()));
     let worker = a.clone();
     tokio::spawn(async move {
         let mut ticks = 0;
         loop {
-            if let Err(e)=worker.db.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
+            if let Err(e)=worker.db.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
             if ticks == 0 {
                 if let Err(e)=worker.db.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'").await{db_err(e);}
             }
@@ -140,6 +136,10 @@ async fn main() {
         )
         .route("/healthz", get(health))
         .route("/api/ingest", post(ingest))
+        .route("/api/hosts", get(management::list).post(management::save))
+        .route("/api/hosts/{id}", get(management::inventory))
+        .route("/api/hosts/{id}/poll", post(management::poll))
+        .route("/api/hosts/{id}/services/{check}", post(management::decide))
         .route("/api/dashboard", get(dashboard))
         .route("/api/checks/{id}", get(detail))
         .route("/api/checks/{id}/ack", post(ack))

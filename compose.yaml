@@ -14,7 +14,7 @@ services:
       retries: 20
     restart: unless-stopped
   server:
-    image: rustmon:0.1.0
+    image: rustmon:0.2.0
     build: .
     depends_on:
       db:
@@ -24,6 +24,8 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
       AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
+      PULL_TARGETS: ${PULL_TARGETS:-}
+      PULL_TOKEN: ${PULL_TOKEN:-}
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
     healthcheck:
@@ -35,7 +37,7 @@ services:
     read_only: true
     cap_drop: [ALL]
   collector:
-    image: rustmon:0.1.0
+    image: rustmon:0.2.0
     pull_policy: never
     command: ["agent"]
     depends_on:
@@ -50,5 +52,19 @@ services:
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
+  pull-demo:
+    profiles: ["pull-demo"]
+    image: rustmon:0.2.0
+    pull_policy: never
+    command: ["agent"]
+    environment:
+      AGENT_MODE: pull
+      PULL_BIND: 0.0.0.0:9876
+      PULL_TOKEN: ${PULL_TOKEN:-}
+      SITE: lab
+      MONITOR_HOST: pull-demo
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
 volumes:
   pgdata:

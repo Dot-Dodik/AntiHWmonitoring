@@ -40,3 +40,54 @@ detail=api(path)
 assert detail['check']['ack']=='' and detail['check']['state']=='OK'
 assert len(detail['history'])==3 and len(detail['events'])==3
 print('PASS collector, authorization, validation, states, filters, acknowledgement, recovery, history')
+
+# Stage 2. Keep fixtures separate from the dashboard ACK test.
+api('hosts',agent,expect=401)
+name='managed-'+uuid.uuid4().hex
+cfg=dict(site='lab',host=name,alias='Node',mode='push',status='enabled')
+hostrow=api('hosts',admin,cfg)
+api('hosts',admin,cfg,409)
+hid=hostrow['id']
+hp='hosts/'+str(hid)
+assert api(hp)['services']==[]
+assert api('hosts?site=lab&q='+name)[0]['freshness']=='pending'
+report.update(site='lab',host=name,services={'queue':80})
+api('ingest',agent,report,204)
+def svc():
+    return next(x for x in api(hp)['services'] if x['name']=='queue')
+def decide(s,action,status=204):
+    api(hp+'/services/'+str(s['id']),admin,dict(decision=action,previous=s['decision'],seen=s['seen'],misses=s['misses']),status)
+s=svc()
+assert s['lifecycle']=='new'
+decide(s,'active')
+decide(s,'ignored',409)
+assert api('dashboard?q='+name)['matches']==4
+api('ingest',agent,dict(report,services={}),204)
+assert svc()['misses']==1 and svc()['lifecycle']=='active'
+api('ingest',agent,dict(report,services=None),204)
+assert svc()['misses']==1
+api('ingest',agent,dict(report,services={}),204)
+assert svc()['lifecycle']=='vanished'
+api('ingest',agent,report,204)
+assert svc()['id']==s['id'] and svc()['lifecycle']=='active'
+decide(svc(),'ignored')
+api('ingest',agent,report,204)
+assert svc()['lifecycle']=='ignored' and api('dashboard?q='+name)['matches']==3
+api('hosts',admin,dict(hostrow,mode='pull'),422)
+for status in ['paused','archived','enabled']:
+    old=hostrow
+    hostrow=api('hosts',admin,dict(old,status=status,alias='Updated'))
+    api('hosts',admin,old,409)
+    api('ingest',agent,report,204 if status=='enabled' else 409)
+    assert api('dashboard?q='+name)['matches']==(3 if status=='enabled' else 0)
+print('PASS host CRUD, revisions, pause, archive, restore, accept/ignore and discovery lifecycle')
+if os.getenv('TEST_PULL')=='1':
+    cfg=dict(site='lab',host='pull-demo',alias='Linux pull',mode='pull',status='enabled')
+    pull=api('hosts',admin,cfg)
+    hp='hosts/'+str(pull['id'])
+    api('ingest',agent,dict(report,host='pull-demo'),409)
+    api(hp+'/poll',admin,{},204)
+    assert any(s['name']=='CPU.iowait' for s in api(hp)['services'])
+    api('hosts',admin,dict(pull,mode='push'))
+    api(hp+'/poll',admin,{},409)
+    print('PASS authenticated pull and mode isolation')

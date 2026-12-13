@@ -8,6 +8,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      COMPOSE_PROFILES: pull-demo
+      PULL_TARGETS: lab/pull-demo=pull-demo:9876
+      TEST_PULL: "1"
     steps:
       - name: Fetch repository history and check out event commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

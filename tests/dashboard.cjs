@@ -42,6 +42,39 @@ async function test() {
   $("undo").click();
   await wait(() => !$("rows").textContent.includes("✓ ACK"));
   console.log("PASS DOM login, site and status filters, detail, ACK and undo");
+  $("showHosts").click();
+  await wait(() => $("hostRows").textContent.includes("collector"));
+  const collector = [...$("hostRows").children].find(
+    (tr) => tr.cells[0].textContent.trim() === "collector",
+  );
+  collector.querySelector("button").click();
+  await wait(() => $("modal").open && $("inventory"));
+  assert.ok($("inventory").textContent.includes("CPU.iowait"));
+  // Other discoveries (for example Swap) can still be awaiting approval.
+  const extra = () =>
+    [...$("inventory").children].find(
+      (tr) => tr.cells[0].textContent === "CPU.iowait",
+    );
+  const decision = (choice) =>
+    extra().querySelector('[data-choice="' + choice + '"]');
+  decision("active").click();
+  await wait(() => extra().cells[1].textContent === "active");
+  assert.equal(decision("active"), null);
+  decision("ignored").click();
+  await wait(() => extra().cells[1].textContent === "ignored");
+  $("modal").close();
+  $("addHost").click();
+  $("siteName").value = "ui";
+  $("hostName").value = "ui-test-01";
+  $("hostForm").requestSubmit();
+  await wait(
+    () => $("editHost") && $("content").textContent.includes("ui-test-01"),
+  );
+  $("editHost").click();
+  $("managedStatus").value = "archived";
+  $("hostForm").requestSubmit();
+  await wait(() => $("hostRows").textContent.includes("archived"));
+  console.log("PASS DOM host management and service discovery");
   dom.window.close();
 }
 test().catch((e) => {
