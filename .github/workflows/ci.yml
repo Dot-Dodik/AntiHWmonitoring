@@ -1,0 +1,24 @@
+name: Rust and Compose
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+      - run: cargo +1.88.0 fmt --check && cargo +1.88.0 test --locked
+      - run: |
+          sh scripts/init.sh
+          docker compose config --quiet
+          docker compose build server
+          docker compose up -d --wait
+          set -a
+          . ./.env
+          set +a
+          python3 scripts/smoke.py
+          npm ci --prefix tests --ignore-scripts
+          node tests/dashboard.cjs
+      - if: always()
+        run: docker compose down -v
