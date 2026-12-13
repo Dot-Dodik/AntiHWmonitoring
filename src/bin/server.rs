@@ -176,6 +176,7 @@ async fn main() {
         .route("/api/replay", post(replay))
         .route("/api/hosts", get(management::list).post(management::save))
         .route("/api/hosts/{id}", get(management::inventory))
+        .route("/api/hosts/{id}/profile", post(management::bake))
         .route("/api/hosts/{id}/poll", post(management::poll))
         .route("/api/hosts/{id}/services/{check}", post(management::decide))
         .route("/api/dashboard", get(dashboard))

@@ -1043,9 +1043,29 @@
         openHostDialog(`<small>Service discovery · ${esc(h.site)} · ${h.mode} · ${h.status}</small><h2>${esc(h.host)}</h2>
  <p>Last report · ${h.last_seen ? new Date(h.last_seen).toLocaleString() : "Belum ada laporan"}</p>
  <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode !== "push" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
+ ${active ? '<details><summary>Agent Bakery · Linux / Windows</summary><p>Unduh profil JSON tanpa token. Nama plugin dipisahkan koma.</p><form id="bake"><label>Interval push (detik)<input type="number" required min="5" max="120" id="bakeInterval" value="60"></label><label>Plugin lokal<input id="bakePlugins" placeholder="queue, orders"></label><button class="green">Unduh profil</button></form></details>' : ""}
  <p class="muted">${active ? "Service tambahan memerlukan persetujuan. Vanished berarti tidak muncul dalam dua laporan lengkap." : "Aktifkan host untuk mengelola service."}</p>
  <div class="scroll"><table><thead><tr><th>Service</th><th>Discovery</th><th>Last value</th><th>Action</th></tr></thead>
  <tbody id="inventory">${services.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${s.lifecycle}</td><td>${measurement(s)}</td><td>${active && s.decision !== "active" && !s.misses ? '<button data-i="' + i + '" data-choice="active" class="chip active">Accept</button> ' : ""}${active && s.decision !== "ignored" ? '<button data-i="' + i + '" data-choice="ignored" class="chip">Ignore</button>' : ""}</td></tr>`).join("")}</tbody></table></div>${services.length ? "" : "<p>Menunggu laporan agen.</p>"}`);
+        if ($("bake")) $("bake").onsubmit = async e => {
+          e.preventDefault();
+          try {
+            const plugins = $("bakePlugins").value.split(",").map(x => x.trim()).filter(Boolean);
+            const profile = await api(path + "/profile", {
+              revision: h.revision,
+              interval: Number($("bakeInterval").value),
+              plugins,
+            });
+            const url = URL.createObjectURL(new Blob([JSON.stringify(profile, null, 2)], {
+              type: "application/json",
+            }));
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "agent-" + h.site + "-" + h.host + ".json";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+          } catch (err) { hostError(err); }
+        };
         $("reloadHost").onclick = () => discover(id);
         $("editHost").onclick = () => editHost(h);
         const update = async (url, body, b) => {

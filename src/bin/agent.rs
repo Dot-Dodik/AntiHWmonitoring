@@ -19,6 +19,7 @@ mod platform;
 mod platform;
 use platform::collect;
 mod buffer;
+mod plugins;
 
 fn encode(r: Report) -> Result<serde_json::Value> {
     if !r.valid() {
@@ -29,6 +30,7 @@ fn encode(r: Report) -> Result<serde_json::Value> {
         "2" => {
             let mut s = Snapshot::from(r);
             platform::enrich(&mut s)?;
+            plugins::enrich(&mut s);
             if !s.valid() {
                 return Err("invalid snapshot".into());
             }
@@ -105,6 +107,7 @@ async fn serve_pull() -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
+    plugins::init()?;
     platform::validate()?;
     if env::args().any(|arg| arg == "--print-report") {
         println!("{}", serde_json::to_string_pretty(&encode(collect()?)?)?);

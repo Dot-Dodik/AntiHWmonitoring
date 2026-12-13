@@ -159,3 +159,13 @@ for _ in range(2):
     api('notifications/'+str(alert_id)+'/read',admin,{},204)
 assert api('notifications')['unread']==unread-1
 print('PASS service thresholds, rule conflicts, recovery, deduplication and notification read status')
+
+cfg=api('hosts?site=mobile&q='+phone)[0]
+bake='hosts/'+str(cfg['id'])+'/profile'
+recipe=dict(revision=cfg['revision'],interval=60,plugins=['queue'])
+api(bake,agent,recipe,401)
+api(bake,admin,dict(recipe,revision=0),409)
+api(bake,admin,dict(recipe,plugins=['invalid/name']),400)
+profile=api(bake,admin,recipe)
+assert profile==dict(recipe,site='mobile',host=phone,mode='push',version=1)
+print('PASS host-specific deployment profile, revision checks and plugin selection')

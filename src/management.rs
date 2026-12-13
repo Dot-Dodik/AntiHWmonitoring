@@ -284,3 +284,33 @@ pub async fn decide(
     }
     Ok(Code::NO_CONTENT)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    interval: u64,
+    revision: i64,
+    plugins: Vec<String>,
+}
+pub async fn bake(
+    State(a): Shared,
+    h: HeaderMap,
+    Path(id): Path<i64>,
+    Json(recipe): Json<Recipe>,
+) -> Result<Json<rustmon::bakery::Profile>> {
+    authorize(&h, &a.admin)?;
+    let row=a.db.query_opt("SELECT site,host,mode FROM monitored_hosts WHERE id=$1 AND revision=$2 AND status='enabled'",&[&id,&recipe.revision]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
+    let profile = rustmon::bakery::Profile {
+        version: 1,
+        site: row.get(0),
+        host: row.get(1),
+        mode: row.get(2),
+        revision: recipe.revision,
+        interval: recipe.interval,
+        plugins: recipe.plugins,
+    };
+    if !profile.valid() {
+        return Err(Code::BAD_REQUEST);
+    }
+    Ok(Json(profile))
+}

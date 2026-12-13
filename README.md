@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.5.0
+# HWMonitoring · RustMon 0.6.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -307,3 +307,32 @@ yang belum dibaca. Perubahan menuju OK juga tercatat. Menandai dibaca berlaku
 untuk seluruh pengguna dashboard dan tidak mengubah ACK. Retensi 30 hari.
 GET /api/notifications dan POST /api/notifications/{id}/read menggunakan
 ADMIN_TOKEN. Versi ini tidak mengirim email, webhook atau pesan eksternal.
+
+## v0.6.0 · Agent Bakery dan plugin metrik
+
+Di **Hosts**, buka host aktif lalu **Agent Bakery**. Pilih interval push 5–120
+detik, isi daftar nama plugin bila diperlukan, dan unduh profil JSON. API admin
+POST /api/hosts/{id}/profile menerima revision host saat ini, interval dan plugins.
+Unduhan berisi identitas, mode, interval, revisi dan pilihan plugin untuk Linux
+atau Windows. Gunakan executable yang dibangun dari repo ini secara terpisah.
+Alamat, jalur lokal dan token tetap disediakan operator di mesin tujuan.
+
+Set AGENT_PROFILE ke file profil pada proses agen. Profil memakai protokol v2.
+Jika SITE, MONITOR_HOST, AGENT_MODE, AGENT_PROTOCOL atau INTERVAL sudah diatur,
+nilainya harus cocok. Unduh ulang profil setelah konfigurasi host berubah.
+Agen memuatnya saat startup.
+
+Plugin berupa data lokal. Tetapkan PLUGIN_DIR dan pilih maksimal 12 nama unik
+dengan 1–32 karakter a–z, angka, tanda hubung atau garis bawah. Sebagai contoh,
+untuk nama queue, produsen metrik lokal memperbarui metric-queue.json dengan
+mengganti file secara atomik. Contoh isi berikut menunjukkan antrean 93% penuh.
+
+```json
+{"id":"plugin.queue","unit":"percent","value":93,"limits":{"warn":80,"crit":95}}
+```
+
+Hanya berkas biasa maksimal 4096 byte yang berumur hingga 180 detik diterima.
+Nama metrik wajib plugin.<nama>. File hilang, rusak, kedaluwarsa atau melampaui
+batas laporan menghasilkan inventaris parsial. Layanan lainnya tetap dikirim.
+Terima layanan baru lewat Service discovery. Tidak ada eksekusi skrip dari server.
+Uji profil secara lokal melalui agent --print-report sebelum mengaktifkan push.
