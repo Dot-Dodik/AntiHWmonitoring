@@ -1,6 +1,6 @@
-# HWMonitoring · RustMon 0.9.0
+# HWMonitoring · RustMon 1.0.0
 
-Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
+Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
 ## Jalankan dengan Docker Compose
 
@@ -30,7 +30,7 @@ Port dashboard hanya terikat di loopback host Docker. Pada server remote gunakan
 
 Collector membaca CPU selama satu detik dari /proc/stat, memori dari MemAvailable dan MemTotal, serta ruang terpakai filesystem / dari df. Di dalam container, metrik mengikuti apa yang terlihat dari lingkungan container. Angka tersebut tidak selalu mewakili batas cgroup atau filesystem root mesin fisik. Untuk memantau mesin Linux secara langsung, jalankan binary agen di mesin tersebut.
 
-CPU, memori dan disk memakai ambang tetap 80% WARN dan 95% CRIT. Mesin menerapkan perubahan langsung. Jika tidak ada laporan selama 180 detik, pemeriksaan berkala setiap 15 detik menandai status UNKNOWN. Nilai yang ditampilkan tetap observasi terakhir. ACTIVE menandakan laporan masih baru dan tidak memastikan semua service OK. Identitas unik terdiri dari site, host dan service. Gunakan nama host berbeda per site. Filter pencarian dan status hanya mengubah tabel. Statistik atas mengikuti site yang dipilih.
+CPU, memori dan disk memakai ambang bawaan 80% WARN dan 95% CRIT. Mesin menerapkan perubahan langsung. Jika tidak ada laporan selama 180 detik, pemeriksaan berkala setiap 15 detik menandai status UNKNOWN. Nilai yang ditampilkan tetap observasi terakhir. ACTIVE menandakan laporan masih baru dan tidak memastikan semua service OK. Identitas unik terdiri dari site, host dan service. Gunakan nama host berbeda per site. Filter pencarian dan status hanya mengubah tabel. Statistik atas mengikuti site yang dipilih.
 
 Retensi sampel 24 jam dan riwayat event 30 hari, dibersihkan per jam. Grafik menampilkan maksimal 120 sampel dengan jarak horizontal seragam per observasi. Tabel menampilkan 50 service per halaman. Ringkasan site belum melakukan replikasi antarserver.
 
@@ -154,7 +154,7 @@ Gunakan Authorization dengan skema Bearer. Status 409 berarti insiden telah beru
 
 ## Batas versi ini
 
-Belum ada uji kapasitas 10.000 host. Satu koneksi PostgreSQL dan penulisan setiap sampel sesuai untuk percobaan kecil. Belum ada HA, antrean offline, retry SOFT/HARD, RBAC, mTLS, SNMP, agen Windows, integrasi agen Checkmk, notifikasi eksternal, Agent Bakery, BI, laporan SLA atau editor ruleset. Frontend masih JavaScript. Evaluasi kebutuhan ini sebelum pemakaian produksi.
+Uji singkat 10.000 host tersedia di bagian v1.0.0. Failover aplikasi masih memakai satu basis data dan satu gateway. Notifikasi tersedia di dashboard, Bakery menghasilkan profil konfigurasi, dan BI menampilkan ringkasan per site. Belum tersedia retry SOFT/HARD, RBAC, mTLS bawaan, SNMP, integrasi agen Checkmk, notifikasi eksternal atau laporan SLA. Frontend memakai JavaScript.
 
 ## v0.3.0 · Shared Core dan protokol JSON v2
 
@@ -414,3 +414,41 @@ tetap masing-masing satu titik kegagalan. Uji dua proses dengan
 dengan PostgreSQL 16 di PATH. Gunakan port kosong 55645, 18081 dan 18082.
 Untuk menghentikan stack tanpa menghapus volume, jalankan
 `docker compose -f compose.yaml -f compose.ha.yaml down`.
+
+## v1.0.0 · Benchmark sintetis 10.000 host
+
+Jalankan pada mesin uji Linux terisolasi sebagai pengguna non-root dengan
+Python 3.10+, Rust 1.88 dan utilitas PostgreSQL 16 (termasuk initdb, pg_ctl
+dan psql) di PATH. Jalankan dari root proyek.
+
+```sh
+cargo build --release --locked --bin server
+python3 scripts/benchmark.py
+```
+
+Skrip membuat klaster PostgreSQL sementara dan server release khusus di
+127.0.0.1 dengan port dan kredensial acak. Skrip mengabaikan konfigurasi
+deployment, menghentikan proses dan membuang data uji setelah selesai.
+Sebanyak 16 klien HTTP mengirim data untuk 10 site melalui empat koneksi
+penulis. Putaran penemuan mencatat tiga layanan inti per host. Skrip mengaktifkan
+17 layanan tambahan per host lewat SQL sebagai persiapan data uji. Dua putaran
+berikutnya masing-masing mengukur 200.000 sampel. Waktu putaran mencakup
+pembuatan payload dan pengiriman. Latensi dihitung sejak permintaan dikirim
+hingga respons selesai dibaca. Skrip berhenti dengan kegagalan bila respons
+tidak sesuai, jumlah layanan per host atau sampel per layanan meleset, atau
+total dashboard dan laporan salah.
+
+Hasil satu pengujian lokal dengan PostgreSQL 16.2 dan 9 CPU logis tersedia
+
+| Putaran | HTTP 204 | Detik | Laporan/detik | p50 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Penemuan | 10.000 | 2,728 | 3.665,77 | 3,51 | 10,13 | 15,82 |
+| Aktif 1 | 10.000 | 3,080 | 3.247,14 | 3,66 | 9,41 | 43,95 |
+| Aktif 2 | 10.000 | 2,810 | 3.558,32 | 3,35 | 8,72 | 37,17 |
+
+Verifikasi akhir menemukan 430.000 sampel. Halaman pertama dashboard
+melaporkan 200.000 layanan dalam 470 ms dan laporan mencakup 10.000 host
+dalam 131 ms. Ini uji singkat push HTTP lokal. Uji ini belum mengukur
+10.000 koneksi serentak, operasi 24 jam, efek retensi, TLS, latensi WAN,
+atau failover selama beban puncak. Ukur ulang di perangkat tujuan sebelum
+menetapkan kapasitas produksi.

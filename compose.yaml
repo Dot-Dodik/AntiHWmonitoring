@@ -14,7 +14,7 @@ services:
       retries: 20
     restart: unless-stopped
   server:
-    image: rustmon:0.9.0
+    image: rustmon:1.0.0
     build: .
     depends_on:
       db:
@@ -41,7 +41,7 @@ services:
     cap_drop: [ALL]
   poller:
     profiles: ["distributed"]
-    image: rustmon:0.9.0
+    image: rustmon:1.0.0
     pull_policy: never
     depends_on:
       server:
@@ -57,7 +57,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
   collector:
-    image: rustmon:0.9.0
+    image: rustmon:1.0.0
     pull_policy: never
     command: ["agent"]
     depends_on:
@@ -74,7 +74,7 @@ services:
     cap_drop: [ALL]
   pull-demo:
     profiles: ["pull-demo"]
-    image: rustmon:0.9.0
+    image: rustmon:1.0.0
     pull_policy: never
     command: ["agent"]
     environment:
