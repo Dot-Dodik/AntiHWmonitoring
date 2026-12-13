@@ -4,7 +4,7 @@ WITH accepted AS (
  SELECT $1,$2,$6,statement_timestamp()
  WHERE $6='push' OR EXISTS(SELECT 1 FROM monitored_hosts WHERE site=$1 AND host=$2)
  ON CONFLICT(site,host) DO UPDATE SET last_seen=statement_timestamp()
- WHERE h.mode=$6 AND h.status='enabled' AND ($7::bigint IS NULL OR h.revision=$7)
+ WHERE (h.mode=$6 OR h.mode='hybrid') AND h.status='enabled' AND ($7::bigint IS NULL OR h.revision=$7)
  RETURNING site,host
 ), updated AS (
  INSERT INTO checks(site,host,service,value,unit,state,decision)
@@ -23,6 +23,6 @@ WITH accepted AS (
  FROM accepted a WHERE c.site=a.site AND c.host=a.host
  AND $8::boolean AND misses<2 AND NOT (service=ANY($3::text[]))
 ), recorded AS (
- INSERT INTO samples(check_id,value,unit) SELECT id,value,unit FROM updated WHERE value IS NOT NULL AND decision='active'
+ INSERT INTO samples(check_id,value,unit,sample_ms,ts) SELECT id,value,unit,$10::bigint,coalesce(to_timestamp($10::bigint/1000.0),now()) FROM updated WHERE value IS NOT NULL AND decision='active' ON CONFLICT DO NOTHING
 )
 SELECT EXISTS(SELECT 1 FROM accepted)

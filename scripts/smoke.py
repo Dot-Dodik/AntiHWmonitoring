@@ -3,8 +3,8 @@ import json,os,time,urllib.request as u,urllib.error,uuid
 url=os.getenv('URL','http://127.0.0.1:8080')
 admin=os.environ['ADMIN_TOKEN']
 agent=os.environ['AGENT_TOKEN']
-def api(path,key=admin,payload=None,expect=200):
-    req=u.Request(url+'/api/'+path,data=json.dumps(payload).encode() if payload is not None else None,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
+def api(path,key=admin,payload=None,expect=200,headers=None):
+    req=u.Request(url+'/api/'+path,data=json.dumps(payload).encode() if payload is not None else None,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json',**(headers or {})})
     try:
         with u.urlopen(req,timeout=10) as response:
             code=response.status
@@ -88,7 +88,10 @@ if os.getenv('TEST_PULL')=='1':
     api('ingest',agent,dict(report,host='pull-demo'),409)
     api(hp+'/poll',admin,{},204)
     assert any(s['name']=='CPU.iowait' for s in api(hp)['services'])
-    api('hosts',admin,dict(pull,mode='push'))
+    hybrid=api('hosts',admin,dict(pull,mode='hybrid'))
+    api('ingest',agent,dict(report,host='pull-demo'),204)
+    api(hp+'/poll',admin,{},204)
+    api('hosts',admin,dict(hybrid,mode='push'))
     api(hp+'/poll',admin,{},409)
     print('PASS authenticated pull and mode isolation')
 
@@ -115,3 +118,19 @@ battery['value']=10
 api('ingest',agent,dict(packet,complete=False,metrics=[battery]),204)
 assert readings()['Battery']['state']=='CRIT' and readings()['WiFi']['misses']==0
 print('PASS v2 optional sensors, inverse thresholds, unit labels and partial inventory')
+
+# Replaying an old CRIT must not modify live state, acknowledgement or freshness.
+live=dict(site='backfill',host=phone,cpu=14,memory=11,disk=15)
+stamp=int(time.time()*1000)
+api('ingest',agent,live,204,{'X-HW-Sample-Ms':str(stamp)})
+current=next(x for x in api('dashboard?site=backfill&q='+phone)['rows'] if x['service']=='CPU')
+detail='checks/'+str(current['id'])
+headers={'X-HW-Sample-Ms':str(stamp-300000)}
+for _ in range(2):
+    api('replay',agent,dict(live,cpu=98),204,headers)
+api('replay',agent,dict(live,cpu=98),204,dict(headers,**{'X-HW-Sample-Ms':str(stamp)}))
+result=api(detail)
+assert result['check']['seen']==current['seen'] and result['check']['state']=='OK'
+assert [x['value'] for x in result['history']]==[98,14]
+api('replay',agent,live,400,{})
+print('PASS hybrid transport, replay deduplication, historical timestamps and freshness')

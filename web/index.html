@@ -957,7 +957,7 @@
  <div class="hostFields"><label>Site<input id="siteName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+"></label>
  <label>Host<input id="hostName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+"></label></div>
  <label>Alias<input id="alias" maxlength="100"></label>
- <div class="hostFields"><label>Mode<select id="mode"><option value="push">Push</option><option value="pull">Pull</option></select></label>
+ <div class="hostFields"><label>Mode<select id="mode"><option value="push">Push</option><option value="pull">Pull</option><option value="hybrid">Hybrid</option></select></label>
  <label>Status<select id="managedStatus"><option value="enabled">Enabled</option><option value="paused">Paused</option><option value="archived">Archived</option></select></label></div>
  <p class="muted">Gunakan mode yang sama di agen. Pull memerlukan target terdaftar di server. Pause dan arsip menghentikan monitoring tanpa menghapus riwayat.</p>
  <button class="green">Save host</button></form>`);
@@ -994,7 +994,7 @@
         const active = h.status === "enabled";
         openHostDialog(`<small>Service discovery · ${esc(h.site)} · ${h.mode} · ${h.status}</small><h2>${esc(h.host)}</h2>
  <p>Last report · ${h.last_seen ? new Date(h.last_seen).toLocaleString() : "Belum ada laporan"}</p>
- <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode === "pull" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
+ <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode !== "push" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
  <p class="muted">${active ? "Service tambahan memerlukan persetujuan. Vanished berarti tidak muncul dalam dua laporan lengkap." : "Aktifkan host untuk mengelola service."}</p>
  <div class="scroll"><table><thead><tr><th>Service</th><th>Discovery</th><th>Last value</th><th>Action</th></tr></thead>
  <tbody id="inventory">${services.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${s.lifecycle}</td><td>${measurement(s)}</td><td>${active && s.decision !== "active" && !s.misses ? '<button data-i="' + i + '" data-choice="active" class="chip active">Accept</button> ' : ""}${active && s.decision !== "ignored" ? '<button data-i="' + i + '" data-choice="ignored" class="chip">Ignore</button>' : ""}</td></tr>`).join("")}</tbody></table></div>${services.length ? "" : "<p>Menunggu laporan agen.</p>"}`);

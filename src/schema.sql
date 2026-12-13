@@ -44,3 +44,14 @@ CREATE INDEX IF NOT EXISTS host_mode ON monitored_hosts(mode,status);
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS unit text NOT NULL DEFAULT '%';
 ALTER TABLE checks ALTER COLUMN value DROP NOT NULL;
 ALTER TABLE samples ADD COLUMN IF NOT EXISTS unit text NOT NULL DEFAULT '%';
+
+-- v0.4.0. Preserve existing push and pull hosts during upgrade.
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='monitored_hosts'::regclass AND conname='host_transport_mode') THEN
+   ALTER TABLE monitored_hosts DROP CONSTRAINT IF EXISTS monitored_hosts_mode_check;
+   ALTER TABLE monitored_hosts ADD CONSTRAINT host_transport_mode CHECK(mode IN ('push','pull','hybrid'));
+ END IF;
+END $$;
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS sample_ms bigint;
+CREATE UNIQUE INDEX IF NOT EXISTS samples_once ON samples(check_id,sample_ms) WHERE sample_ms IS NOT NULL;

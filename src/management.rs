@@ -84,7 +84,13 @@ async fn fetch(addr: &str, key: &str) -> Option<Snapshot> {
         .ok()?
         .normalize()
 }
-pub async fn store(a: &App, r: Snapshot, rev: Option<i64>) -> Result<Code> {
+pub async fn store(
+    a: &App,
+    r: Snapshot,
+    rev: Option<i64>,
+    stamp: Option<i64>,
+    replay: bool,
+) -> Result<Code> {
     if !r.valid() {
         return Err(Code::BAD_REQUEST);
     }
@@ -94,11 +100,26 @@ pub async fn store(a: &App, r: Snapshot, rev: Option<i64>) -> Result<Code> {
     let states: Vec<_> = r.metrics.iter().map(|m| m.state()).collect();
     let units: Vec<_> = r.metrics.iter().map(|m| m.unit.symbol()).collect();
     let mode = if rev.is_some() { "pull" } else { "push" };
+    if replay {
+        let ok: bool =
+            a.db.query_one(
+                include_str!("replay.sql"),
+                &[&r.site, &r.host, &names, &vals, &units, &stamp],
+            )
+            .await
+            .map_err(db_err)?
+            .get(0);
+        return if ok {
+            Ok(Code::NO_CONTENT)
+        } else {
+            Err(Code::CONFLICT)
+        };
+    }
     let ok: bool =
         a.db.query_one(
             include_str!("report.sql"),
             &[
-                &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units,
+                &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units, &stamp,
             ],
         )
         .await
@@ -122,14 +143,14 @@ async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code>
     if report.site != site || report.host != host || !report.valid() {
         return Err(Code::BAD_GATEWAY);
     }
-    store(a, report, Some(revision)).await
+    store(a, report, Some(revision), None, false).await
 }
 pub async fn schedule(a: Arc<App>) {
     let mut interval = tokio::time::interval(Duration::from_secs(60));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
-        let rows=match a.db.query("SELECT site,host,revision FROM monitored_hosts WHERE mode='pull' AND status='enabled' ORDER BY last_seen NULLS FIRST",&[]).await{
+        let rows=match a.db.query("SELECT site,host,revision FROM monitored_hosts WHERE (mode='pull' OR (mode='hybrid' AND (last_seen IS NULL OR last_seen<now()-interval '125 seconds'))) AND status='enabled' ORDER BY last_seen NULLS FIRST",&[]).await{
             Ok(rows)=>rows,Err(e)=>{db_err(e);continue}
         };
         let mut tasks = tokio::task::JoinSet::new();
@@ -164,12 +185,12 @@ pub async fn save(State(a): Shared, h: HeaderMap, Json(c): Json<Config>) -> Resu
     if !valid_id(&c.site)
         || !valid_id(&c.host)
         || c.alias.len() > 200
-        || !matches!(c.mode.as_str(), "pull" | "push")
+        || !matches!(c.mode.as_str(), "pull" | "push" | "hybrid")
         || !matches!(c.status.as_str(), "enabled" | "paused" | "archived")
     {
         return Err(Code::BAD_REQUEST);
     }
-    if c.mode == "pull" && c.status == "enabled" && a.pull.target(&c.site, &c.host).is_none() {
+    if c.mode != "push" && c.status == "enabled" && a.pull.target(&c.site, &c.host).is_none() {
         return Err(Code::UNPROCESSABLE_ENTITY);
     }
     let row = if let Some(id) = c.id {
@@ -223,7 +244,7 @@ pub async fn inventory(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> R
 }
 pub async fn poll(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Code> {
     authorize(&h, &a.admin)?;
-    let row=a.db.query_opt("SELECT site,host,revision FROM monitored_hosts WHERE id=$1 AND mode='pull' AND status='enabled'",&[&id]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
+    let row=a.db.query_opt("SELECT site,host,revision FROM monitored_hosts WHERE id=$1 AND mode IN ('pull','hybrid') AND status='enabled'",&[&id]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
     let _slot = a
         .pull
         .slots

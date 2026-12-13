@@ -40,8 +40,40 @@ fn db_err(e: tokio_postgres::Error) -> Code {
     Code::SERVICE_UNAVAILABLE
 }
 async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Result<Code> {
+    store_push(&a, h, r, false).await
+}
+async fn replay(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Result<Code> {
+    store_push(&a, h, r, true).await
+}
+async fn store_push(a: &App, h: HeaderMap, r: WireReport, replay: bool) -> Result<Code> {
     authorize(&h, &a.agent)?;
-    management::store(&a, r.normalize().ok_or(Code::BAD_REQUEST)?, None).await
+    let stamp = if let Some(v) = h.get("x-hw-sample-ms") {
+        let ms = v
+            .to_str()
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .ok_or(Code::BAD_REQUEST)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Code::SERVICE_UNAVAILABLE)?
+            .as_millis() as i64;
+        if ms < now - 86_400_000 || ms > now + 60_000 || (!replay && ms < now - 180_000) {
+            return Err(Code::BAD_REQUEST);
+        }
+        Some(ms)
+    } else if replay {
+        return Err(Code::BAD_REQUEST);
+    } else {
+        None
+    };
+    management::store(
+        a,
+        r.normalize().ok_or(Code::BAD_REQUEST)?,
+        None,
+        stamp,
+        replay,
+    )
+    .await
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -139,6 +171,7 @@ async fn main() {
         )
         .route("/healthz", get(health))
         .route("/api/ingest", post(ingest))
+        .route("/api/replay", post(replay))
         .route("/api/hosts", get(management::list).post(management::save))
         .route("/api/hosts/{id}", get(management::inventory))
         .route("/api/hosts/{id}/poll", post(management::poll))

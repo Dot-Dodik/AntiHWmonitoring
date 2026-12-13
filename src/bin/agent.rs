@@ -18,6 +18,7 @@ mod platform;
 #[path = "agent_windows.rs"]
 mod platform;
 use platform::collect;
+mod buffer;
 
 fn encode(r: Report) -> Result<serde_json::Value> {
     if !r.valid() {
@@ -36,15 +37,33 @@ fn encode(r: Report) -> Result<serde_json::Value> {
         _ => Err("expected AGENT_PROTOCOL 1 or 2".into()),
     }
 }
-fn send(addr: &str, key: &str, r: Report) -> Result<()> {
-    let body = serde_json::to_string(&encode(r)?)?;
-    let mut s = TcpStream::connect(addr)?;
+fn send(addr: &str, key: &str, body: &str, stamp: Option<i64>, replay: bool) -> Result<()> {
+    let mut extra = String::new();
+    if let Some(ms) = stamp {
+        extra = format!("X-HW-Sample-Ms: {ms}\r\n");
+    }
+    let route = if replay { "replay" } else { "ingest" };
+    use std::net::ToSocketAddrs;
+    let mut stream = None;
+    for dest in addr.to_socket_addrs()?.take(2) {
+        if let Ok(s) = TcpStream::connect_timeout(&dest, Duration::from_secs(4)) {
+            stream = Some(s);
+            break;
+        }
+    }
+    let mut s = stream.ok_or("server unreachable")?;
     s.set_read_timeout(Some(Duration::from_secs(8)))?;
     s.set_write_timeout(Some(Duration::from_secs(8)))?;
-    write!(s,"POST /api/ingest HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())?;
+    write!(s,"POST /api/{route} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())?;
     let mut response = String::new();
     s.take(4096).read_to_string(&mut response)?;
-    if !response.starts_with("HTTP/1.1 204") {
+    if !matches!(
+        response
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1)),
+        Some("204")
+    ) {
         return Err("ingest failed".into());
     }
     Ok(())
@@ -91,10 +110,19 @@ fn main() -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&encode(collect()?)?)?);
         return Ok(());
     }
-    match env::var("AGENT_MODE").as_deref().unwrap_or("push") {
+    let mode = env::var("AGENT_MODE").unwrap_or("push".into());
+    match mode.as_str() {
         "pull" => return tokio::runtime::Runtime::new()?.block_on(serve_pull()),
         "push" => {}
-        _ => return Err("expected AGENT_MODE push or pull".into()),
+        "hybrid" => {
+            if env::args().any(|arg| arg == "--once") {
+                return Err("hybrid requires continuous operation".into());
+            }
+            if secret("PULL_TOKEN") == secret("AGENT_TOKEN") {
+                return Err("use separate tokens".into());
+            }
+        }
+        _ => return Err("expected AGENT_MODE push, pull or hybrid".into()),
     }
     let addr = env::var("SERVER_ADDR")?;
     if addr.contains(char::is_whitespace) {
@@ -105,8 +133,36 @@ fn main() -> Result<()> {
         .unwrap_or("60".into())
         .parse::<u64>()?
         .clamp(5, 120);
+    let buffer = buffer::Buffer::load()?;
+    if mode == "hybrid" {
+        thread::spawn(move || {
+            if let Err(e) = push_loop(addr, key, interval, buffer) {
+                eprintln!("push: {e}")
+            }
+        });
+        return tokio::runtime::Runtime::new()?.block_on(serve_pull());
+    }
+    push_loop(addr, key, interval, buffer)
+}
+fn push_loop(
+    addr: String,
+    key: String,
+    interval: u64,
+    buffer: Option<buffer::Buffer>,
+) -> Result<()> {
     loop {
-        let res = collect().and_then(|r| send(&addr, &key, r));
+        let res = (|| -> Result<()> {
+            let body = serde_json::to_string(&encode(collect()?)?)?;
+            let Some(q) = &buffer else {
+                return send(&addr, &key, &body, None, false);
+            };
+            let ms = buffer::now()?;
+            if let Err(e) = send(&addr, &key, &body, Some(ms), false) {
+                q.save(ms, &body)?;
+                return Err(e);
+            }
+            q.drain(|stamp, data| send(&addr, &key, data, Some(stamp), true))
+        })();
         if env::args().any(|v| v == "--once") {
             return res;
         }

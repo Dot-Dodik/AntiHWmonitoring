@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.3.2
+# HWMonitoring · RustMon 0.4.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -262,3 +262,29 @@ mengirim satu kali. Untuk pull, pilih AGENT_MODE=pull dan sediakan PULL_TOKEN
 serta PULL_BIND. Gunakan jaringan privat seperti pada panduan server.
 Versi ini berjalan sebagai aplikasi konsol. Belum ada installer Windows Service.
 Docker Compose tetap menjalankan server dan collector Linux.
+
+## v0.4.0 · Hybrid dan antrean offline
+
+Perbarui server terlebih dahulu. Mode push dan pull v1/v2 tetap tersedia.
+Untuk Linux atau Windows dengan dua jalur, daftarkan target pada PULL_TARGETS
+dan pilih Hybrid di Hosts. Jalankan agen dengan AGENT_MODE=hybrid, SITE,
+MONITOR_HOST, SERVER_ADDR, PULL_BIND serta AGENT_TOKEN dan PULL_TOKEN yang berbeda.
+Android v0.3.3 masih menggunakan push selama aplikasi terlihat.
+
+- Agen mengirim push berkala dan menerima permintaan pull. Penjadwal memeriksa host
+  setiap 60 detik, lalu menarik data saat belum ada laporan atau setelah 125 detik
+  tanpa laporan. Pull now tetap menghasilkan pengukuran baru.
+- Untuk mengaktifkan antrean, set BUFFER_DIR ke direktori privat yang bisa ditulis
+  oleh satu proses agen. Pada container gunakan volume persisten dengan hak tulis
+  untuk UID agen. Pada unit systemd gunakan StateDirectory=hwmonitoring dan
+  BUFFER_DIR=/var/lib/hwmonitoring. Default tanpa antrean.
+- Sinkronkan jam agen dan server. Saat push gagal, agen menyimpan JSON lokal tanpa
+  header token, hingga 120 laporan per host. Disk penuh atau direktori yang tidak
+  dapat ditulis bisa menyebabkan kehilangan data. Batasi akses ke file metrik.
+- Setelah push berikutnya berhasil, kirim kembali hingga delapan laporan per siklus
+  ke POST /api/replay memakai AGENT_TOKEN dan header X-HW-Sample-Ms berupa epoch
+  milidetik. Sampel lebih dari 24 jam dibuang. Waktu lebih dari 60 detik di masa depan
+  ditolak. Gunakan jalur privat atau tunnel yang sama seperti untuk push biasa.
+- Replay hanya mengisi riwayat service aktif dengan unit yang cocok. Pengulangan
+  timestamp yang sama diabaikan per service. Replay tidak mengubah status, ACK,
+  keputusan discovery ataupun waktu terakhir host terlihat.
