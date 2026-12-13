@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.3.1
+# HWMonitoring · RustMon 0.3.2
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -237,3 +237,28 @@ systemctl status hwmonitoring-agent.service
 ```
 
 Untuk menghentikan agen gunakan `sudo systemctl disable --now hwmonitoring-agent.service`.
+
+## Agen Windows v0.3.2
+
+Pada Windows x64 dengan toolchain Rust MSVC dan Visual Studio Build Tools, jalankan
+PowerShell dari folder proyek. Perintah ini hanya membaca metrik lokal.
+
+```powershell
+cargo build --release --locked --bin agent
+$env:SITE = 'lab'
+$env:MONITOR_HOST = 'windows-01'
+.\target\release\agent.exe --print-report
+```
+
+Collector memakai Win32 untuk mengukur delta CPU selama satu detik, penggunaan RAM
+fisik dan volume sistem. ID lama `Filesystem /` dipertahankan sebagai nama volume
+sistem pada protokol ini. Volume lokal tetap lainnya muncul sebagai Volume.D dan
+seterusnya. V2 juga menyediakan Uptime dan Battery pada perangkat dengan baterai.
+Daya tersisa 25% atau lebih rendah memicu WARN dan 10% atau lebih rendah memicu CRIT.
+
+Untuk push, sediakan AGENT_TOKEN dari konfigurasi lokal, set SERVER_ADDR dan
+AGENT_MODE=push lalu jalankan agent.exe tanpa --print-report. Gunakan --once untuk
+mengirim satu kali. Untuk pull, pilih AGENT_MODE=pull dan sediakan PULL_TOKEN
+serta PULL_BIND. Gunakan jaringan privat seperti pada panduan server.
+Versi ini berjalan sebagai aplikasi konsol. Belum ada installer Windows Service.
+Docker Compose tetap menjalankan server dan collector Linux.

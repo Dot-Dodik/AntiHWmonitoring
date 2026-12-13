@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "rustmon"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "axum",
  "http-body-util",
@@ -605,6 +605,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "windows-sys",
 ]
 
 [[package]]

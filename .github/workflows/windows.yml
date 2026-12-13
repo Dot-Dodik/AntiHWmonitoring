@@ -1,0 +1,35 @@
+name: Windows agent
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      SITE: lab
+      MONITOR_HOST: windows-ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: cargo +1.88.0 test --locked --lib --bin agent
+      - run: cargo +1.88.0 build --locked --bin agent
+      - name: Check native metrics in both wire formats
+        shell: pwsh
+        run: |
+          $report = & .\target\debug\agent.exe --print-report | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $report.version -ne 2) { throw 'Invalid v2 snapshot' }
+          foreach ($id in @('CPU','Memory','Filesystem /','Uptime')) {
+            $m = @($report.metrics | Where-Object id -eq $id)
+            if ($m.Count -ne 1 -or $null -eq $m[0].value) { throw "Missing $id" }
+          }
+          $env:AGENT_PROTOCOL = '1'
+          $legacy = & .\target\debug\agent.exe --print-report | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $null -eq $legacy.cpu -or $legacy.host -ne $env:MONITOR_HOST) { throw 'Invalid v1 snapshot' }
