@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="id">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>RustMon · Main dashboard</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101619;
+      color: #eef2f3;
+      font:
+        14px Arial,
+        sans-serif;
+      --green: #25d798;
+      --line: #334046;
+      --panel: #20292e;
+      --muted: #afbdc4;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      background: #2a363c;
+      border: 1px solid #435158;
+      border-radius: 4px;
+      padding: 8px 11px;
+    }
+    button,
+    select,
+    summary,
+    tr[data-i] {
+      cursor: pointer;
+    }
+    button:hover,
+    tr[data-i]:hover {
+      background: #34464c;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--green);
+    }
+    nav {
+      width: 82px;
+      position: fixed;
+      inset: 0 auto 0 0;
+      background: #192327;
+      display: flex;
+      flex-direction: column;
+      z-index: 2;
+    }
+    nav button {
+      background: none;
+      border: 0;
+      border-radius: 0;
+      padding: 15px 0;
+      font-size: 12px;
+    }
+    nav svg {
+      display: block;
+      width: 24px;
+      margin: 0 auto 7px;
+    }
+    nav button:first-child {
+      background: #1bd18d;
+      color: #09231b;
+      padding: 16px;
+    }
+    nav button:first-child svg {
+      width: 34px;
+      margin: auto;
+    }
+    nav .on {
+      color: var(--green);
+      background: #273a3b;
+      box-shadow: inset 3px 0 var(--green);
+    }
+    main {
+      margin-left: 82px;
+      padding: 0 20px 24px;
+    }
+    header,
+    .row,
+    h3 {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      min-height: 64px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--line);
+    }
+    h1 {
+      font-size: 22px;
+      margin: 0;
+    }
+    small,
+    .muted,
+    time {
+      color: var(--muted);
+    }
+    .end {
+      margin-left: auto;
+    }
+    .demo {
+      font-size: 11px;
+      color: #a8c5c9;
+      border: 1px solid #486064;
+      padding: 4px 7px;
+      border-radius: 4px;
+      letter-spacing: 1px;
+    }
+    .row {
+      flex-wrap: wrap;
+      margin: 14px 0;
+    }
+    #layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 245px;
+      gap: 14px;
+    }
+    #layout.hide {
+      grid-template-columns: 100%;
+    }
+    .hide aside,
+    [hidden] {
+      display: none !important;
+    }
+    section {
+      min-width: 0;
+    }
+    article,
+    details {
+      background: var(--panel);
+      border: 1px solid #2d393f;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    h3,
+    summary {
+      padding: 13px 15px;
+      margin: 0;
+      font-size: 15px;
+      background: #253137;
+      font-weight: 600;
+    }
+    h3 small {
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .ring {
+      width: 124px;
+      aspect-ratio: 1;
+      border-radius: 100%;
+      padding: 12px;
+      flex: none;
+    }
+    .ring div {
+      background: var(--panel);
+      border-radius: 100%;
+      height: 100%;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      gap: 4px;
+    }
+    .ring strong {
+      font-size: 22px;
+    }
+    .stats {
+      display: flex;
+      align-items: center;
+      gap: 8%;
+      padding: 20px;
+    }
+    .legend {
+      flex: 1;
+    }
+    .legend div,
+    .site {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      padding: 6px 0;
+    }
+    .legend b,
+    .site b {
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    td,
+    th {
+      padding: 11px;
+      border-bottom: 1px solid #324046;
+    }
+    th {
+      font-weight: 500;
+      color: #b8c7cd;
+      background: #1a2328;
+    }
+    td:nth-child(2),
+    .link {
+      color: #66dfb4;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 4px 7px;
+      border-radius: 3px;
+      display: inline-block;
+      min-width: 52px;
+      color: #111b20;
+      font-weight: bold;
+      text-align: center;
+    }
+    .pad {
+      padding: 14px;
+    }
+    .site {
+      padding: 9px 0;
+      font-size: 13px;
+    }
+    .site b {
+      color: var(--green);
+      font-size: 12px;
+    }
+    aside button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      padding: 10px 12px;
+    }
+    aside input {
+      width: 100%;
+    }
+    .green {
+      background: var(--green);
+      color: #0c231e;
+      border: 0;
+      font-weight: bold;
+    }
+    .green:hover {
+      background: #6cebbd;
+    }
+    .plot {
+      padding: 8px 15px 12px;
+    }
+    .plot svg {
+      width: 100%;
+      display: block;
+    }
+    .chip {
+      padding: 5px 9px;
+      font-size: 12px;
+    }
+    .active {
+      color: var(--green);
+      border-color: var(--green);
+    }
+    dialog {
+      background: var(--panel);
+      color: white;
+      border: 1px solid #53626b;
+      border-radius: 6px;
+      width: min(460px, 94%);
+      padding: 20px;
+    }
+    dialog::backdrop {
+      background: #050b10b0;
+    }
+    dialog p {
+      line-height: 1.6;
+    }
+    dialog input {
+      width: 100%;
+    }
+    #q {
+      width: 210px;
+    }
+    button svg {
+      vertical-align: middle;
+    }
+    footer {
+      font-size: 12px;
+      color: #9aaeb6;
+      padding-top: 4px;
+    }
+    @media (max-width: 1150px) {
+      #layout {
+        grid-template-columns: 100%;
+      }
+      aside {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        align-items: start;
+      }
+    }
+    @media (max-width: 820px) {
+      .grid {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+      .stats {
+        padding: 12px;
+      }
+      .ring {
+        width: 110px;
+      }
+      main {
+        padding: 0 10px 75px;
+        margin: 0;
+      }
+      nav {
+        inset: auto 0 0 0;
+        width: 100%;
+        flex-direction: row;
+        justify-content: space-around;
+      }
+      nav button {
+        flex: 1;
+        font-size: 11px;
+        padding: 10px 0;
+      }
+      nav button:first-child,
+      nav span,
+      time {
+        display: none;
+      }
+      nav svg {
+        width: 20px;
+        margin-bottom: 4px;
+      }
+      header {
+        min-height: 56px;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      .row {
+        gap: 6px;
+      }
+      #q {
+        width: 100%;
+        order: 3;
+      }
+      aside {
+        display: block;
+      }
+      h3 {
+        font-size: 14px;
+        padding: 11px;
+      }
+      td,
+      th {
+        padding: 10px 7px;
+      }
+      h3 small {
+        font-size: 11px;
+      }
+      .plot {
+        overflow: auto;
+      }
+      .plot svg {
+        min-width: 560px;
+      }
+    }
+    #layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    main {
+      margin: auto;
+      max-width: 1480px;
+    }
+    #login {
+      max-width: 420px;
+      margin: 15vh auto;
+    }
+    input {
+      min-width: 0;
+    }
+    .err {
+      color: #ff9b9b;
+    }
+    dialog {
+      width: min(620px, 96%);
+    }
+    dialog svg {
+      width: 100%;
+      background: #152126;
+    }
+    dialog p {
+      overflow-wrap: anywhere;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    @media (max-width: 550px) {
+      .ring {
+        width: 98px;
+      }
+      .ring strong {
+        font-size: 17px;
+      }
+      h1 {
+        font-size: 16px;
+      }
+    }
+  </style>
+
+  <main>
+    <article id="login">
+      <h3>RustMon · Operator login</h3>
+      <form class="pad" id="signin">
+        <p>Masukkan ADMIN_TOKEN dari file .env lokal.</p>
+        <div class="row">
+          <input
+            id="key"
+            type="password"
+            autocomplete="off"
+            required
+            aria-label="Admin token"
+          /><button class="green">Masuk</button>
+        </div>
+      </form>
+    </article>
+    <div id="error" class="err" role="alert"></div>
+    <div id="panel" hidden>
+      <header>
+        <h1>RustMon / Main dashboard</h1>
+        <span class="demo">LIVE</span><small id="stamp" class="end"></small
+        ><button onclick="location.reload()">Keluar</button>
+      </header>
+      <div class="row">
+        <select id="scope" aria-label="Site">
+          <option value="">All sites</option>
+        </select>
+        <select id="status" aria-label="Status">
+          <option value="">All services</option>
+          <option>PROBLEM</option>
+          <option>CRIT</option>
+          <option>WARN</option>
+          <option>UNKNOWN</option>
+          <option>OK</option>
+          <option>ACK</option>
+        </select>
+        <input
+          id="q"
+          placeholder="Search host or service…"
+          aria-label="Search"
+        /><button class="end" onclick="refresh()">Refresh</button>
+      </div>
+      <div class="grid" id="rings"></div>
+      <article>
+        <h3>
+          Services <small id="matches"></small
+          ><button class="end chip" id="prev">← Prev</button
+          ><button id="next" class="chip">Next →</button>
+        </h3>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>State</th>
+                <th>Host</th>
+                <th>Service</th>
+                <th>Last value</th>
+                <th>Last seen</th>
+                <th>Site</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="pad muted" id="empty" hidden>
+          Belum ada service yang cocok. Periksa filter atau koneksi agen.
+        </div>
+      </article>
+      <footer>
+        Refresh otomatis 15 detik · Host aktif jika laporan diterima dalam 180
+        detik · Klik service untuk grafik dan riwayat.
+      </footer>
+    </div>
+    <dialog id="modal">
+      <div id="content"></div>
+      <div class="row">
+        <button class="end" onclick="$('modal').close()">Close</button>
+      </div>
+    </dialog>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      colors = ["#24d693", "#ff626c", "#ffca54", "#bb91e9"],
+      fmt = (n) => n.toLocaleString("en-US");
+    let token = "",
+      page = 0,
+      seq = 0,
+      timer;
+    function esc(x) {
+      const span = document.createElement("span");
+      span.textContent = x;
+      return span.innerHTML;
+    }
+    function badge(s) {
+      return (
+        '<span class="badge" style="background:' +
+        colors[["OK", "CRIT", "WARN", "UNKNOWN"].indexOf(s)] +
+        '">' +
+        esc(s) +
+        "</span>"
+      );
+    }
+    function ring(name, total, nums, names) {
+      let a = 0;
+      return (
+        "<article><h3>" +
+        name +
+        '<small class="end">' +
+        fmt(total) +
+        ' total</small></h3><div class="stats"><div class="ring" style="background:conic-gradient(' +
+        nums
+          .map(
+            (v, i) =>
+              colors[i] +
+              " " +
+              a +
+              "% " +
+              (a += (v * 100) / (total || 1)) +
+              "%",
+          )
+          .join(",") +
+        ')"><div><strong>' +
+        ((nums[0] * 100) / (total || 1)).toFixed(2) +
+        "%</strong><small>" +
+        names[0] +
+        '</small></div></div><div class="legend">' +
+        nums
+          .map(
+            (v, i) =>
+              '<div><i class="dot" style="background:' +
+              colors[i] +
+              '"></i>' +
+              names[i] +
+              "<b>" +
+              fmt(v) +
+              "</b></div>",
+          )
+          .join("") +
+        "</div></div></article>"
+      );
+    }
+    async function api(path, body) {
+      const res = await fetch("/api/" + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        cache: "no-store",
+      });
+      if (!res.ok)
+        throw Error(
+          res.status === 401
+            ? "Token tidak valid"
+            : res.status === 409
+              ? "Status berubah. Buka kembali detail service."
+              : "API error " + res.status,
+        );
+      if (res.status !== 204) return res.json();
+    }
+    async function refresh() {
+      const ticket = ++seq;
+      const site = $("scope").value;
+      try {
+        const r = await api(
+          "dashboard?" +
+            new URLSearchParams({
+              site,
+              status: $("status").value,
+              q: $("q").value,
+              page,
+            }),
+        );
+        if (ticket !== seq) return;
+        $("login").hidden = true;
+        $("panel").hidden = false;
+        $("key").value = "";
+        $("error").textContent = "";
+        $("scope").replaceChildren(
+          new Option("All sites", ""),
+          ...r.sites.map((s) => new Option(s, s)),
+        );
+        $("scope").value = site;
+        $("stamp").textContent = "Updated " + new Date().toLocaleTimeString();
+        $("rings").innerHTML =
+          ring(
+            "Host statistics",
+            r.hosts,
+            [r.hosts - r.stale, r.stale],
+            ["ACTIVE", "STALE"],
+          ) +
+          ring(
+            "Service statistics",
+            r.services,
+            ["OK", "CRIT", "WARN", "UNKNOWN"].map((k) => r.states[k] || 0),
+            ["OK", "CRIT", "WARN", "UNKNOWN"],
+          );
+        $("matches").textContent =
+          r.matches +
+          " results · " +
+          (page + 1) +
+          " / " +
+          Math.max(1, Math.ceil(r.matches / 50));
+        $("prev").disabled = !page;
+        $("next").disabled = (page + 1) * 50 >= r.matches;
+        $("empty").hidden = r.rows.length > 0;
+        $("rows").innerHTML = r.rows
+          .map(
+            (c) =>
+              '<tr data-i="' +
+              c.id +
+              '"><td>' +
+              badge(c.state) +
+              "</td><td>" +
+              esc(c.host) +
+              "</td><td>" +
+              esc(c.service) +
+              "</td><td>" +
+              c.value.toFixed(1) +
+              "%</td><td>" +
+              Math.max(0, c.age) +
+              " s</td><td>" +
+              esc(c.site) +
+              '</td><td><button class="chip">' +
+              (c.ack ? "✓ ACK" : "Details") +
+              "</button></td></tr>",
+          )
+          .join("");
+      } catch (e) {
+        $("error").textContent =
+          e.message + " · Data sebelumnya mungkin kedaluwarsa.";
+      }
+    }
+    function chart(points) {
+      if (!points.length) return "<p>Belum ada sampel.</p>";
+      const xy = points.map((s, i) => [
+        36 + (i * 468) / Math.max(1, points.length - 1),
+        120 - s.value,
+      ]);
+      return (
+        '<svg viewBox="0 0 520 150"><g fill="#bcd0db" font-size="11">' +
+        [0, 50, 80, 95]
+          .map(
+            (n) =>
+              '<text x="6" y="' +
+              (124 - n) +
+              '">' +
+              n +
+              '%</text><path stroke="' +
+              (n === 80 ? "#ffca54" : n === 95 ? "#ff626c" : "#334046") +
+              '" stroke-dasharray="3,4" d="M36 ' +
+              (120 - n) +
+              'H504"/>',
+          )
+          .join("") +
+        '<text x="36" y="140">' +
+        new Date(points[0].ts).toLocaleTimeString() +
+        '</text><text text-anchor="end" x="504" y="140">' +
+        new Date(points.at(-1).ts).toLocaleTimeString() +
+        '</text></g><polyline stroke="#24d693" stroke-width="2" fill="none" points="' +
+        xy.join(" ") +
+        '"/>' +
+        xy
+          .map(
+            ([x, y], i) =>
+              '<circle cx="' +
+              x +
+              '" cy="' +
+              y +
+              '" r="2" fill="#24d693"><title>' +
+              new Date(points[i].ts).toLocaleString() +
+              " · " +
+              points[i].value.toFixed(1) +
+              "%</title></circle>",
+          )
+          .join("") +
+        "</svg>"
+      );
+    }
+    async function detail(id) {
+      try {
+        const path = "checks/" + id,
+          d = await api(path),
+          c = d.check;
+        $("content").innerHTML =
+          badge(c.state) +
+          " &nbsp; " +
+          esc(c.site) +
+          " / " +
+          esc(c.host) +
+          "<h2>" +
+          esc(c.service) +
+          " · " +
+          c.value.toFixed(1) +
+          "%</h2><p>Last seen " +
+          new Date(c.seen).toLocaleString() +
+          "</p>" +
+          chart(d.history || []) +
+          "<small>120 sampel terakhir · WARN ≥80% · CRIT ≥95%</small>" +
+          (c.state === "OK"
+            ? ""
+            : c.ack
+              ? "<p>ACK · " +
+                esc(c.ack) +
+                '</p><button id="undo">Remove acknowledgement</button>'
+              : '<form class="row" id="ack"><input id="note" required maxlength="120" placeholder="Catatan penanganan"><button class="green">Acknowledge</button></form>') +
+          '<p class="err" id="err"></p><h3>Event history</h3>' +
+          (d.events || [])
+            .map(
+              (v) =>
+                "<p>" +
+                badge(v.state) +
+                " " +
+                new Date(v.ts).toLocaleString() +
+                " · " +
+                esc(v.note) +
+                "</p>",
+            )
+            .join("");
+        $("modal").showModal();
+        async function save(note) {
+          try {
+            await api(path + "/ack", { note, changed: c.changed });
+            $("modal").close();
+            refresh();
+          } catch (e) {
+            $("err").textContent = e.message;
+          }
+        }
+        if ($("ack"))
+          $("ack").onsubmit = (e) => {
+            e.preventDefault();
+            const v = $("note").value.trim();
+            if (v) save(v);
+          };
+        if ($("undo")) $("undo").onclick = () => save("");
+      } catch (e) {
+        $("error").textContent = e.message;
+      }
+    }
+    $("rows").onclick = (e) => {
+      const row = e.target.closest("tr");
+      if (row) detail(row.dataset.i);
+    };
+    $("signin").onsubmit = (e) => {
+      e.preventDefault();
+      token = $("key").value.trim();
+      refresh();
+    };
+    $("prev").onclick = () => {
+      page--;
+      refresh();
+    };
+    $("next").onclick = () => {
+      page++;
+      refresh();
+    };
+    $("scope").onchange = $("status").onchange = () => {
+      page = 0;
+      refresh();
+    };
+    $("q").oninput = () => {
+      page = 0;
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 250);
+    };
+    setInterval(() => {
+      if (!$("panel").hidden) refresh();
+    }, 15000);
+  </script>
+</html>
