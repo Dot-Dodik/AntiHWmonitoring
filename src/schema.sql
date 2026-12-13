@@ -105,3 +105,13 @@ ALTER TABLE samples ADD COLUMN IF NOT EXISTS state text;
 CREATE INDEX IF NOT EXISTS active_stale ON checks(seen)
  WHERE decision='active' AND state<>'UNKNOWN';
 CREATE INDEX IF NOT EXISTS notification_page ON notifications((read_at IS NULL) DESC,id DESC);
+
+CREATE TABLE IF NOT EXISTS directory_sessions(
+ digest bytea PRIMARY KEY, username text NOT NULL,
+ expires timestamptz NOT NULL DEFAULT now()+interval '30 minutes');
+CREATE INDEX IF NOT EXISTS directory_expiry ON directory_sessions(expires);
+CREATE TABLE IF NOT EXISTS access_audit(
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ ts timestamptz NOT NULL DEFAULT now(), actor text NOT NULL, role text NOT NULL,
+ action text NOT NULL, status integer);
+CREATE INDEX IF NOT EXISTS audit_expiry ON access_audit(ts);

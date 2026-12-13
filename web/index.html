@@ -477,6 +477,14 @@
           /><button class="green">Masuk</button>
         </div>
       </form>
+      <details class="pad" id="directory" hidden>
+        <summary>Masuk dengan LDAP</summary>
+        <form id="directoryLogin" class="pad">
+          <label>UID <input id="uid" autocomplete="username" required maxlength="100"></label>
+          <label>Kata sandi <input id="password" type="password" autocomplete="current-password" required></label>
+          <button class="green">Masuk LDAP</button>
+        </form>
+      </details>
     </article>
     <div id="error" class="err" role="alert"></div>
     <div id="panel" hidden>
@@ -489,9 +497,10 @@
         >
           Hosts
         </button>
+        <button class="admin-only" id="audit">Audit</button>
         <button id="inbox" onclick="inbox(true)">Notifikasi</button>
         <small id="role"></small><span class="demo">LIVE</span><small id="stamp" class="end"></small
-        ><button onclick="location.reload()">Keluar</button>
+        ><button id="logout">Keluar</button>
       </header>
       <section id="hostView" hidden>
         <div class="row">
@@ -697,7 +706,7 @@
         );
         if (ticket !== seq) return;
         document.body.dataset.role = r.role || "viewer";
-        $("role").textContent = document.body.dataset.role.toUpperCase();
+        $("role").textContent = document.body.dataset.role.toUpperCase() + (r.actor?.startsWith("ldap/") ? " · " + r.actor.slice(5) : "");
         $("login").hidden = true;
         $("panel").hidden = false;
         inbox();
@@ -920,6 +929,38 @@
     $("rows").onclick = (e) => {
       const row = e.target.closest("tr");
       if (row) detail(row.dataset.i);
+    };
+    $("directory").hidden = !(location.protocol === "https:" || ["localhost","127.0.0.1"].includes(location.hostname));
+    $("directoryLogin").onsubmit = async e => {
+      e.preventDefault();
+      const password = $("password").value;
+      $("password").value = "";
+      token = "";
+      try {
+        const login = await api("login", {username:$("uid").value.trim(), password});
+        token = login.token;
+        await refresh();
+      } catch {
+        $("error").textContent = "Login gagal. Periksa akun atau ketersediaan LDAP.";
+      }
+    };
+    $("logout").onclick = async () => {
+      try {
+        if (token.startsWith("s.")) await api("logout", {});
+      } catch {
+        alert("Sesi belum dapat dibatalkan di server. Sesi berakhir otomatis dalam 30 menit.");
+      } finally { token = ""; location.reload(); }
+    };
+    $("audit").onclick = async () => {
+      try {
+        const rows = await api("audit");
+        $("content").innerHTML = "<h2>Audit · 100 tindakan terakhir</h2>" +
+          (rows.map(row => "<p><strong>" + esc(row.actor) + "</strong> · " + esc(row.role) +
+            "<br>" + esc(row.action) + " · HTTP " + (row.status ?? "—") +
+            "<br><small>" + new Date(row.ts).toLocaleString() + "</small></p>").join("") ||
+            "<p>Belum ada tindakan.</p>");
+        $("modal").showModal();
+      } catch (e) { $("error").textContent = e.message; }
     };
     $("signin").onsubmit = (e) => {
       e.preventDefault();

@@ -22,6 +22,7 @@ mod management;
 #[path = "../rules.rs"]
 mod rules;
 struct App {
+    directory: Option<identity::Directory>,
     pull: management::Pull,
     db: Client,
     writers: ingestion::Writers,
@@ -37,31 +38,10 @@ enum Role {
     Admin,
 }
 
-impl App {
-    fn require(&self, h: &HeaderMap, minimum: Role) -> Result<&'static str> {
-        let (role, label) = if authorize(h, &self.admin).is_ok() {
-            (Role::Admin, "admin")
-        } else if self
-            .operator
-            .as_ref()
-            .is_some_and(|k| authorize(h, k).is_ok())
-        {
-            (Role::Operator, "operator")
-        } else if self
-            .viewer
-            .as_ref()
-            .is_some_and(|k| authorize(h, k).is_ok())
-        {
-            (Role::Viewer, "viewer")
-        } else {
-            return Err(Code::UNAUTHORIZED);
-        };
-        if role < minimum {
-            return Err(Code::FORBIDDEN);
-        }
-        Ok(label)
-    }
-}
+#[path = "../identity.rs"]
+mod identity;
+use axum::Extension;
+use identity::User;
 
 type Shared = State<Arc<App>>;
 fn authorize(h: &HeaderMap, key: &str) -> Result<()> {
@@ -123,8 +103,12 @@ struct Filter {
     q: String,
     page: u32,
 }
-async fn dashboard(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> Result<Json<Value>> {
-    let role = a.require(&h, Role::Viewer)?;
+async fn dashboard(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Query(f): Query<Filter>,
+) -> Result<Json<Value>> {
+    let role = user.require(Role::Viewer)?;
     let offset = i64::from(f.page) * 50;
     let mut data: Value =
         a.db.query_one(
@@ -134,11 +118,16 @@ async fn dashboard(State(a): Shared, h: HeaderMap, Query(f): Query<Filter>) -> R
         .await
         .map_err(db_err)?
         .get(0);
+    data["actor"] = Value::from(user.actor);
     data["role"] = Value::from(role);
     Ok(Json(data))
 }
-async fn detail(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>> {
-    a.require(&h, Role::Viewer)?;
+async fn detail(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
     let row=a.db.query_opt("SELECT jsonb_build_object('check',c,'history',(SELECT jsonb_agg(x ORDER BY ts) FROM (SELECT ts,value FROM samples WHERE check_id=c.id AND unit=c.unit ORDER BY ts DESC LIMIT 120)x),'events',(SELECT jsonb_agg(y ORDER BY id DESC) FROM (SELECT * FROM events WHERE check_id=c.id ORDER BY id DESC LIMIT 20)y)) FROM checks c WHERE id=$1",&[&id]).await.map_err(db_err)?.ok_or(Code::NOT_FOUND)?;
     Ok(Json(row.get(0)))
 }
@@ -149,11 +138,11 @@ struct Ack {
 }
 async fn ack(
     State(a): Shared,
-    h: HeaderMap,
+    Extension(user): Extension<User>,
     Path(id): Path<i64>,
     Json(v): Json<Ack>,
 ) -> Result<Code> {
-    a.require(&h, Role::Operator)?;
+    user.require(Role::Operator)?;
     if v.note.len() > 500 || v.changed.len() > 64 {
         return Err(Code::BAD_REQUEST);
     }
@@ -200,7 +189,7 @@ async fn main() {
         .expect("migration lock");
         if tx
             .execute(
-                "INSERT INTO rustmon_migrations VALUES (9) ON CONFLICT DO NOTHING",
+                "INSERT INTO rustmon_migrations VALUES (12) ON CONFLICT DO NOTHING",
                 &[],
             )
             .await
@@ -238,6 +227,7 @@ async fn main() {
     let operator = optional("OPERATOR_TOKEN");
     assert!(viewer.is_none() || viewer != operator, "duplicate role key");
     let a = Arc::new(App {
+        directory: identity::Directory::load(),
         viewer,
         operator,
         writers: ingestion::Writers::open().await,
@@ -272,20 +262,13 @@ async fn main() {
         loop {
             if let Err(e)=maintenance.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
             if ticks == 0 {
-                if let Err(e)=maintenance.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'; DELETE FROM notifications WHERE ts<now()-interval '30 days'").await{db_err(e);}
+                if let Err(e)=maintenance.batch_execute("DELETE FROM directory_sessions WHERE expires<=now(); DELETE FROM access_audit WHERE ts<now()-interval '90 days'; DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'; DELETE FROM notifications WHERE ts<now()-interval '30 days'").await{db_err(e);}
             }
             ticks = (ticks + 1) % 240;
             tokio::time::sleep(Duration::from_secs(15)).await;
         }
     });
     let router = Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../../web/index.html")) }),
-        )
-        .route("/healthz", get(health))
-        .route("/api/ingest", post(ingest))
-        .route("/api/replay", post(replay))
         .route("/api/hosts", get(management::list).post(management::save))
         .route("/api/hosts/{id}", get(management::inventory))
         .route("/api/hosts/{id}/profile", post(management::bake))
@@ -299,6 +282,20 @@ async fn main() {
         .route("/api/checks/{id}/rule", post(rules::save))
         .route("/api/notifications", get(rules::list))
         .route("/api/notifications/{id}/read", post(rules::read))
+        .route("/api/audit", get(identity::audit))
+        .route("/api/logout", post(identity::logout))
+        .route_layer(axum::middleware::from_fn_with_state(
+            a.clone(),
+            identity::guard,
+        ))
+        .route("/api/login", post(identity::login))
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../../web/index.html")) }),
+        )
+        .route("/healthz", get(health))
+        .route("/api/ingest", post(ingest))
+        .route("/api/replay", post(replay))
         .layer(DefaultBodyLimit::max(16384))
         .with_state(a);
     let addr = std::env::var("BIND_ADDR").unwrap_or("127.0.0.1:8080".into());

@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.1.0
+# HWMonitoring · RustMon 1.2.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -483,3 +483,43 @@ pengguna individual atau membatasi akses per site.
 - v1.8 · Validasi agen lintas platform dan pemulihan saat koneksi terputus.
 - v1.9 · Uji ketahanan sintetis 24 jam di lingkungan terisolasi.
 - v2.0 · Uji upgrade dari v1, regresi Docker, dokumentasi dan stabilisasi.
+
+## v1.2.0 · Identitas LDAP dan audit
+
+LDAP opsional. Untuk instalasi lama, biarkan LDAP_URL kosong dan gunakan
+token v1.1 seperti biasa. Aktifkan hanya di belakang HTTPS dan batasi
+akses langsung ke port HTTP. Browser menampilkan opsi LDAP pada HTTPS
+dan loopback. Contoh konfigurasi ilustratif untuk direktori berbasis uid
+
+```dotenv
+LDAP_URL=ldaps://directory.example.invalid:636
+LDAP_BASE_DN=ou=people,dc=example,dc=invalid
+LDAP_ROLES=andi=viewer,budi=operator,citra=admin
+```
+
+Server memeriksa daftar pengguna lokal sebelum melakukan simple bind melalui
+LDAPS dengan DN `uid=<nama huruf kecil>,<LDAP_BASE_DN>`. Sertifikat
+direktori harus dipercaya oleh sistem dalam container. Nama pengguna hanya
+menerima huruf ASCII, digit, titik, garis bawah dan tanda hubung. Tidak ada
+pencarian grup otomatis. Terapkan pemetaan yang sama pada semua replika.
+Jika berpindah direktori, hentikan semua replika dan kosongkan
+directory_sessions pada saat migrasi agar sesi lama tidak dapat digunakan.
+
+POST /api/login menerima JSON dengan username dan password. Sesi berlaku
+30 menit. Browser menyimpan token di memori dan PostgreSQL menyimpan digest.
+POST /api/logout membatalkan sesi itu. Memuat ulang halaman hanya menghapus
+token dari memori browser. Batasi frekuensi login di proxy HTTPS.
+Server membatasi delapan bind bersamaan per replika dengan batas enam detik.
+
+Admin dapat membuka **Audit** atau GET /api/audit untuk 100 aksi terakhir.
+Audit menyimpan waktu, aktor, peran, jalur POST pengelolaan dan hasil HTTP.
+Status kosong berarti hasil belum tercatat. Catatan awal dibuat sebelum
+perubahan dilakukan. Isi formulir, parameter kueri dan token tidak disimpan.
+Token bersama mengidentifikasi peran saja. Audit mencakup POST dashboard
+terautentikasi termasuk logout dan penolakan izin, di luar login dan aliran
+data agen. Retensi audit 90 hari.
+
+Setelah `cargo build --locked`, jalankan `python3 scripts/test-directory.py`
+sebagai pengguna non-root di Linux dengan OpenSSL dan PostgreSQL 16 di PATH.
+Uji memakai direktori LDAPS simulasi, sertifikat sementara, serta PostgreSQL
+lokal terpisah. Port loopback 18084 dan 55646 harus kosong.

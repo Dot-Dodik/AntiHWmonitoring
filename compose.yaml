@@ -14,7 +14,7 @@ services:
       retries: 20
     restart: unless-stopped
   server:
-    image: rustmon:1.1.0
+    image: rustmon:1.2.0
     build: .
     depends_on:
       db:
@@ -25,6 +25,9 @@ services:
       POLL_ROLE: ${POLL_ROLE:-embedded}
       WORKER_ID: ${SERVER_ID:-embedded}
       DB_WRITERS: ${DB_WRITERS:-4}
+      LDAP_URL: ${LDAP_URL:-}
+      LDAP_BASE_DN: ${LDAP_BASE_DN:-}
+      LDAP_ROLES: ${LDAP_ROLES:-}
       VIEWER_TOKEN: ${VIEWER_TOKEN:-}
       OPERATOR_TOKEN: ${OPERATOR_TOKEN:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
@@ -43,7 +46,7 @@ services:
     cap_drop: [ALL]
   poller:
     profiles: ["distributed"]
-    image: rustmon:1.1.0
+    image: rustmon:1.2.0
     pull_policy: never
     depends_on:
       server:
@@ -59,7 +62,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
   collector:
-    image: rustmon:1.1.0
+    image: rustmon:1.2.0
     pull_policy: never
     command: ["agent"]
     depends_on:
@@ -76,7 +79,7 @@ services:
     cap_drop: [ALL]
   pull-demo:
     profiles: ["pull-demo"]
-    image: rustmon:1.1.0
+    image: rustmon:1.2.0
     pull_policy: never
     command: ["agent"]
     environment:

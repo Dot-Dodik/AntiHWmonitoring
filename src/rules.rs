@@ -24,11 +24,11 @@ fn valid(v: &Rule) -> bool {
 }
 pub async fn save(
     State(a): Shared,
-    h: HeaderMap,
+    Extension(user): Extension<User>,
     Path(id): Path<i64>,
     Json(r): Json<Rule>,
 ) -> Result<Code> {
-    a.require(&h, Role::Admin)?;
+    user.require(Role::Admin)?;
     if !valid(&r) {
         return Err(Code::BAD_REQUEST);
     }
@@ -39,8 +39,8 @@ pub async fn save(
     }
     Ok(Code::NO_CONTENT)
 }
-pub async fn list(State(a): Shared, h: HeaderMap) -> Result<Json<Value>> {
-    a.require(&h, Role::Viewer)?;
+pub async fn list(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
     let row =
         a.db.query_one(
             "SELECT jsonb_build_object(
@@ -54,8 +54,12 @@ pub async fn list(State(a): Shared, h: HeaderMap) -> Result<Json<Value>> {
         .map_err(db_err)?;
     Ok(Json(row.get(0)))
 }
-pub async fn read(State(a): Shared, h: HeaderMap, Path(id): Path<i64>) -> Result<Code> {
-    a.require(&h, Role::Operator)?;
+pub async fn read(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Code> {
+    user.require(Role::Operator)?;
     let n =
         a.db.execute(
             "UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1",

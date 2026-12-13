@@ -1,11 +1,12 @@
 [package]
 autobins = false
 name = "rustmon"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 default-run = "server"
 
 [dependencies]
+ldap3 = {version="0.12.1",optional=true,default-features=false,features=["tls-rustls-ring"]}
 axum = {optional=true, version="0.8"}
 serde = {version="1", features=["derive"]}
 serde_json = "1"
@@ -20,7 +21,7 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 
 [features]
 default = ["runtime"]
-runtime = ["dep:windows-sys", "dep:axum", "dep:tokio", "dep:tokio-postgres", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+runtime = ["dep:ldap3", "dep:windows-sys", "dep:axum", "dep:tokio", "dep:tokio-postgres", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 
 [[bin]]
 name = "server"
