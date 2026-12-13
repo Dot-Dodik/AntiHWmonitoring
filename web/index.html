@@ -487,6 +487,7 @@
         >
           Hosts
         </button>
+        <button id="inbox" onclick="inbox(true)">Notifikasi</button>
         <span class="demo">LIVE</span><small id="stamp" class="end"></small
         ><button onclick="location.reload()">Keluar</button>
       </header>
@@ -694,6 +695,7 @@
         if (ticket !== seq) return;
         $("login").hidden = true;
         $("panel").hidden = false;
+        inbox();
         $("key").value = "";
         $("error").textContent = "";
         $("scope").replaceChildren(
@@ -803,6 +805,38 @@
         "</svg>"
       );
     }
+    async function inbox(open = false) {
+      try {
+        const data = await api("notifications");
+        $("inbox").textContent = "Notifikasi · " + data.unread;
+        if (!open) return;
+        $("content").innerHTML = "<h2>Notifikasi</h2><small>Semua site · hingga 50 peristiwa, yang belum dibaca lebih dulu</small>" +
+          (data.items.length ? data.items.map(x =>
+            '<p>' + badge(x.state) + ' ' + esc(x.site) + ' / ' + esc(x.host) +
+            ' · ' + esc(x.service) + '<br><small>' + new Date(x.ts).toLocaleString() +
+            '</small> ' + (x.read_at ? 'Dibaca' : '<button data-read="' + x.id + '">Tandai dibaca</button>') + '</p>'
+          ).join("") : "<p>Belum ada perubahan status.</p>");
+        if (!$("modal").open) $("modal").showModal();
+        $("content").querySelectorAll("[data-read]").forEach(b => {
+          b.onclick = async () => {
+            try {
+              await api("notifications/" + b.dataset.read + "/read", {});
+              await inbox($("modal").open && b.isConnected);
+            } catch(e) { b.textContent = e.message; }
+          };
+        });
+      } catch(e) { $("inbox").textContent = "Notifikasi tidak tersedia"; }
+    }
+    function ruleForm(c) {
+      const match = c.rule_unit === c.unit;
+      return '<details><summary>Aturan ambang · ' + (match ? 'Kustom' : 'Dari agen') +
+        '</summary><p>WARN lebih besar dari CRIT berarti nilai rendah lebih buruk. Berlaku mulai laporan berikutnya.</p>' +
+        '<form id="rule" class="row"><label>WARN ' + esc(c.unit) +
+        '<input required type="number" step="any" id="warn" value="' + (match ? c.rule_warn : '') +
+        '"></label><label>CRIT ' + esc(c.unit) + '<input required type="number" step="any" id="crit" value="' +
+        (match ? c.rule_crit : '') + '"></label><button class="green">Simpan</button>' +
+        '<button id="resetRule" type="button">Gunakan agen</button></form></details>';
+    }
     async function detail(id) {
       try {
         const path = "checks/" + id,
@@ -823,6 +857,7 @@
           "</p>" +
           chart(d.history || [], c.unit || "%") +
           "<small>Hingga 120 sampel terakhir dalam satuan yang sama</small>" +
+          ruleForm(c) +
           (c.state === "OK"
             ? ""
             : c.ack
@@ -844,6 +879,19 @@
             )
             .join("");
         $("modal").showModal();
+        async function updateRule(reset) {
+          try {
+            const warn = reset ? null : Number($("warn").value);
+            const crit = reset ? null : Number($("crit").value);
+            if (!reset && (warn === crit || !Number.isFinite(warn) || !Number.isFinite(crit)))
+              throw Error("Masukkan dua angka ambang berbeda.");
+            await api(path + "/rule", {warn, crit, unit: c.unit, revision: c.rule_revision});
+            $("modal").close();
+            await detail(id);
+          } catch(e) { $("err").textContent = e.message; }
+        }
+        $("rule").onsubmit = e => { e.preventDefault(); updateRule(false); };
+        $("resetRule").onclick = () => updateRule(true);
         async function save(note) {
           try {
             await api(path + "/ack", { note, changed: c.changed });
@@ -891,7 +939,7 @@
       timer = setTimeout(refresh, 250);
     };
     setInterval(() => {
-      if (!$("panel").hidden) $("hostView").hidden ? refresh() : hosts();
+      if (!$("panel").hidden) $("hostView").hidden ? refresh() : (hosts(), inbox());
     }, 15000);
     let hPage = 0,
       hSeq = 0,

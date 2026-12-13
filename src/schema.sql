@@ -55,3 +55,39 @@ BEGIN
 END $$;
 ALTER TABLE samples ADD COLUMN IF NOT EXISTS sample_ms bigint;
 CREATE UNIQUE INDEX IF NOT EXISTS samples_once ON samples(check_id,sample_ms) WHERE sample_ms IS NOT NULL;
+
+-- v0.5.0. Overrides apply to a single check and its original unit.
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS rule_warn double precision;
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS rule_crit double precision;
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS rule_unit text;
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS rule_revision bigint NOT NULL DEFAULT 0;
+
+CREATE OR REPLACE FUNCTION evaluate_rule(v float8, fallback text, w float8, k float8)
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+ SELECT CASE WHEN v IS NULL THEN 'UNKNOWN'
+   WHEN w IS NULL OR k IS NULL THEN fallback
+   WHEN (w<k AND v>=k) OR (w>k AND v<=k) THEN 'CRIT'
+   WHEN (w<k AND v>=w) OR (w>k AND v<=w) THEN 'WARN'
+   ELSE 'OK' END
+$$;
+
+CREATE TABLE IF NOT EXISTS notifications(
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ check_id bigint NOT NULL REFERENCES checks,
+ ts timestamptz NOT NULL DEFAULT now(),
+ state text NOT NULL, previous text,
+ read_at timestamptz);
+CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(id DESC) WHERE read_at IS NULL;
+CREATE INDEX IF NOT EXISTS notifications_ts ON notifications(ts);
+CREATE OR REPLACE FUNCTION notify_transition() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.decision='active' AND
+    ((TG_OP='INSERT' AND NEW.state<>'OK') OR
+     (TG_OP='UPDATE' AND (OLD.state IS DISTINCT FROM NEW.state OR (OLD.decision<>'active' AND NEW.state<>'OK')))) THEN
+   INSERT INTO notifications(check_id,state,previous)
+   VALUES(NEW.id,NEW.state,CASE WHEN TG_OP='UPDATE' THEN OLD.state END);
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS check_notification ON checks;
+CREATE TRIGGER check_notification AFTER INSERT OR UPDATE ON checks FOR EACH ROW EXECUTE FUNCTION notify_transition();

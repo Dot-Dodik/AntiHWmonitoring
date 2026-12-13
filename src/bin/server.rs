@@ -17,6 +17,8 @@ type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
 #[path = "../management.rs"]
 mod management;
+#[path = "../rules.rs"]
+mod rules;
 struct App {
     pull: management::Pull,
     db: Client,
@@ -158,7 +160,7 @@ async fn main() {
         loop {
             if let Err(e)=worker.db.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
             if ticks == 0 {
-                if let Err(e)=worker.db.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'").await{db_err(e);}
+                if let Err(e)=worker.db.batch_execute("DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'; DELETE FROM notifications WHERE ts<now()-interval '30 days'").await{db_err(e);}
             }
             ticks = (ticks + 1) % 240;
             tokio::time::sleep(Duration::from_secs(15)).await;
@@ -179,6 +181,9 @@ async fn main() {
         .route("/api/dashboard", get(dashboard))
         .route("/api/checks/{id}", get(detail))
         .route("/api/checks/{id}/ack", post(ack))
+        .route("/api/checks/{id}/rule", post(rules::save))
+        .route("/api/notifications", get(rules::list))
+        .route("/api/notifications/{id}/read", post(rules::read))
         .layer(DefaultBodyLimit::max(16384))
         .with_state(a);
     let addr = std::env::var("BIND_ADDR").unwrap_or("127.0.0.1:8080".into());

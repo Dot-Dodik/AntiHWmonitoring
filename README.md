@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 0.4.0
+# HWMonitoring · RustMon 0.5.0
 
 Monitoring Linux untuk lab privat. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -288,3 +288,22 @@ Android v0.3.3 masih menggunakan push selama aplikasi terlihat.
 - Replay hanya mengisi riwayat service aktif dengan unit yang cocok. Pengulangan
   timestamp yang sama diabaikan per service. Replay tidak mengubah status, ACK,
   keputusan discovery ataupun waktu terakhir host terlihat.
+
+## v0.5.0 · Aturan dan notifikasi dashboard
+
+Pilih layanan aktif di dashboard lalu buka **Aturan ambang**. Masukkan dua
+ambang berbeda dan simpan. Contoh baterai tersisa memakai WARN 25 dan CRIT 10,
+sedangkan tingkat pemakaian disk memakai WARN 80 dan CRIT 95. Nilai yang sama
+dengan batas sudah masuk status tersebut. Gunakan **Gunakan agen** untuk
+menghapus aturan lokal. Evaluasi dimulai pada laporan langsung berikutnya.
+
+Aturan berlaku untuk satu kombinasi site, host, layanan dan satuan. Jika satuan
+berubah, server memakai aturan agen. Nilai kosong tetap UNKNOWN. Endpoint admin
+POST /api/checks/{id}/rule menerima unit, revision dari rule_revision, warn dan
+crit. Kirim kedua ambang null untuk reset. Revisi kedaluwarsa menghasilkan HTTP 409.
+
+**Notifikasi** menampilkan 50 perubahan status terbaru lintas site, mendahulukan
+yang belum dibaca. Perubahan menuju OK juga tercatat. Menandai dibaca berlaku
+untuk seluruh pengguna dashboard dan tidak mengubah ACK. Retensi 30 hari.
+GET /api/notifications dan POST /api/notifications/{id}/read menggunakan
+ADMIN_TOKEN. Versi ini tidak mengirim email, webhook atau pesan eksternal.

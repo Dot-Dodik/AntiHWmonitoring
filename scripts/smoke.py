@@ -134,3 +134,28 @@ assert result['check']['seen']==current['seen'] and result['check']['state']=='O
 assert [x['value'] for x in result['history']]==[98,14]
 api('replay',agent,live,400,{})
 print('PASS hybrid transport, replay deduplication, historical timestamps and freshness')
+
+# Rules take effect on the next live update. Acknowledgements do not produce alerts.
+rule_path=detail+'/rule'
+rule=dict(unit='%',warn=25,crit=10,revision=0)
+api(rule_path,agent,rule,401)
+api(rule_path,admin,dict(rule,warn=10),400)
+api(rule_path,admin,rule,204)
+api(rule_path,admin,rule,409)
+api('ingest',agent,live,204)
+assert api(detail)['check']['state']=='WARN'
+api('ingest',agent,live,204)
+api('notifications',agent,expect=401)
+def alerts():
+    return [x for x in api('notifications')['items'] if x['check_id']==current['id']]
+assert len(alerts())==1 and alerts()[0]['state']=='WARN'
+api(rule_path,admin,dict(unit='%',warn=None,crit=None,revision=1),204)
+api('ingest',agent,live,204)
+assert api(detail)['check']['state']=='OK'
+assert [x['state'] for x in alerts()]==['OK','WARN']
+alert_id=alerts()[0]['id']
+unread=api('notifications')['unread']
+for _ in range(2):
+    api('notifications/'+str(alert_id)+'/read',admin,{},204)
+assert api('notifications')['unread']==unread-1
+print('PASS service thresholds, rule conflicts, recovery, deduplication and notification read status')

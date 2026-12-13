@@ -34,6 +34,14 @@ async function test() {
   $("rows").querySelector("button").click();
   await wait(() => $("modal").open);
   assert.ok($("content").textContent.includes("Memory"));
+  const oldForm = $("rule");
+  $("warn").value = "70";
+  $("crit").value = "90";
+  oldForm.requestSubmit();
+  await wait(() => $("rule") && $("rule") !== oldForm && $("crit").value === "90");
+  const custom = $("rule");
+  $("resetRule").click();
+  await wait(() => $("rule") && $("rule") !== custom && $("warn").value === "");
   $("note").value = "test ack";
   $("ack").requestSubmit();
   await wait(() => $("rows").textContent.includes("✓ ACK"));
@@ -42,6 +50,14 @@ async function test() {
   $("undo").click();
   await wait(() => !$("rows").textContent.includes("✓ ACK"));
   console.log("PASS DOM login, site and status filters, detail, ACK and undo");
+  $("inbox").click();
+  const unread = () => $("content").querySelector("[data-read]");
+  await wait(() => $("modal").open && unread());
+  const first = unread();
+  first.click();
+  await wait(() => !first.isConnected);
+  $("modal").close();
+  console.log("PASS DOM rule override, reset and mark notification read");
   $("showHosts").click();
   await wait(() => $("hostRows").textContent.includes("collector"));
   const collector = [...$("hostRows").children].find(
