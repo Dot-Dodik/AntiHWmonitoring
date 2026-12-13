@@ -1,0 +1,66 @@
+use serde::{Deserialize, Serialize};
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Report {
+    pub site: String,
+    pub host: String,
+    pub cpu: f64,
+    pub memory: f64,
+    pub disk: f64,
+}
+pub fn valid_id(v: &str) -> bool {
+    (1..=100).contains(&v.len())
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+impl Report {
+    pub fn valid(&self) -> bool {
+        valid_id(&self.host)
+            && valid_id(&self.site)
+            && [self.cpu, self.memory, self.disk]
+                .iter()
+                .all(|x| (0.0..=100.).contains(x))
+    }
+}
+pub fn severity(x: f64, w: f64, c: f64) -> &'static str {
+    if x >= c {
+        "CRIT"
+    } else if x >= w {
+        "WARN"
+    } else {
+        "OK"
+    }
+}
+pub fn secret(key: &str) -> String {
+    let s = std::env::var(key).expect(key);
+    assert!(
+        s.len() >= 24
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+        "invalid {key}"
+    );
+    s
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn thresholds() {
+        for (x, state) in [(0., "OK"), (79.99, "OK"), (80., "WARN"), (95., "CRIT")] {
+            assert_eq!(severity(x, 80., 95.), state)
+        }
+    }
+    #[test]
+    fn validation() {
+        assert!(valid_id("jkt-db_01.local"));
+        assert!(!valid_id("a\nb"));
+        assert!(!valid_id(""));
+        assert!(!Report {
+            site: "a".into(),
+            host: "h".into(),
+            cpu: 101.,
+            memory: 0.,
+            disk: 0.
+        }
+        .valid())
+    }
+}
