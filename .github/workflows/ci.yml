@@ -1,24 +1,60 @@
 name: Rust and Compose
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
+
 permissions:
   contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt
-      - run: cargo +1.88.0 fmt --check && cargo +1.88.0 test --locked
-      - run: |
+      - name: Fetch repository history and check out event commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact revision
+        run: |
+          git log -1 --oneline
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install Rust 1.88
+        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+
+      - name: Check Rust formatting and run unit tests
+        run: |
+          cargo +1.88.0 fmt --check
+          cargo +1.88.0 test --locked
+
+      - name: Configure Compose
+        id: configure
+        run: |
           sh scripts/init.sh
           docker compose config --quiet
-          docker compose build server
-          docker compose up -d --wait
+
+      - name: Build server and agent
+        run: docker compose build server
+
+      - name: Start PostgreSQL, server and collector
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Install dashboard test dependencies
+        run: npm ci --prefix tests --ignore-scripts
+
+      - name: Run API and dashboard integration tests
+        run: |
           set -a
           . ./.env
           set +a
           python3 scripts/smoke.py
-          npm ci --prefix tests --ignore-scripts
           node tests/dashboard.cjs
-      - if: always()
+
+      - name: Show container status on failure
+        if: failure() && steps.configure.outcome == 'success'
+        run: docker compose ps -a
+
+      - name: Remove temporary CI containers and volumes
+        if: always() && steps.configure.outcome == 'success'
         run: docker compose down -v
