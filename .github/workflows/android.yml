@@ -1,0 +1,40 @@
+name: Android agent
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Test core and build ARM64 JNI
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android
+          export RUSTUP_TOOLCHAIN=1.91.1
+          cargo test --locked
+          sh build-native.sh
+      - name: Build debug APK and check JNI packaging
+        run: |
+          gradle --no-daemon assembleDebug
+          apk=$(find build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -s "$apk"
+          unzip -l "$apk" | grep 'lib/arm64-v8a/libhwandroid.so'
