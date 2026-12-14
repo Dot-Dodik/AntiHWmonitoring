@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.6.0
+# HWMonitoring · RustMon 1.7.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -600,7 +600,7 @@ host, token, sertifikat privat atau kunci bersama paket.
 ### Linux
 
 Di direktori unduhan jalankan `sha256sum -c *.deb.sha256`, kemudian
-`sudo apt install ./hwmonitoring-agent-1.6.0-linux-amd64.deb`.
+`sudo apt install ./hwmonitoring-agent-1.7.0-linux-amd64.deb`.
 Paket menempatkan biner di /usr/bin dan tidak menyalakan layanan otomatis.
 Siapkan /etc/hwmonitoring/agent.env secara privat sesuai bagian agen Linux.
 Jika pernah memasang unit secara manual, periksa lokasi executable di unit
@@ -641,3 +641,46 @@ sebagai waktu terukur. Sampel replay tanpa status tidak mengubah garis waktu.
 Ketersediaan adalah durasi tersedia dibagi durasi terukur, bernilai null
 saat tidak ada pengukuran. Cakupan adalah durasi terukur dibagi 86.400 detik.
 Periksa cakupan sebelum menyimpulkan kepatuhan terhadap target SLA.
+
+## v1.7.0 · Replikasi dan failover PostgreSQL
+
+Compose standar tetap menggunakan satu database lokal. Untuk klaster
+PostgreSQL privat dengan replikasi fisik yang sudah dikelola terpisah,
+siapkan konfigurasi biasa dan simpan `CLUSTER_DATABASE_URL` di lingkungan
+lokal. Gunakan format `postgresql://USER:PASSWORD@db-a:5432,db-b:5432/rustmon`
+dengan nilai yang di-encode sesuai URI. Gunakan jaringan terisolasi atau
+terowongan terenkripsi karena koneksi aplikasi ke PostgreSQL memakai NoTls.
+Jangan masukkan kredensial ke Git atau mencetak konfigurasi lengkap.
+
+```sh
+export COMPOSE_FILE=compose.yaml:compose.ha.yaml:compose.db-ha.yaml
+docker compose config --quiet
+docker compose up -d --build --wait
+```
+
+Gunakan Compose v2.24.4 atau lebih baru untuk overlay. Jangan aktifkan profil
+`local-db` pada konfigurasi ini. Overlay mengalihkan kedua API dan poller,
+tanpa menyalin data volume lokal. Gunakan klaster kosong khusus pengujian
+atau pulihkan cadangan yang sudah diperiksa sebelum mengalihkan beban.
+
+Setiap sesi memilih endpoint yang bisa ditulisi. Batas waktu koneksi standar
+tiga detik per alamat. Saat tidak ada penulis, aplikasi mencoba lagi setelah
+1, 2, 4, dan 8 detik. Putusnya sesi menghentikan proses agar Compose
+membuka kembali semua sesi dan menyiapkan ulang kueri. Health check menolak
+standby. Pengelola klaster bertanggung jawab mengisolasi primary lama sebelum
+promosi, mencegah dua penulis dan membangun kembali standby. Replikasi
+asinkron berisiko kehilangan transaksi yang belum tersalin.
+
+Uji terisolasi dengan PostgreSQL 16, OpenSSL, curl dan Rust tersedia di PATH.
+Jalankan sebagai pengguna biasa, tanpa mengarahkan koneksi ke produksi.
+
+```sh
+cargo build --locked
+sh scripts/test-db-failover.sh
+```
+
+Uji memakai dua direktori sementara dan port loopback 55721, 55722, 18721.
+Uji menunggu replay WAL sebelum menghentikan primary, menjalankan ulang
+API, mempromosikan standby lalu memeriksa data lama dan pengiriman baru.
+Ini menguji failover terencana dengan restart, tanpa menjamin nol kehilangan
+data ketika primary gagal mendadak.

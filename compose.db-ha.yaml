@@ -1,0 +1,14 @@
+# Apply last, after compose.yaml and compose.ha.yaml. External PostgreSQL only.
+x-db: &external
+  DATABASE_URL: ${CLUSTER_DATABASE_URL:?Set the private PostgreSQL cluster URL}
+services:
+  db:
+    profiles: [local-db]
+  server:
+    depends_on: !reset {}
+    environment: *external
+  replica:
+    depends_on: !reset {}
+    environment: *external
+  poller:
+    environment: *external

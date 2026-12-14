@@ -161,7 +161,17 @@ async fn ack(
     Ok(Code::NO_CONTENT)
 }
 async fn health(State(a): Shared) -> Result<Code> {
-    a.db.simple_query("SELECT 1").await.map_err(db_err)?;
+    let writable: bool =
+        a.db.query_one(
+            "SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'",
+            &[],
+        )
+        .await
+        .map_err(db_err)?
+        .get(0);
+    if !writable {
+        return Err(Code::SERVICE_UNAVAILABLE);
+    }
     Ok(Code::OK)
 }
 #[tokio::main]

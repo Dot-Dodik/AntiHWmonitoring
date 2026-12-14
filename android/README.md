@@ -1,4 +1,4 @@
-# HWMonitoring Android v1.6.0
+# HWMonitoring Android v1.7.0
 
 Aplikasi ARM64 untuk Android 8 atau lebih baru. Antarmuka Java membaca RAM, ruang penyimpanan data aplikasi, daya, suhu baterai dan uptime. Rust memvalidasi data dan membentuk snapshot JSON v2 memakai crate induk. CPU yang tidak tersedia dihilangkan. Baterai yang tidak terbaca berstatus UNKNOWN.
 

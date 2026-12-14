@@ -11,11 +11,43 @@ pub struct Writers {
     connections: Vec<Writer>,
     cursor: AtomicUsize,
 }
+fn writable_config(url: &str) -> tokio_postgres::Config {
+    let mut config = url
+        .parse::<tokio_postgres::Config>()
+        .unwrap_or_else(|_| panic!("invalid DATABASE_URL"));
+    config.target_session_attrs(tokio_postgres::config::TargetSessionAttrs::ReadWrite);
+    if config.get_connect_timeout().is_none() {
+        config.connect_timeout(std::time::Duration::from_secs(3));
+    }
+    config
+}
+
+#[test]
+fn require_writable_endpoint() {
+    let cfg = writable_config("postgresql://localhost:5432,localhost:5433/lab?connect_timeout=7");
+    assert_eq!(cfg.get_hosts().len(), 2);
+    assert_eq!(cfg.get_ports(), &[5432, 5433]);
+    assert_eq!(cfg.get_connect_timeout().unwrap().as_secs(), 7);
+    assert_eq!(
+        cfg.get_target_session_attrs(),
+        tokio_postgres::config::TargetSessionAttrs::ReadWrite
+    );
+}
+
 pub async fn connect() -> Client {
-    let (db, conn) =
-        tokio_postgres::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"), NoTls)
-            .await
-            .expect("database connection");
+    let config = writable_config(&std::env::var("DATABASE_URL").expect("DATABASE_URL"));
+    let mut delay = 1;
+    let (db, conn) = loop {
+        match config.connect(NoTls).await {
+            Ok(pair) => break pair,
+            Err(_) if delay <= 8 => {
+                eprintln!("writable database unavailable, retrying");
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                delay *= 2;
+            }
+            Err(_) => panic!("writable database unavailable"),
+        }
+    };
     tokio::spawn(async move {
         let _ = conn.await;
         eprintln!("database connection lost, restart required");

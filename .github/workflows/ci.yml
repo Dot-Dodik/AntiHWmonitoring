@@ -36,6 +36,7 @@ jobs:
         id: configure
         run: |
           sh scripts/init.sh
+          CLUSTER_DATABASE_URL=postgresql://db-a,db-b/lab docker compose -f compose.yaml -f compose.ha.yaml -f compose.db-ha.yaml --profile distributed config --quiet
           printf 'VIEWER_TOKEN=%s\nOPERATOR_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" >> .env
           docker compose config --quiet
 
@@ -111,6 +112,7 @@ jobs:
           python3 scripts/test-delivery.py
           sh scripts/test-snmp.sh
           sh scripts/test-ha.sh
+          sh scripts/test-db-failover.sh
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
       - uses: actions/setup-python@v5
