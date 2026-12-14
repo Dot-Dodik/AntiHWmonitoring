@@ -1,4 +1,4 @@
-# HWMonitoring Android v0.3.3
+# HWMonitoring Android v1.5.0
 
 Aplikasi ARM64 untuk Android 8 atau lebih baru. Antarmuka Java membaca RAM, ruang penyimpanan data aplikasi, daya, suhu baterai dan uptime. Rust memvalidasi data dan membentuk snapshot JSON v2 memakai crate induk. CPU yang tidak tersedia dihilangkan. Baterai yang tidak terbaca berstatus UNKNOWN.
 
@@ -23,3 +23,10 @@ APK debug berada di build/outputs/apk/debug/. Jangan tambahkan file signing atau
 4. Aktifkan pengiriman berkala. Interval 60 detik dihitung sesudah permintaan terakhir selesai. Keluar dari tampilan untuk menghentikan jadwal. Satu permintaan aktif mungkin masih selesai.
 
 Kolom token tidak disimpan ke disk. Mode ini hanya bekerja saat layar aplikasi aktif. Belum tersedia layanan latar belakang, pull, antrean offline atau instalasi produksi. Gunakan identitas berbeda untuk setiap perangkat.
+
+## Paket rilis ARM64
+
+Setelah build-native.sh, jalankan `gradle --no-daemon assembleRelease`
+lalu `python3 ../scripts/package-agent.py android` dari direktori android.
+APK tanpa tanda tangan dan SHA-256 tersedia di ../target/packages.
+Simpan materi penandatanganan di luar repositori.

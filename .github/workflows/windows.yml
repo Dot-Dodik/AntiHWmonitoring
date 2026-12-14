@@ -33,3 +33,17 @@ jobs:
           $env:AGENT_PROTOCOL = '1'
           $legacy = & .\target\debug\agent.exe --print-report | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $null -eq $legacy.cpu -or $legacy.host -ne $env:MONITOR_HOST) { throw 'Invalid v1 snapshot' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify agent package
+        run: |
+          cargo +1.88.0 build --release --locked --bin agent
+          if ($LASTEXITCODE -ne 0) { throw 'Agent build failed' }
+          python scripts/package-agent.py windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hwmonitoring-agent-windows
+          path: target/packages/hwmonitoring-agent-*
+          if-no-files-found: error
+          retention-days: 14

@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.4.0
+# HWMonitoring · RustMon 1.5.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -582,3 +582,46 @@ Uji lokal `sh scripts/test-snmp.sh` memerlukan build debug, OpenSSL,
 PostgreSQL 16, snmpget dan snmpd di PATH. Semua proses uji menggunakan
 loopback dengan port 55648, 18086 dan UDP 21161. Identitas simulasi
 dibuat sementara dan dihapus setelah pengujian.
+
+## v1.5.0 · Paket agen
+
+Pada halaman Actions, pilih hasil sukses untuk commit main yang diinginkan.
+Unduh artefak dari bagian Artifacts dan ekstrak ZIP luar GitHub.
+Setiap artefak tersedia selama 14 hari dan berisi paket serta checksum SHA-256.
+Periksa checksum sebelum instalasi. Jangan distribusikan berkas konfigurasi
+host, token, sertifikat privat atau kunci bersama paket.
+
+| Workflow | Artefak | Isi |
+| --- | --- | --- |
+| Rust and Compose | hwmonitoring-agent-linux | DEB amd64 untuk Ubuntu 24.04 dengan unit systemd |
+| Windows agent | hwmonitoring-agent-windows | ZIP portabel x64 dengan executable, README dan lisensi |
+| Android agent | hwmonitoring-agent-android | APK rilis ARM64 tanpa tanda tangan |
+
+### Linux
+
+Di direktori unduhan jalankan `sha256sum -c *.deb.sha256`, kemudian
+`sudo apt install ./hwmonitoring-agent-1.5.0-linux-amd64.deb`.
+Paket menempatkan biner di /usr/bin dan tidak menyalakan layanan otomatis.
+Siapkan /etc/hwmonitoring/agent.env secara privat sesuai bagian agen Linux.
+Jika pernah memasang unit secara manual, periksa lokasi executable di unit
+/etc/systemd/system yang dapat mengesampingkan unit paket. Jalankan
+`sudo systemctl daemon-reload` dan `sudo systemctl enable --now hwmonitoring-agent.service`
+sesudah konfigurasi siap.
+
+### Windows dan Android
+
+Di PowerShell, cocokkan hasil `Get-FileHash -Algorithm SHA256` pada ZIP
+dengan berkas .sha256. Ekstrak ZIP agen dan jalankan
+`.\hwmonitoring-agent.exe --print-report` untuk pratinjau lokal.
+Agen Windows berjalan sebagai aplikasi konsol. APK rilis perlu ditandatangani
+secara privat sebelum dipasang. Untuk pengujian debug lokal lihat android/README.md.
+
+### Build lokal
+
+Gunakan Python 3.11 atau lebih baru. Dari root proyek jalankan
+`cargo build --release --locked --bin agent` kemudian
+`python3 scripts/package-agent.py linux` atau `python scripts/package-agent.py windows`
+pada sistem masing-masing. Untuk Android, bangun JNI dan assembleRelease
+sebelum menjalankan `python3 scripts/package-agent.py android`.
+Hasil berada di target/packages. Uji desktop mengekstrak setiap paket
+dan memeriksa laporan lokal JSON v2.

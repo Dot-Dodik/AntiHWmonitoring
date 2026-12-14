@@ -112,3 +112,16 @@ jobs:
           sh scripts/test-ha.sh
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify agent package
+        run: |
+          cargo +1.88.0 build --release --locked --bin agent
+          python3 scripts/package-agent.py linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hwmonitoring-agent-linux
+          path: target/packages/hwmonitoring-agent-*
+          if-no-files-found: error
+          retention-days: 14
