@@ -128,7 +128,7 @@ SITE=Jakarta MONITOR_HOST=db-01 target/release/agent --print-report
 
 Pada Windows x64, agen membaca metrik CPU, memori, volume tetap, uptime, dan baterai langsung lewat Win32 API tanpa PowerShell atau WMI. Untuk aplikasi Android ARM64 (Android 8+), lihat panduan build dan batasan di [android/README.md](android/README.md).
 
-Paket DEB Linux amd64, ZIP Windows x64, dan APK Android rilis tanpa tanda tangan beserta checksum SHA-256 dapat dibuat melalui `python3 scripts/package-agent.py <linux|windows|android>` atau diunduh dari GitHub Actions Artifacts.
+Paket DEB Linux amd64, ZIP Windows x64, dan APK Android rilis tanpa tanda tangan beserta checksum SHA-256 dapat dibuat melalui `python3 scripts/package-agent.py <linux|windows|android>` atau diunduh dari GitHub Actions Artifacts. Mendorong tag `vX.Y.Z` (atau menjalankan workflow [release.yml](.github/workflows/release.yml) secara manual) juga menerbitkan ketiga paket dan `SHA256SUMS.txt` ke halaman GitHub Releases.
 
 ## Ketersediaan tinggi dan konfigurasi koneksi
 

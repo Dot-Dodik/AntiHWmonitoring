@@ -1,0 +1,156 @@
+name: Release packages
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag matching Cargo.toml version
+        required: true
+        default: v1.9.0
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: |
+          cargo +1.88.0 test --locked --lib --bin agent
+          cargo +1.88.0 build --release --locked --no-default-features --features agent --bin agent
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: python3 scripts/package-agent.py linux
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-linux
+          path: target/packages/hwmonitoring-agent-*
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      SITE: lab
+      MONITOR_HOST: windows-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: |
+          cargo +1.88.0 test --locked --lib --bin agent
+          cargo +1.88.0 build --release --locked --no-default-features --features agent --bin agent
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: python scripts/package-agent.py windows
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-windows
+          path: target/packages/hwmonitoring-agent-*
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Test Android foreground queue
+        run: |
+          javac -d "$RUNNER_TEMP" java/OfflineQueue.java ../tests/OfflineQueueTest.java
+          java -ea -cp "$RUNNER_TEMP" id.hwmonitoring.agent.OfflineQueueTest
+      - name: Build ARM64 JNI library
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android
+          export RUSTUP_TOOLCHAIN=1.91.1
+          cargo test --locked
+          sh build-native.sh
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Build release APK package
+        run: |
+          gradle --no-daemon assembleRelease
+          python3 ../scripts/package-agent.py android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-android
+          path: target/packages/hwmonitoring-agent-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [linux, windows, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Verify packages and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          CARGO_VER=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text())['package']['version'])")
+          if [ "$TAG" != "v$CARGO_VER" ]; then
+            echo "Tag $TAG does not match Cargo.toml version v$CARGO_VER" >&2
+            exit 1
+          fi
+          (
+            cd dist
+            sha256sum -c *.sha256
+            cat *.sha256 | sort > SHA256SUMS.txt
+          )
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Paket rilis agen untuk Linux amd64 (.deb), Windows x64 (.zip), dan Android ARM64 (.apk tanpa tanda tangan).
+
+          Verifikasi integritas berkas sebelum pemasangan dengan mencocokkan nilai pada SHA256SUMS.txt. Rincian perubahan tersedia di [CHANGELOG.md](CHANGELOG.md).
+
+          \`\`\`text
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "AntiHWmonitoring $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AntiHWmonitoring $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
