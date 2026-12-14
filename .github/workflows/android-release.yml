@@ -1,0 +1,71 @@
+name: Android signed release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: android-release
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          gradle-version: '8.11.1'
+      - name: Decode protected keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          chmod 600 "$RUNNER_TEMP/release.keystore"
+      - name: Build signed ARM64 APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android
+          export RUSTUP_TOOLCHAIN=1.91.1
+          cargo test --locked
+          sh build-native.sh
+          gradle --no-daemon assembleRelease
+      - name: Verify signing certificate and prepare artifact
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          test -n "$EXPECTED_CERT_SHA256"
+          apk=$(find build/outputs/apk/release -name '*.apk' ! -name '*-unsigned.apk' -print -quit)
+          test -s "$apk"
+          actual=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          expected=${EXPECTED_CERT_SHA256//:/}
+          [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]]
+          test "${actual^^}" = "${expected^^}"
+          mkdir -p ../target/packages
+          cp "$apk" ../target/packages/hwmonitoring-agent-2.0.0-android-arm64-signed.apk
+          cd ../target/packages
+          sha256sum hwmonitoring-agent-2.0.0-android-arm64-signed.apk > hwmonitoring-agent-2.0.0-android-arm64-signed.apk.sha256
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hwmonitoring-agent-android-signed
+          path: target/packages/hwmonitoring-agent-*-android-arm64-signed.apk*
+          if-no-files-found: error
+          retention-days: 14

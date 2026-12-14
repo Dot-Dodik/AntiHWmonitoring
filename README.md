@@ -1,15 +1,15 @@
-# AntiHWmonitoring · RustMon 1.9.0
+# AntiHWmonitoring · RustMon 2.0.0
 
-![RustMon](https://img.shields.io/badge/RustMon-v1.9.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
+![RustMon](https://img.shields.io/badge/RustMon-v2.0.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%20HA%20Ready-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20amd64-FCC624?style=for-the-badge&logo=linux&logoColor=black)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%7C%20Server%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Android](https://img.shields.io/badge/Android%20ARM64-JNI%20Agent%20v1.9.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
+![Android](https://img.shields.io/badge/Android%20ARM64-JNI%20Agent%20v2.0.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-Compose%20%26%20HAProxy-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
 Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan antarmuka HTML/SVG tunggal untuk jaringan lab privat dengan agen Linux, Windows, dan Android. Implementasi independen ini bukan pengganti Checkmk Enterprise.
 
-Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md).
+Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md), dan untuk gerbang rilis versi `2.0.0`, lihat [RELEASE.md](RELEASE.md).
 
 ## Bahasa pemrograman dan stack teknologi
 
@@ -198,10 +198,12 @@ Untuk klaster PostgreSQL eksternal yang dikelola terpisah, tambahkan `compose.db
 
 ```sh
 cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --no-default-features
 cargo test --locked
 cargo build --release --locked --no-default-features --features agent --bin agent
 cargo build --release --locked --bin server
+python3 scripts/release-check.py 2.0.0
 ```
 
 Uji integrasi Compose, API, dan DOM (`jsdom`) pada instance uji lokal bersih:

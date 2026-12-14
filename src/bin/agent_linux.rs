@@ -28,6 +28,7 @@ fn memory(s: &str) -> Result<f64> {
 }
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod native_vfs {
+    #[allow(dead_code)]
     #[repr(C)]
     struct Statvfs {
         f_bsize: u64,

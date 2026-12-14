@@ -1,7 +1,10 @@
 # Changelog
 
-## Hardening dan optimasi (AntiHWmonitoring)
+## v2.0.0 · Hardening, Per Host UI, dan gerbang rilis
 
+- Penyelarasan identitas rilis `2.0.0` di seluruh crate, lockfile, Docker Compose, Android (`versionCode 20001`), gerbang `scripts/release-check.py`, `RELEASE.md`, dan uji upgrade multi-baseline `v1.0.0` serta `v1.8.0` pada `scripts/test-upgrade.py`.
+- Penambahan workflow signing Android terisolasi (`.github/workflows/android-release.yml` dan `android/SIGNING.md`), mirror resmi Maven Central milik Google di `android/settings.gradle`, serta pengaktifan cache Gradle di CI/Release.
+- Tampilan kartu **Per Host** pada dashboard utama `web/index.html` dengan status terburuk per host, ringkasan metrik, dan tautan langsung ke detail SLA/grafik/ACK.
 - Perbandingan bearer token untuk admin, operator, viewer, agen push, dan agen pull kini memakai `rustmon::secret_eq` (constant-time).
 - Penambahan `HOST_TOKENS` (`site/host=token,...`) untuk mengikat otorisasi push per host secara terpisah dari `AGENT_TOKEN` bersama.
 - Rate limiter sliding-window di `POST /api/login`: maksimal 5 kegagalan dalam 60 detik per pengguna terdaftar dan maksimal 20 kegagalan dalam 60 detik untuk nama pengguna tidak dikenal.
@@ -11,7 +14,7 @@
 - Pembacaan penggunaan blok dan inode filesystem `/` secara native melalui syscall `statvfs` pada Linux `x86_64` GNU dengan fallback ke `df`.
 - Supervisor `catch_unwind` pada thread `push_loop` mode `hybrid`, pembersihan berkas `.tmp` usang di `Buffer::save`, serta penambahan `StateDirectory=hwmonitoring` pada `hwmonitoring-agent.service`.
 - Penambahan header keamanan respons HTML pada `/`, pembatas protokol `--proto` dan `--max-redirs 0` pada `curl` webhook, graceful shutdown `SIGTERM`/`SIGINT`, serta logging JSON terstruktur via `rustmon::log_event`.
-- Pinning SHA penuh untuk seluruh action di `.github/workflows/*.yml` dan pemisahan panduan terkini di `README.md`.
+- Pinning SHA penuh untuk seluruh action di `.github/workflows/*.yml`, konfigurasi `.gitattributes`, dan pemisahan panduan terkini di `README.md`.
 
 ## v1.9.0 · Uji ketahanan terisolasi
 

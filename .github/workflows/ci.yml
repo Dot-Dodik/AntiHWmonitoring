@@ -25,12 +25,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Install Rust 1.88
-        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy
 
       - name: Check Rust formatting and run unit tests
         run: |
           cargo +1.88.0 fmt --check
+          cargo +1.88.0 clippy --locked --all-targets -- -D warnings
           cargo +1.88.0 test --locked
+          python3 scripts/release-check.py 2.0.0
 
       - name: Configure Compose
         id: configure
