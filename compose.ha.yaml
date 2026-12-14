@@ -5,7 +5,7 @@ services:
     environment:
       WORKER_ID: api-a
   replica:
-    image: rustmon:1.5.0
+    image: rustmon:1.6.0
     pull_policy: never
     depends_on:
       db:

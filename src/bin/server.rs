@@ -132,7 +132,11 @@ async fn detail(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
-    let row=a.db.query_opt("SELECT jsonb_build_object('check',c,'history',(SELECT jsonb_agg(x ORDER BY ts) FROM (SELECT ts,value FROM samples WHERE check_id=c.id AND unit=c.unit ORDER BY ts DESC LIMIT 120)x),'events',(SELECT jsonb_agg(y ORDER BY id DESC) FROM (SELECT * FROM events WHERE check_id=c.id ORDER BY id DESC LIMIT 20)y)) FROM checks c WHERE id=$1",&[&id]).await.map_err(db_err)?.ok_or(Code::NOT_FOUND)?;
+    let row =
+        a.db.query_opt(include_str!("../detail.sql"), &[&id])
+            .await
+            .map_err(db_err)?
+            .ok_or(Code::NOT_FOUND)?;
     Ok(Json(row.get(0)))
 }
 #[derive(Deserialize)]

@@ -53,6 +53,7 @@ jobs:
           set -a
           . ./.env
           set +a
+          sh tests/sla.sh | docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U rustmon
           python3 scripts/smoke.py
           node tests/dashboard.cjs
 

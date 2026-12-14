@@ -28,12 +28,21 @@ async function test() {
   $("signin").requestSubmit();
   await wait(() => !$("panel").hidden);
   $("scope").value = "ci";
+  $("problems").click();
+  await wait(() => $("problems").getAttribute("aria-pressed") === "true");
+  assert.equal($("status").value, "PROBLEM");
+  assert.ok($("rows").children.length > 0);
+  for (const badge of $("rows").querySelectorAll(".badge")) assert.notEqual(badge.textContent, "OK");
   $("status").value = "WARN";
   $("status").onchange();
-  await wait(() => $("rows").children.length === 1);
+  await wait(() => $("problems").getAttribute("aria-pressed") === "false" && $("rows").children.length === 1);
   $("rows").querySelector("button").click();
   await wait(() => $("modal").open);
   assert.ok($("content").textContent.includes("Memory"));
+  assert.match($("sla").textContent, /Ketersediaan terukur/);
+  assert.equal($("sla").querySelector("meter").max, 100);
+  assert.match(w.slaReport({availability_pct:null, coverage_pct:0, unknown_seconds:86400,
+    up_seconds:0, down_seconds:0, end:0}), /Belum ada data/);
   const oldForm = $("rule");
   $("warn").value = "70";
   $("crit").value = "90";

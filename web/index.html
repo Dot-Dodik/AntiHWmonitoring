@@ -423,6 +423,32 @@
       opacity: 0.4;
       cursor: default;
     }
+    #problems[aria-pressed="true"] { background: #ffca72; color: #182227; }
+    #sla { margin: 16px 0; padding: 14px; background: #152126; border-radius: 8px; }
+    #sla strong { display: block; font-size: 21px; margin: 8px 0; }
+    #sla meter { width: 100%; height: 15px; }
+    @media (max-width: 650px) {
+      #monitor h3, #monitor .row { flex-wrap: wrap; }
+      #monitor select, #monitor button { max-width: 100%; min-height: 44px; }
+      #monitor table, #rows { display: block; white-space: normal; }
+      #monitor thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+      #rows tr {
+        display: grid;
+        grid-template-columns: minmax(0,1fr) auto;
+        border-bottom: 1px solid var(--line);
+        padding: 8px;
+      }
+      #rows td { overflow-wrap: anywhere; border: none; padding: 5px; }
+      #rows td:nth-child(2) { grid-area: 1 / 1; font-weight: bold; }
+      #rows td:first-child { grid-area: 1 / 2; text-align: right; }
+      #rows td:nth-child(4) { text-align: right; max-width: 35vw; }
+      #rows td:nth-child(5)::before { content: "Usia data · "; }
+      #rows td:nth-child(6) { grid-area: 4 / 1; }
+      #rows td:nth-child(6)::before { content: "Site · "; }
+      #rows td:last-child { grid-area: 3 / 2 / 5 / 3; align-self: center; text-align: right; }
+      dialog, #content { overflow-wrap: anywhere; }
+      #hostForm .hostFields { grid-template-columns: 1fr; }
+    }
     @media (max-width: 550px) {
       .ring {
         width: 98px;
@@ -550,6 +576,7 @@
           <select id="scope" aria-label="Site">
             <option value="">All sites</option>
           </select>
+          <button id="problems" aria-pressed="false">Masalah</button>
           <select id="status" aria-label="Status">
             <option value="">All services</option>
             <option>PROBLEM</option>
@@ -731,6 +758,8 @@
             ["OK", "CRIT", "WARN", "UNKNOWN"].map((k) => r.states[k] || 0),
             ["OK", "CRIT", "WARN", "UNKNOWN"],
           );
+        $("problems").textContent = "Masalah · " + (r.services - (r.states.OK || 0));
+        $("problems").setAttribute("aria-pressed", String($("status").value === "PROBLEM"));
         $("matches").textContent =
           r.matches +
           " results · " +
@@ -851,6 +880,20 @@
         (match ? c.rule_crit : '') + '"></label><button class="green">Simpan</button>' +
         '<button id="resetRule" type="button">Gunakan agen</button></form></details>';
     }
+    function slaReport(s) {
+      if (!s) return "";
+      const pct = n => n == null ? "Belum ada data" : Number(n).toFixed(3) + "%";
+      const seconds = n => Number(n).toLocaleString("id-ID", {maximumFractionDigits: 1}) + " dtk";
+      return `<section id="sla" aria-label="SLA 24 jam">
+        SLA · 24 jam hingga ${new Date(s.end).toLocaleString("id-ID")}
+        <strong>${pct(s.availability_pct)} · Ketersediaan terukur</strong>
+        Cakupan data ${pct(s.coverage_pct)}
+        <meter aria-label="Cakupan data" max="100" value="${Number(s.coverage_pct)}"></meter>
+        <p>Tersedia ${seconds(s.up_seconds)} · Gangguan ${seconds(s.down_seconds)}
+        · Tanpa data ${seconds(s.unknown_seconds)}</p>
+        <small>OK dan WARN dihitung tersedia, CRIT sebagai gangguan. UNKNOWN dan jeda
+        setelah 180 detik tidak masuk perhitungan ketersediaan.</small></section>`;
+    }
     async function detail(id) {
       try {
         const path = "checks/" + id,
@@ -869,6 +912,7 @@
           "</h2><p>Last seen " +
           new Date(c.seen).toLocaleString() +
           "</p>" +
+          slaReport(d.sla) +
           chart(d.history || [], c.unit || "%") +
           "<small>Hingga 120 sampel terakhir dalam satuan yang sama</small>" +
           ruleForm(c) +
@@ -974,6 +1018,10 @@
     $("next").onclick = () => {
       page++;
       refresh();
+    };
+    $("problems").onclick = () => {
+      $("status").value = $("status").value === "PROBLEM" ? "" : "PROBLEM";
+      $("status").onchange();
     };
     $("scope").onchange = $("status").onchange = () => {
       page = 0;

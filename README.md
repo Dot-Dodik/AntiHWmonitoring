@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.5.0
+# HWMonitoring · RustMon 1.6.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -154,7 +154,7 @@ Gunakan Authorization dengan skema Bearer. Status 409 berarti insiden telah beru
 
 ## Batas versi ini
 
-Uji singkat 10.000 host tersedia di bagian v1.0.0. Failover aplikasi masih memakai satu basis data dan satu gateway. Notifikasi tersedia di dashboard, Bakery menghasilkan profil konfigurasi, dan BI menampilkan ringkasan per site. Belum tersedia retry SOFT/HARD, RBAC, mTLS bawaan, SNMP, integrasi agen Checkmk, notifikasi eksternal atau laporan SLA. Frontend memakai JavaScript.
+Uji singkat 10.000 host tersedia di bagian v1.0.0. Failover aplikasi masih memakai satu basis data dan satu gateway. Notifikasi tersedia di dashboard, Bakery menghasilkan profil konfigurasi, dan BI menampilkan ringkasan per site. Sudah tersedia RBAC, SNMPv3 terbatas, webhook opsional dan SLA per layanan. Belum tersedia retry SOFT/HARD, mTLS bawaan atau integrasi agen Checkmk. Frontend memakai JavaScript.
 
 ## v0.3.0 · Shared Core dan protokol JSON v2
 
@@ -600,7 +600,7 @@ host, token, sertifikat privat atau kunci bersama paket.
 ### Linux
 
 Di direktori unduhan jalankan `sha256sum -c *.deb.sha256`, kemudian
-`sudo apt install ./hwmonitoring-agent-1.5.0-linux-amd64.deb`.
+`sudo apt install ./hwmonitoring-agent-1.6.0-linux-amd64.deb`.
 Paket menempatkan biner di /usr/bin dan tidak menyalakan layanan otomatis.
 Siapkan /etc/hwmonitoring/agent.env secara privat sesuai bagian agen Linux.
 Jika pernah memasang unit secara manual, periksa lokasi executable di unit
@@ -625,3 +625,19 @@ pada sistem masing-masing. Untuk Android, bangun JNI dan assembleRelease
 sebelum menjalankan `python3 scripts/package-agent.py android`.
 Hasil berada di target/packages. Uji desktop mengekstrak setiap paket
 dan memeriksa laporan lokal JSON v2.
+
+## v1.6.0 · Masalah dan laporan SLA per layanan
+
+Tombol **Masalah** menampilkan layanan non-OK termasuk yang sudah diakui.
+Angka tombol menghitung seluruh masalah di site pilihan sebelum pencarian teks.
+Pada layar hingga 650 piksel, setiap layanan tampil sebagai kartu. Buka
+**Details** atau **ACK** untuk melihat laporan 24 jam terakhir.
+
+Respons `GET /api/checks/{id}` menyertakan `sla`. Setiap sampel berstatus
+berlaku sampai sampel berikutnya atau maksimum 180 detik. Durasi dipotong
+di batas jendela. OK dan WARN dianggap tersedia, CRIT dianggap gangguan.
+UNKNOWN, jeda pemantauan, dan masa sebelum sampel pertama tidak dihitung
+sebagai waktu terukur. Sampel replay tanpa status tidak mengubah garis waktu.
+Ketersediaan adalah durasi tersedia dibagi durasi terukur, bernilai null
+saat tidak ada pengukuran. Cakupan adalah durasi terukur dibagi 86.400 detik.
+Periksa cakupan sebelum menyimpulkan kepatuhan terhadap target SLA.
