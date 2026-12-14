@@ -1,8 +1,61 @@
-# HWMonitoring · RustMon 1.9.0
+# AntiHWmonitoring · RustMon 1.9.0
+
+![RustMon](https://img.shields.io/badge/RustMon-v1.9.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%20HA%20Ready-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20amd64-FCC624?style=for-the-badge&logo=linux&logoColor=black)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%7C%20Server%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
+![Android](https://img.shields.io/badge/Android%20ARM64-JNI%20Agent%20v1.9.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
+![Docker](https://img.shields.io/badge/Docker-Compose%20%26%20HAProxy-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
 Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan antarmuka HTML/SVG tunggal untuk jaringan lab privat dengan agen Linux, Windows, dan Android. Implementasi independen ini bukan pengganti Checkmk Enterprise.
 
 Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md).
+
+## Bahasa pemrograman dan stack teknologi
+
+| Komponen | Bahasa | Runtime dan API utama |
+|---|---|---|
+| Server dan Core Engine | Rust (edition 2021) | Tokio, Axum, `tokio-postgres`, `hyper`, `ldap3` (`rustls`), `serde` |
+| Agen Linux (`amd64`) | Rust | Syscall `statvfs` native (`df` fallback), `/proc/stat`, `/proc/meminfo`, `/proc/pressure`, `systemctl` |
+| Agen Windows (`x64`) | Rust | Win32 API via `windows-sys` (`GetSystemTimes`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetSystemPowerStatus`) |
+| Agen Android (`ARM64`) | Java + Rust (JNI) | Android SDK 35 (`ActivityManager`, `StatFs`, `BatteryManager`, `HttpsURLConnection`) dan crate `rustmon` |
+| Database dan Query | SQL (PostgreSQL 16) | Query terparameter, `FOR UPDATE SKIP LOCKED`, advisory lock, trigger outbox, partisi dan indeks parsial |
+| Dashboard Web | HTML, CSS, JavaScript | Satu berkas tertanam (`web/index.html`) dengan grafik `<svg>` inline tanpa library eksternal |
+| Pengujian dan Otomasi | Python, Shell, Node.js | `scripts/*.py`, `scripts/*.sh`, `tests/dashboard.cjs` (`jsdom`), Docker Compose, HAProxy, GitHub Actions |
+
+```mermaid
+flowchart TD
+    subgraph Clients["Agen dan Perangkat"]
+        L["Agen Linux amd64 (statvfs, /proc, systemd)"]
+        W["Agen Windows x64 (Win32 FFI)"]
+        A["Agen Android ARM64 (Java + JNI Rust)"]
+        S["Perangkat Lab (SNMPv3 authPriv)"]
+    end
+
+    subgraph Transport["Jalur Pengiriman"]
+        PUSH["Push HTTP/HTTPS (POST /api/ingest, /api/replay)"]
+        PULL["Pull & Hybrid (GET /v1/report, snmpget)"]
+    end
+
+    subgraph Core["Pusat Monitoring"]
+        GW["HAProxy Gateway atau Reverse Proxy HTTPS"]
+        API["RustMon Server / Poller Worker"]
+        DB["PostgreSQL 16 (Readers & Writers Pool)"]
+        WH["Webhook Outbox (curl)"]
+    end
+
+    L --> PUSH
+    W --> PUSH
+    A --> PUSH
+    L --> PULL
+    W --> PULL
+    S --> PULL
+    PUSH --> GW
+    GW --> API
+    PULL --> API
+    API --> DB
+    API --> WH
+```
 
 ## Jalankan dengan Docker Compose
 
