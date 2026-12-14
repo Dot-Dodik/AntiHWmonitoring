@@ -54,6 +54,36 @@ pub fn secret(key: &str) -> String {
     );
     s
 }
+pub fn secret_eq(input: &str, expected: &str) -> bool {
+    if input.len() > 512 || expected.is_empty() {
+        return false;
+    }
+    let a = input.as_bytes();
+    let b = expected.as_bytes();
+    let mut diff = a.len() ^ b.len();
+    for (i, &byte) in b.iter().enumerate() {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ byte);
+    }
+    std::hint::black_box(diff) == 0
+}
+pub fn log_event(level: &str, component: &str, message: &str) {
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let line = serde_json::json!({
+        "ts_ms": ts_ms,
+        "level": level,
+        "component": component,
+        "msg": message
+    })
+    .to_string();
+    if level == "INFO" {
+        println!("{line}");
+    } else {
+        eprintln!("{line}");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +107,14 @@ mod tests {
             services: None
         }
         .valid())
+    }
+    #[test]
+    fn constant_time_secret_comparison() {
+        assert!(secret_eq("abc123def456", "abc123def456"));
+        assert!(!secret_eq("abc123def457", "abc123def456"));
+        assert!(!secret_eq("abc123def45", "abc123def456"));
+        assert!(!secret_eq("abc123def4567", "abc123def456"));
+        assert!(!secret_eq("", ""));
+        assert!(!secret_eq(&"a".repeat(513), "a"));
     }
 }

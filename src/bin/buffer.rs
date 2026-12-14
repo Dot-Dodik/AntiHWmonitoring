@@ -14,6 +14,7 @@ pub fn now() -> Result<i64> {
         .as_millis()
         .try_into()?)
 }
+#[derive(Clone)]
 pub struct Buffer(PathBuf);
 impl Buffer {
     pub fn load() -> Result<Option<Self>> {
@@ -52,6 +53,7 @@ impl Buffer {
     }
     pub fn save(&self, ms: i64, data: &str) -> Result<()> {
         let tmp = self.0.join(format!("{ms}.tmp"));
+        let _ = fs::remove_file(&tmp);
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create_new(true)

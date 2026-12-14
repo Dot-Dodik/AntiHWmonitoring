@@ -24,6 +24,8 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       WORKER_ID: api-b
       DB_WRITERS: ${DB_WRITERS:-4}
+      DB_READERS: ${DB_READERS:-2}
+      HOST_TOKENS: ${HOST_TOKENS:-}
       POLL_ROLE: ${POLL_ROLE:-embedded}
       PULL_TARGETS: ${PULL_TARGETS:-}
       PULL_TOKEN: ${PULL_TOKEN:-}

@@ -42,7 +42,7 @@ pub async fn start(app: Arc<App>) {
         );
         Some(id)
     };
-    app.db.execute("INSERT INTO webhook_config(channel) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET channel=excluded.channel",&[&channel]).await.expect("configure webhook");
+    app.db().execute("INSERT INTO webhook_config(channel) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET channel=excluded.channel",&[&channel]).await.expect("configure webhook");
     if let Some(key) = channel {
         tokio::spawn(async move {
             let db = ingestion::connect().await;
@@ -61,6 +61,11 @@ pub async fn start(app: Arc<App>) {
 }
 
 async fn post(url: &str, key: &str, id: i64, data: Value) -> Option<i32> {
+    let proto = if url.starts_with("https://") {
+        "=https"
+    } else {
+        "=http"
+    };
     let mut child = Command::new("curl")
         .args([
             "-q",
@@ -68,6 +73,10 @@ async fn post(url: &str, key: &str, id: i64, data: Value) -> Option<i32> {
             "--globoff",
             "--noproxy",
             "*",
+            "--proto",
+            proto,
+            "--max-redirs",
+            "0",
             "--connect-timeout",
             "3",
             "--max-time",
@@ -136,7 +145,7 @@ async fn deliver(
 
 pub async fn summary(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
     user.require(Role::Admin)?;
-    let row=a.db.query_one("SELECT jsonb_build_object('channel',c.channel,
+    let row=a.db().query_one("SELECT jsonb_build_object('channel',c.channel,
         'pending',count(q.notification) FILTER(WHERE due IS NOT NULL),
         'sent',count(delivered),'failed',count(q.notification) FILTER(WHERE delivered IS NULL AND due IS NULL))
         FROM webhook_config c LEFT JOIN webhook_queue q ON q.channel=c.channel GROUP BY c.channel",&[]).await.map_err(db_err)?;

@@ -179,7 +179,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
     sites.dedup();
     let (mut good, mut bad) = (0i64, 0i64);
     loop {
-        if let Err(e)=a.db.execute("INSERT INTO poll_workers(name,sites,heartbeat,succeeded,failed)
+        if let Err(e)=a.db().execute("INSERT INTO poll_workers(name,sites,heartbeat,succeeded,failed)
           VALUES($1,$2,now(),$3,$4) ON CONFLICT(name) DO UPDATE SET sites=excluded.sites,heartbeat=now(),
           succeeded=poll_workers.succeeded+excluded.succeeded,failed=poll_workers.failed+excluded.failed",
           &[&name,&sites,&good,&bad]).await{
@@ -188,7 +188,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
             continue
         }
         (good, bad) = (0, 0);
-        let rows = match a.db.query(include_str!("claim.sql"), &[&targets]).await {
+        let rows = match a.db().query(include_str!("claim.sql"), &[&targets]).await {
             Ok(rows) => rows,
             Err(e) => {
                 db_err(e);
@@ -205,7 +205,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
                 let site: String = row.get(0);
                 let host: String = row.get(1);
                 if let Err(e) = collect(&a, &site, &host, row.get(2)).await {
-                    eprintln!("pull {site}/{host}: {e}");
+                    rustmon::log_event("WARN", "pull", &format!("pull {site}/{host}: {e}"));
                     return false;
                 }
                 true
@@ -225,7 +225,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
 }
 pub async fn workers(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
-    let row=a.db.query_one("SELECT coalesce(jsonb_agg(to_jsonb(w)||jsonb_build_object('online',heartbeat>now()-interval '45 seconds') ORDER BY name),'[]') FROM poll_workers w",&[]).await.map_err(db_err)?;
+    let row=a.db().query_one("SELECT coalesce(jsonb_agg(to_jsonb(w)||jsonb_build_object('online',heartbeat>now()-interval '45 seconds') ORDER BY name),'[]') FROM poll_workers w",&[]).await.map_err(db_err)?;
     Ok(Json(row.get(0)))
 }
 
@@ -257,27 +257,29 @@ pub async fn save(
         return Err(Code::UNPROCESSABLE_ENTITY);
     }
     let row = if let Some(id) = c.id {
-        a.db.query_opt(
-            "UPDATE monitored_hosts SET alias=$3,mode=$4,status=$5,revision=revision+1
+        a.db()
+            .query_opt(
+                "UPDATE monitored_hosts SET alias=$3,mode=$4,status=$5,revision=revision+1
           WHERE site=$1 AND host=$2 AND id=$6 AND revision=$7 RETURNING to_jsonb(monitored_hosts)",
-            &[
-                &c.site,
-                &c.host,
-                &c.alias,
-                &c.mode,
-                &c.status,
-                &id,
-                &c.revision,
-            ],
-        )
-        .await
+                &[
+                    &c.site,
+                    &c.host,
+                    &c.alias,
+                    &c.mode,
+                    &c.status,
+                    &id,
+                    &c.revision,
+                ],
+            )
+            .await
     } else {
-        a.db.query_opt(
-            "INSERT INTO monitored_hosts(site,host,alias,mode,status) VALUES($1,$2,$3,$4,$5)
+        a.db()
+            .query_opt(
+                "INSERT INTO monitored_hosts(site,host,alias,mode,status) VALUES($1,$2,$3,$4,$5)
           ON CONFLICT DO NOTHING RETURNING to_jsonb(monitored_hosts)",
-            &[&c.site, &c.host, &c.alias, &c.mode, &c.status],
-        )
-        .await
+                &[&c.site, &c.host, &c.alias, &c.mode, &c.status],
+            )
+            .await
     }
     .map_err(db_err)?
     .ok_or(Code::CONFLICT)?;
@@ -290,13 +292,14 @@ pub async fn list(
 ) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
     Ok(Json(
-        a.db.query_one(
-            include_str!("hosts.sql"),
-            &[&f.site, &f.status, &f.q, &(i64::from(f.page) * 50)],
-        )
-        .await
-        .map_err(db_err)?
-        .get(0),
+        a.db()
+            .query_one(
+                include_str!("hosts.sql"),
+                &[&f.site, &f.status, &f.q, &(i64::from(f.page) * 50)],
+            )
+            .await
+            .map_err(db_err)?
+            .get(0),
     ))
 }
 pub async fn inventory(
@@ -306,7 +309,8 @@ pub async fn inventory(
 ) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
     Ok(Json(
-        a.db.query_opt(include_str!("inventory.sql"), &[&id])
+        a.db()
+            .query_opt(include_str!("inventory.sql"), &[&id])
             .await
             .map_err(db_err)?
             .ok_or(Code::NOT_FOUND)?
@@ -319,7 +323,7 @@ pub async fn poll(
     Path(id): Path<i64>,
 ) -> Result<Code> {
     user.require(Role::Operator)?;
-    let row=a.db.query_opt("SELECT site,host,revision FROM monitored_hosts WHERE id=$1 AND mode IN ('pull','hybrid') AND status='enabled'",&[&id]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
+    let row=a.db().query_opt("SELECT site,host,revision FROM monitored_hosts WHERE id=$1 AND mode IN ('pull','hybrid') AND status='enabled'",&[&id]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
     let _slot = a
         .pull
         .slots
@@ -344,8 +348,9 @@ pub async fn decide(
     if !matches!(d.decision.as_str(), "active" | "ignored") {
         return Err(Code::BAD_REQUEST);
     }
-    let n =
-        a.db.execute(
+    let n = a
+        .db()
+        .execute(
             "UPDATE checks c SET decision=$3,ack='' FROM monitored_hosts h
         WHERE h.id=$1 AND c.id=$2 AND h.site=c.site AND h.host=c.host AND h.status='enabled'
         AND c.seen=$4::text::timestamptz AND c.misses=$5 AND c.decision=$6
@@ -374,7 +379,7 @@ pub async fn bake(
     Json(recipe): Json<Recipe>,
 ) -> Result<Json<rustmon::bakery::Profile>> {
     user.require(Role::Admin)?;
-    let row=a.db.query_opt("SELECT site,host,mode FROM monitored_hosts WHERE id=$1 AND revision=$2 AND status='enabled'",&[&id,&recipe.revision]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
+    let row=a.db().query_opt("SELECT site,host,mode FROM monitored_hosts WHERE id=$1 AND revision=$2 AND status='enabled'",&[&id,&recipe.revision]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
     let profile = rustmon::bakery::Profile {
         version: 1,
         site: row.get(0),
@@ -399,8 +404,9 @@ pub async fn reporting(
     if !f.site.is_empty() && !valid_id(&f.site) {
         return Err(Code::BAD_REQUEST);
     }
-    let row =
-        a.db.query_one(
+    let row = a
+        .db()
+        .query_one(
             include_str!("reporting.sql"),
             &[&f.site, &(100 * i64::from(f.page))],
         )

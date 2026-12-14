@@ -1,4 +1,4 @@
-# System Design — platform monitoring Rust
+# System Design: platform monitoring Rust
 
 **Target rancangan** · 10.000 host aktif dalam satu organisasi, empat site, satu tampilan pusat. Dokumen 1 dari 4 · revisi 1.
 

@@ -1,0 +1,94 @@
+# Changelog
+
+## Hardening dan optimasi (AntiHWmonitoring)
+
+- Perbandingan bearer token untuk admin, operator, viewer, agen push, dan agen pull kini memakai `rustmon::secret_eq` (constant-time).
+- Penambahan `HOST_TOKENS` (`site/host=token,...`) untuk mengikat otorisasi push per host secara terpisah dari `AGENT_TOKEN` bersama.
+- Rate limiter sliding-window di `POST /api/login`: maksimal 5 kegagalan dalam 60 detik per pengguna terdaftar dan maksimal 20 kegagalan dalam 60 detik untuk nama pengguna tidak dikenal.
+- Pemisahan feature Cargo `agent` dan `server` di `Cargo.toml` sehingga build biner `agent` tidak mengompilasi `tokio-postgres` maupun `ldap3`.
+- Pool koneksi baca `Readers` (`DB_READERS`, default 2 pada mode server/central dan 1 pada worker) untuk query dashboard, detail, sesi LDAP, dan audit log.
+- Migrasi skema bertahap via `MIGRATIONS` (revisi 13 ke revisi 14 menambah indeks parsial `checks_active_scope`).
+- Pembacaan penggunaan blok dan inode filesystem `/` secara native melalui syscall `statvfs` pada Linux `x86_64` GNU dengan fallback ke `df`.
+- Supervisor `catch_unwind` pada thread `push_loop` mode `hybrid`, pembersihan berkas `.tmp` usang di `Buffer::save`, serta penambahan `StateDirectory=hwmonitoring` pada `hwmonitoring-agent.service`.
+- Penambahan header keamanan respons HTML pada `/`, pembatas protokol `--proto` dan `--max-redirs 0` pada `curl` webhook, graceful shutdown `SIGTERM`/`SIGINT`, serta logging JSON terstruktur via `rustmon::log_event`.
+- Pinning SHA penuh untuk seluruh action di `.github/workflows/*.yml` dan pemisahan panduan terkini di `README.md`.
+
+## v1.9.0 · Uji ketahanan terisolasi
+
+- Pengujian `scripts/endurance.py` mendukung mode `smoke` (100 host, 12 detik) dan `24h` (10.000 host, 720 putaran per 120 detik) di lingkungan loopback terisolasi.
+- Penambahan pemeriksa bukti log `scripts/verify-endurance.py` dan uji regresi peningkatan skema dari v1.0 (`scripts/test-upgrade.py`).
+
+## v1.8.0 · Validasi agen dan pemulihan koneksi
+
+- Uji pemulihan koneksi `scripts/test-agent-recovery.py` memverifikasi antrean offline JSON v1 dan v2 lintas restart proses.
+- Agen Android menahan hingga 120 laporan di memori saat aktivitas berlangsung dan melakukan replay ke `/api/replay`.
+
+## v1.7.0 · Replikasi dan failover PostgreSQL
+
+- Penambahan overlay `compose.db-ha.yaml` dengan `CLUSTER_DATABASE_URL` untuk klaster PostgreSQL multi-alamat memakai `TargetSessionAttrs::ReadWrite`.
+- Pengujian failover terencana via `scripts/test-db-failover.sh`.
+
+## v1.6.0 · Masalah dan laporan SLA per layanan
+
+- Filter tombol **Masalah** dan tampilan kartu responsif pada layar hingga 650 piksel.
+- Perhitungan SLA 24 jam pada `GET /api/checks/{id}` memisahkan durasi tersedia (`OK` dan `WARN`), gangguan (`CRIT`), dan cakupan terukur.
+
+## v1.5.0 · Paket agen
+
+- Penambahan `scripts/package-agent.py` serta workflow rilis untuk paket DEB Linux amd64, ZIP Windows x64, dan APK Android ARM64 tanpa tanda tangan beserta checksum SHA-256.
+
+## v1.4.0 · Uptime perangkat lab melalui SNMPv3
+
+- Pembacaan `sysUpTime.0` SNMPv3 (`authPriv`) pada alamat IPv4 privat atau loopback melalui `snmpget` dengan konfigurasi di `/run/hwmonitoring/snmp/<site>/<host>/snmp.conf`.
+
+## v1.3.0 · Antrean notifikasi webhook
+
+- Penambahan outbox `webhook_config` dan `webhook_queue` di PostgreSQL dengan klaim `SKIP LOCKED`, `Idempotency-Key`, serta maksimal 5 percobaan pengiriman via `curl`.
+
+## v1.2.0 · Identitas LDAP dan audit
+
+- Autentikasi opsional LDAPS (`LDAP_URL`, `LDAP_BASE_DN`, `LDAP_ROLES`), sesi berumur 30 menit di `directory_sessions`, serta catatan `access_audit` dengan retensi 90 hari.
+
+## v1.1.0 · Hak akses dashboard dan API
+
+- Pemisahan token peran opsional `VIEWER_TOKEN` dan `OPERATOR_TOKEN` di samping `ADMIN_TOKEN`.
+
+## v1.0.0 · Benchmark sintetis 10.000 host
+
+- Penambahan `scripts/benchmark.py` untuk menguji throughput ingest 10.000 host dengan 200.000 layanan aktif pada PostgreSQL 16 lokal.
+
+## v0.9.0 · Ketersediaan server aplikasi
+
+- Overlay `compose.ha.yaml` dengan dua replika API, gateway `haproxy.cfg`, pemisahan pool penulis `DB_WRITERS`, dan pemilihan pemimpin pemeliharaan via advisory lock PostgreSQL.
+
+## v0.8.0 · Laporan, inventaris dan BI per site
+
+- Endpoint `GET /api/reports` dan ekspor CSV inventaris dengan perlindungan formula spreadsheet.
+
+## v0.7.0 · Distributed monitoring
+
+- Dukungan `POLL_ROLE=central|worker` menggunakan `FOR UPDATE SKIP LOCKED` dan tabel heartbeat `poll_workers`.
+
+## v0.6.0 · Agent Bakery dan plugin metrik
+
+- Pembuatan profil JSON tanpa kredensial melalui `POST /api/hosts/{id}/profile` serta pembacaan metrik lokal `PLUGIN_DIR/metric-<nama>.json`.
+
+## v0.5.0 · Aturan dan notifikasi dashboard
+
+- Aturan ambang kustom per kombinasi site, host, service, dan satuan melalui `POST /api/checks/{id}/rule`, serta kotak masuk notifikasi `/api/notifications`.
+
+## v0.4.0 · Hybrid dan antrean offline
+
+- Mode agen `hybrid` (push berkala plus fallback pull) serta antrean offline lokal `BUFFER_DIR` (hingga 120 laporan) dengan pengiriman ulang ke `POST /api/replay`.
+
+## v0.3.2 · Agen Windows
+
+- Kolektor Windows x64 memakai Win32 API langsung (`GetSystemTimes`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetTickCount64`, dan `GetSystemPowerStatus`).
+
+## v0.3.1 · Agen Linux lanjutan
+
+- Penambahan `Uptime`, `Inodes.root`, `/proc/pressure` (PSI 60 detik), dan pemantauan unit systemd melalui `LINUX_SERVICES`.
+
+## v0.3.0 · Shared Core dan protokol JSON v2
+
+- Pemisahan tipe `Snapshot`, `Metric`, `Limits`, dan `Unit` di `src/protocol.rs` serta opsi kompilasi `default-features = false` untuk crate inti.

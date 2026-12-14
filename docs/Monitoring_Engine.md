@@ -1,4 +1,4 @@
-# Monitoring Engine — dari observasi ke insiden
+# Monitoring Engine: dari observasi ke insiden
 
 Dokumen 4 dari 4 · revisi 1 · [Beban](System_Design.md) · [Modul Rust](Software_Architecture.md) · [Persistensi](Database_Schema.md)
 
@@ -12,7 +12,7 @@ Tujuan mesin adalah mengevaluasi 125.000 service per site tiap menit sambil memp
 4. Gabungkan permintaan dengan kunci host, sumber, versi konfigurasi dan profil akses. Hanya satu fetch aktif per kunci. Parse snapshot sekali dan evaluasi service yang jatuh tempo. Retry wajib memakai observasi baru. Bila retry dan jadwal reguler bertemu, hasilnya dihitung satu kali.
 5. Gunakan antrean Tokio terbatas. Prioritas awal 60% reguler, 25% retry, 10% perintah operator, 5% discovery. Kapasitas kosong boleh dipinjam. Batasi per subnet dan sumber. Saat overload tunda discovery, gabungkan permintaan identik dan terbitkan alarm lag. Jangan menulis OK untuk data yang tidak diambil.
 
-**Sizing awal** — per site 41,67 fetch/detik × rata-rata 2 detik ≈ 84 fetch bersamaan. Uji 128 permit per node aktif pada dua node. Pada timeout massal 10 detik dibutuhkan sekitar 417 permit per site untuk mempertahankan laju. Batasi konkurensi, ukur backlog dan sesuaikan berdasarkan file descriptor, kapasitas endpoint dan memori. Batasi payload awal 4 MiB per fetch dengan batas total buffer 512 MiB per proses. Terapkan backpressure sebelum alokasi penuh.
+**Sizing awal:** per site 41,67 fetch/detik × rata-rata 2 detik ≈ 84 fetch bersamaan. Uji 128 permit per node aktif pada dua node. Pada timeout massal 10 detik dibutuhkan sekitar 417 permit per site untuk mempertahankan laju. Batasi konkurensi, ukur backlog dan sesuaikan berdasarkan file descriptor, kapasitas endpoint dan memori. Batasi payload awal 4 MiB per fetch dengan batas total buffer 512 MiB per proses. Terapkan backpressure sebelum alokasi penuh.
 
 ## 2. Pipeline dan batas kepercayaan
 
@@ -40,7 +40,7 @@ flowchart TD
 
 Timeout sumber bukan bukti host DOWN. Periksa keterjangkauan dengan metode host yang dikonfigurasi. Simpan freshness terpisah. Jika sumber hilang lebih dari dua interval, tampilkan stale dan buat masalah sumber. Secara default tahan pemberitahuan service turunannya. Section hilang dari snapshot lengkap yang valid dapat menghasilkan UNKNOWN sesuai kebijakan plugin. Snapshot parsial tidak boleh menghapus hasil discovery.
 
-**Discovery** — bandingkan himpunan (host_id, plugin, item) dari snapshot lengkap terhadap konfigurasi. Item baru berstatus new. Operator menerima menjadi active melalui aktivasi. Item tidak ditemukan menjadi vanished setelah dua snapshot lengkap berturut-turut dalam profil uji. Pertahankan UUID saat item kembali. Aturan ignored mengalahkan penerimaan otomatis. Hapus permanen hanya dengan kebijakan eksplisit.
+**Discovery:** bandingkan himpunan (host_id, plugin, item) dari snapshot lengkap terhadap konfigurasi. Item baru berstatus new. Operator menerima menjadi active melalui aktivasi. Item tidak ditemukan menjadi vanished setelah dua snapshot lengkap berturut-turut dalam profil uji. Pertahankan UUID saat item kembali. Aturan ignored mengalahkan penerimaan otomatis. Hapus permanen hanya dengan kebijakan eksplisit.
 
 ## 3. Evaluasi dan state machine
 
@@ -81,7 +81,7 @@ Untuk disk, hitung used/total. Bila total nol hasil UNKNOWN. Uji ambang critical
 
 Default simulasi tiga percobaan termasuk observasi pertama, retry 15 detik, reguler 60 detik. Jika batas satu, langsung HARD. Dalam fase SOFT simpan hard sebelumnya. Jadwalkan retry bila masih ada candidate. Tentukan status host terlebih dahulu. Jika semua jalur parent terkonfirmasi putus, gunakan UNREACH untuk anak yang gagal. Bila ada parent UP dan host gagal gunakan DOWN. Jika bukti parent belum lengkap, jadwalkan verifikasi sebelum menyimpulkan. Uji profil Smart Ping secara terpisah terhadap rekaman acuan.
 
-**Contoh replay** — host UP tanpa downtime, disk warning 75% dan critical 95%, satu penerima.
+**Contoh replay:** host UP tanpa downtime, disk warning 75% dan critical 95%, satu penerima.
 
 | Detik | Input | Hard setelah commit | Candidate | Aksi |
 |---:|---|---|---|---|
@@ -101,7 +101,7 @@ Default simulasi tiga percobaan termasuk observasi pertama, retry 15 detik, regu
 - Jika provider menerima pesan lalu worker mati sebelum commit, pengiriman ulang dapat terjadi. Teruskan kunci idempotensi bila didukung. Untuk hasil ambigu tanpa dukungan itu, tandai untuk rekonsiliasi. Kirim recovery hanya kepada penerima problem yang berhasil dan masih berhak.
 - Event Console mengelompokkan per sumber, pola dan kunci korelasi selama jendela aturan. Catat first_at, last_at dan count. Event penutup mengakhiri kasus. BI mengevaluasi DAG dari daun ke akar, menghitung ulang hanya cabang terdampak. Pisahkan simulasi BI dari notifikasi nyata.
 
-**Availability** — potong rentang status pada batas laporan, kalender layanan dan downtime. Ambil status tepat sebelum awal rentang. Laporkan durasi UNKNOWN, stale dan tanpa data tersendiri. Contoh kebijakan SLA mengecualikan downtime terencana dan gap, lalu menghitung 100 × durasi OK / durasi yang memenuhi syarat. Jika penyebut nol tampilkan N/A. Bekukan kebijakan bersama laporan agar dapat direproduksi.
+**Availability:** potong rentang status pada batas laporan, kalender layanan dan downtime. Ambil status tepat sebelum awal rentang. Laporkan durasi UNKNOWN, stale dan tanpa data tersendiri. Contoh kebijakan SLA mengecualikan downtime terencana dan gap, lalu menghitung 100 × durasi OK / durasi yang memenuhi syarat. Jika penyebut nol tampilkan N/A. Bekukan kebijakan bersama laporan agar dapat direproduksi.
 
 ## 5. Uji kegagalan dan observabilitas
 

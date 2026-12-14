@@ -26,13 +26,26 @@ mod snmp;
 struct App {
     directory: Option<identity::Directory>,
     pull: management::Pull,
-    db: Client,
+    readers: ingestion::Readers,
     writers: ingestion::Writers,
     agent: String,
     admin: String,
     viewer: Option<String>,
     operator: Option<String>,
+    host_tokens: std::collections::HashMap<String, String>,
 }
+impl App {
+    pub fn db(&self) -> &Client {
+        self.readers.next()
+    }
+}
+const MIGRATIONS: &[(i32, &str)] = &[
+    (13, include_str!("../schema.sql")),
+    (
+        14,
+        "CREATE INDEX IF NOT EXISTS checks_active_scope ON checks(site, state, host, service) WHERE decision='active';",
+    ),
+];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
     Viewer,
@@ -48,19 +61,67 @@ use axum::Extension;
 use identity::User;
 
 type Shared = State<Arc<App>>;
-fn authorize(h: &HeaderMap, key: &str) -> Result<()> {
-    if h.get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        == Some(key)
+fn load_host_tokens(
+    agent: &str,
+    admin: &str,
+    pull: &management::Pull,
+) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for pair in std::env::var("HOST_TOKENS")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|s| !s.trim().is_empty())
     {
-        Ok(())
+        let (target, token) = pair
+            .trim()
+            .split_once('=')
+            .expect("expected site/host=token");
+        let (site, host) = target.split_once('/').expect("expected site/host");
+        assert!(
+            rustmon::valid_id(site)
+                && rustmon::valid_id(host)
+                && token.len() >= 24
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+            "invalid HOST_TOKENS entry"
+        );
+        assert!(token != agent && token != admin, "use separate host token");
+        pull.verify_separation(token, admin);
+        assert!(
+            map.insert(target.to_string(), token.to_string()).is_none(),
+            "duplicate HOST_TOKENS target"
+        );
+    }
+    map
+}
+fn push_token_known(
+    token: &str,
+    agent: &str,
+    host_tokens: &std::collections::HashMap<String, String>,
+) -> bool {
+    let mut known = rustmon::secret_eq(token, agent);
+    for expected in host_tokens.values() {
+        known |= rustmon::secret_eq(token, expected);
+    }
+    known
+}
+fn push_token_scoped(
+    token: &str,
+    site: &str,
+    host: &str,
+    agent: &str,
+    host_tokens: &std::collections::HashMap<String, String>,
+) -> bool {
+    let scope_key = format!("{site}/{host}");
+    if let Some(expected) = host_tokens.get(&scope_key) {
+        rustmon::secret_eq(token, expected)
     } else {
-        Err(Code::UNAUTHORIZED)
+        rustmon::secret_eq(token, agent)
     }
 }
 fn db_err(e: tokio_postgres::Error) -> Code {
-    eprintln!("postgres: {e:?}");
+    rustmon::log_event("ERROR", "postgres", &format!("{e:?}"));
     Code::SERVICE_UNAVAILABLE
 }
 async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Result<Code> {
@@ -70,7 +131,14 @@ async fn replay(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Re
     store_push(&a, h, r, true).await
 }
 async fn store_push(a: &App, h: HeaderMap, r: WireReport, replay: bool) -> Result<Code> {
-    authorize(&h, &a.agent)?;
+    let token = h
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or(Code::UNAUTHORIZED)?;
+    if !push_token_known(token, &a.agent, &a.host_tokens) {
+        return Err(Code::UNAUTHORIZED);
+    }
     let stamp = if let Some(v) = h.get("x-hw-sample-ms") {
         let ms = v
             .to_str()
@@ -90,14 +158,17 @@ async fn store_push(a: &App, h: HeaderMap, r: WireReport, replay: bool) -> Resul
     } else {
         None
     };
-    management::store(
-        a,
-        r.normalize().ok_or(Code::BAD_REQUEST)?,
-        None,
-        stamp,
-        replay,
-    )
-    .await
+    let snapshot = r.normalize().ok_or(Code::BAD_REQUEST)?;
+    if !push_token_scoped(
+        token,
+        &snapshot.site,
+        &snapshot.host,
+        &a.agent,
+        &a.host_tokens,
+    ) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    management::store(a, snapshot, None, stamp, replay).await
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -114,8 +185,9 @@ async fn dashboard(
 ) -> Result<Json<Value>> {
     let role = user.require(Role::Viewer)?;
     let offset = i64::from(f.page) * 50;
-    let mut data: Value =
-        a.db.query_one(
+    let mut data: Value = a
+        .db()
+        .query_one(
             include_str!("../dashboard.sql"),
             &[&f.site, &f.status, &f.q, &offset],
         )
@@ -132,11 +204,12 @@ async fn detail(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
-    let row =
-        a.db.query_opt(include_str!("../detail.sql"), &[&id])
-            .await
-            .map_err(db_err)?
-            .ok_or(Code::NOT_FOUND)?;
+    let row = a
+        .db()
+        .query_opt(include_str!("../detail.sql"), &[&id])
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
     Ok(Json(row.get(0)))
 }
 #[derive(Deserialize)]
@@ -154,15 +227,16 @@ async fn ack(
     if v.note.len() > 500 || v.changed.len() > 64 {
         return Err(Code::BAD_REQUEST);
     }
-    let count=a.db.execute("UPDATE checks SET ack=$2 WHERE id=$1 AND state<>'OK' AND changed=$3::text::timestamptz",&[&id,&v.note.trim(),&v.changed]).await.map_err(db_err)?;
+    let count=a.db().execute("UPDATE checks SET ack=$2 WHERE id=$1 AND state<>'OK' AND changed=$3::text::timestamptz",&[&id,&v.note.trim(),&v.changed]).await.map_err(db_err)?;
     if count == 0 {
         return Err(Code::CONFLICT);
     }
     Ok(Code::NO_CONTENT)
 }
 async fn health(State(a): Shared) -> Result<Code> {
-    let writable: bool =
-        a.db.query_one(
+    let writable: bool = a
+        .db()
+        .query_one(
             "SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'",
             &[],
         )
@@ -205,22 +279,27 @@ async fn main() {
         )
         .await
         .expect("migration lock");
-        if tx
-            .execute(
-                "INSERT INTO rustmon_migrations VALUES (13) ON CONFLICT DO NOTHING",
-                &[],
-            )
-            .await
-            .expect("migration revision")
-            == 1
-        {
-            tx.batch_execute(include_str!("../schema.sql"))
+        for &(rev, ddl) in MIGRATIONS {
+            if tx
+                .execute(
+                    "INSERT INTO rustmon_migrations VALUES ($1) ON CONFLICT DO NOTHING",
+                    &[&rev],
+                )
                 .await
-                .expect("schema");
+                .expect("migration revision")
+                == 1
+            {
+                tx.batch_execute(ddl).await.expect("schema");
+            }
         }
         tx.commit().await.expect("commit migration");
     }
     let pull = management::Pull::load();
+    let host_tokens = if role == "worker" {
+        std::collections::HashMap::new()
+    } else {
+        load_host_tokens(&agent, &admin, &pull)
+    };
     if role != "worker" {
         pull.verify_separation(&agent, &admin);
     } else {
@@ -238,6 +317,10 @@ async fn main() {
         }
         let key = secret(name);
         assert!(key != admin && key != agent, "duplicate role key");
+        assert!(
+            !host_tokens.values().any(|t| t == &key),
+            "duplicate host token"
+        );
         pull.verify_separation(&agent, &key);
         Some(key)
     };
@@ -248,8 +331,9 @@ async fn main() {
         directory: identity::Directory::load(),
         viewer,
         operator,
+        host_tokens,
         writers: ingestion::Writers::open().await,
-        db,
+        readers: ingestion::Readers::open(db, role == "worker").await,
         agent,
         admin,
         pull,
@@ -311,7 +395,17 @@ async fn main() {
         .route("/api/login", post(identity::login))
         .route(
             "/",
-            get(|| async { Html(include_str!("../../web/index.html")) }),
+            get(|| async {
+                (
+                    [
+                        ("x-content-type-options", "nosniff"),
+                        ("x-frame-options", "DENY"),
+                        ("referrer-policy", "no-referrer"),
+                        ("cache-control", "no-store"),
+                    ],
+                    Html(include_str!("../../web/index.html")),
+                )
+            }),
         )
         .route("/healthz", get(health))
         .route("/api/ingest", post(ingest))
@@ -320,6 +414,69 @@ async fn main() {
         .with_state(a);
     let addr = std::env::var("BIND_ADDR").unwrap_or("127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    println!("RustMon listening on {addr}");
-    axum::serve(listener, router).await.unwrap();
+    rustmon::log_event("INFO", "server", &format!("listening on {addr}"));
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .unwrap();
+}
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    rustmon::log_event("INFO", "server", "shutdown signal received");
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn host_token_scope_isolation() {
+        let mut pinned = std::collections::HashMap::new();
+        pinned.insert(
+            "lab/pinned".to_string(),
+            "host_token_1234567890123456".to_string(),
+        );
+        let global = "global_agent_12345678901234";
+        assert!(push_token_known(global, global, &pinned));
+        assert!(push_token_known(
+            "host_token_1234567890123456",
+            global,
+            &pinned
+        ));
+        assert!(!push_token_known(
+            "wrong_token_12345678901234",
+            global,
+            &pinned
+        ));
+        assert!(push_token_scoped(
+            "host_token_1234567890123456",
+            "lab",
+            "pinned",
+            global,
+            &pinned
+        ));
+        assert!(!push_token_scoped(global, "lab", "pinned", global, &pinned));
+        assert!(push_token_scoped(global, "lab", "other", global, &pinned));
+        assert!(!push_token_scoped(
+            "host_token_1234567890123456",
+            "lab",
+            "other",
+            global,
+            &pinned
+        ));
+    }
 }

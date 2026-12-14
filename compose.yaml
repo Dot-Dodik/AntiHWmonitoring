@@ -25,6 +25,8 @@ services:
       POLL_ROLE: ${POLL_ROLE:-embedded}
       WORKER_ID: ${SERVER_ID:-embedded}
       DB_WRITERS: ${DB_WRITERS:-4}
+      DB_READERS: ${DB_READERS:-2}
+      HOST_TOKENS: ${HOST_TOKENS:-}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_ID: ${WEBHOOK_ID:-}
       LDAP_URL: ${LDAP_URL:-}

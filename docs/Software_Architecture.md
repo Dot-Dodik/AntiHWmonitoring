@@ -1,6 +1,6 @@
-# Software Architecture — kontrak implementasi Rust
+# Software Architecture: kontrak implementasi Rust
 
-Dokumen 2 dari 4 · revisi 1 · [Kapasitas dan cakupan P01–P10](System_Design.md) · [Data](Database_Schema.md) · [Algoritme](Monitoring_Engine.md)
+Dokumen 2 dari 4 · revisi 1 · [Kapasitas dan cakupan P01 sampai P10](System_Design.md) · [Data](Database_Schema.md) · [Algoritme](Monitoring_Engine.md)
 
 ## 1. Batas aplikasi
 
@@ -25,7 +25,7 @@ Crate domain hanya memiliki tipe dan fungsi deterministik. Port Clock, Source, P
 4. Site memeriksa tanda tangan, checksum, versi dan kapasitas sebelum menyatakan siap. Aktivasi menukar snapshot pada batas putaran, menyimpan revisi aktif dan membatalkan pekerjaan usang. Kirim konfirmasi per site. UI menunjukkan site tertinggal secara eksplisit.
 5. Rollback menerbitkan revisi baru dengan isi sebelumnya. Pemindahan host perlu konfirmasi pencabutan dari site lama sebelum site baru boleh mengambil alih. Bawa status, downtime, acknowledgement dan nomor insiden. Tunda jika site lama belum dapat dikonfirmasi.
 
-**Contoh** — aturan root memberi warning disk 80% dan critical 95%. Folder produksi mengubah warning ke 75%. Dengan merge per kunci, nilai efektif 75/95. Pada utilisasi 82%, preview harus menampilkan WARN dan kedua sumber nilai. Aturan first menggunakan satu objek lengkap beserta default yang ditetapkan skema.
+**Contoh:** aturan root memberi warning disk 80% dan critical 95%. Folder produksi mengubah warning ke 75%. Dengan merge per kunci, nilai efektif 75/95. Pada utilisasi 82%, preview harus menampilkan WARN dan kedua sumber nilai. Aturan first menggunakan satu objek lengkap beserta default yang ditetapkan skema.
 
 ## 3. Kontrak API P04, P05, P09
 
@@ -45,7 +45,7 @@ API internal versi pertama. Sediakan OpenAPI dan klien bertipe. Adapter REST Che
 
 Setiap POST menerima Idempotency-Key. Simpan hash payload dan hasil dalam lingkup aktor serta operasi selama 24 jam. Kunci sama dengan isi berbeda menghasilkan 409. Pada timeout command, baca hasil menggunakan ID yang sama. Pengulangan tidak membuat downtime kedua. Site memeriksa versi, kedaluwarsa dan otorisasi kembali sebelum eksekusi. Perintah untuk site offline menghasilkan 503.
 
-**Protokol internal** — mTLS per site, envelope berisi schema_version, site_id, stream, offset, event_id, revision, emitted_at dan payload. Offset naik per stream dari transaksi lokal. Pusat mengakui offset kontigu setelah commit. Kirim ulang dari offset terakhir, abaikan event_id duplikat. Gap yang lebih tua dari retensi membutuhkan resync. Tambahkan field Protobuf secara kompatibel dan jangan gunakan ulang nomor field.
+**Protokol internal:** mTLS per site, envelope berisi schema_version, site_id, stream, offset, event_id, revision, emitted_at dan payload. Offset naik per stream dari transaksi lokal. Pusat mengakui offset kontigu setelah commit. Kirim ulang dari offset terakhir, abaikan event_id duplikat. Gap yang lebih tua dari retensi membutuhkan resync. Tambahkan field Protobuf secara kompatibel dan jangan gunakan ulang nomor field.
 
 ## 4. Ekstensi dan agen P03, P06, P10
 
@@ -74,6 +74,6 @@ Gunakan OIDC untuk login. Kebijakan awal menolak akses. Gabungkan izin aksi dari
 | A | Satu host dari draft sampai grafik dan notifikasi simulasi, termasuk restart di tengah insiden |
 | B | Discovery, ruleset, UI multi-pengguna, agen dua OS, adapter SNMP dan corpus plugin prioritas lulus replay |
 | C | Empat site, failover, spool, command terdeduplikasi dan uji beban sesuai System Design |
-| D | Bakery, Event Console, BI, SLA, laporan, inventaris, adapter kompatibilitas dan audit seluruh matriks P01–P10 |
+| D | Bakery, Event Console, BI, SLA, laporan, inventaris, adapter kompatibilitas dan audit seluruh matriks P01 sampai P10 |
 
 CI menjalankan fmt, clippy, unit test, property test state machine, migrasi PostgreSQL dari versi sebelumnya, uji kontrak N dan N−1, replay, screenshot dan smoke test paket. Upgrade dilakukan dari pembaca skema baru ke penulis baru, lalu hapus field lama setelah seluruh site mengonfirmasi.

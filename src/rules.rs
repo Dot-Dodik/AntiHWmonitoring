@@ -32,7 +32,7 @@ pub async fn save(
     if !valid(&r) {
         return Err(Code::BAD_REQUEST);
     }
-    let n=a.db.execute("UPDATE checks SET rule_warn=$1,rule_crit=$2,rule_unit=CASE WHEN $1::float8 IS NULL THEN NULL ELSE unit END,rule_revision=rule_revision+1 WHERE id=$3 AND unit=$4 AND rule_revision=$5",
+    let n=a.db().execute("UPDATE checks SET rule_warn=$1,rule_crit=$2,rule_unit=CASE WHEN $1::float8 IS NULL THEN NULL ELSE unit END,rule_revision=rule_revision+1 WHERE id=$3 AND unit=$4 AND rule_revision=$5",
       &[&r.warn,&r.crit,&id,&r.unit,&r.revision]).await.map_err(db_err)?;
     if n == 0 {
         return Err(Code::CONFLICT);
@@ -41,8 +41,9 @@ pub async fn save(
 }
 pub async fn list(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
-    let row =
-        a.db.query_one(
+    let row = a
+        .db()
+        .query_one(
             "SELECT jsonb_build_object(
       'unread',(SELECT count(*) FROM notifications WHERE read_at IS NULL),
       'items',(SELECT coalesce(jsonb_agg(x ORDER BY (read_at IS NULL) DESC,id DESC),'[]') FROM
@@ -60,8 +61,9 @@ pub async fn read(
     Path(id): Path<i64>,
 ) -> Result<Code> {
     user.require(Role::Operator)?;
-    let n =
-        a.db.execute(
+    let n = a
+        .db()
+        .execute(
             "UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE id=$1",
             &[&id],
         )

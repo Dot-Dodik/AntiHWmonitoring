@@ -34,6 +34,32 @@ fn require_writable_endpoint() {
     );
 }
 
+pub struct Readers {
+    connections: Vec<Client>,
+    cursor: AtomicUsize,
+}
+impl Readers {
+    pub async fn open(first: Client, worker_only: bool) -> Self {
+        let default = if worker_only { "1" } else { "2" };
+        let count: usize = std::env::var("DB_READERS")
+            .unwrap_or_else(|_| default.into())
+            .parse()
+            .expect("DB_READERS must be numeric");
+        assert!((1..=16).contains(&count), "expected 1 to 16 DB_READERS");
+        let mut connections = Vec::with_capacity(count);
+        connections.push(first);
+        for _ in 1..count {
+            connections.push(connect().await);
+        }
+        Self {
+            connections,
+            cursor: AtomicUsize::new(0),
+        }
+    }
+    pub fn next(&self) -> &Client {
+        &self.connections[self.cursor.fetch_add(1, Ordering::Relaxed) % self.connections.len()]
+    }
+}
 pub async fn connect() -> Client {
     let config = writable_config(&std::env::var("DATABASE_URL").expect("DATABASE_URL"));
     let mut delay = 1;
@@ -41,7 +67,11 @@ pub async fn connect() -> Client {
         match config.connect(NoTls).await {
             Ok(pair) => break pair,
             Err(_) if delay <= 8 => {
-                eprintln!("writable database unavailable, retrying");
+                rustmon::log_event(
+                    "WARN",
+                    "postgres",
+                    "writable database unavailable, retrying",
+                );
                 tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
                 delay *= 2;
             }
@@ -50,7 +80,11 @@ pub async fn connect() -> Client {
     };
     tokio::spawn(async move {
         let _ = conn.await;
-        eprintln!("database connection lost, restart required");
+        rustmon::log_event(
+            "ERROR",
+            "postgres",
+            "database connection lost, restart required",
+        );
         std::process::exit(1)
     });
     db

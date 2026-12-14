@@ -1,4 +1,4 @@
-# Database Schema — PostgreSQL dan data deret waktu
+# Database Schema: PostgreSQL dan data deret waktu
 
 Dokumen 3 dari 4 · revisi 1 · [Sistem](System_Design.md) · [API](Software_Architecture.md) · [Mesin](Monitoring_Engine.md)
 

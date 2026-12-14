@@ -77,7 +77,7 @@ async fn serve_pull() -> Result<()> {
         Json, Router,
     };
     use std::sync::Arc;
-    let key = Arc::new(format!("Bearer {}", secret("PULL_TOKEN")));
+    let key = Arc::new(secret("PULL_TOKEN"));
     let busy = Arc::new(tokio::sync::Semaphore::new(1));
     let router = Router::new().route(
         "/v1/report",
@@ -85,7 +85,12 @@ async fn serve_pull() -> Result<()> {
             let key = key.clone();
             let busy = busy.clone();
             async move {
-                if h.get("authorization").and_then(|v| v.to_str().ok()) != Some(key.as_str()) {
+                let authorized = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.strip_prefix("Bearer "))
+                    .is_some_and(|token| rustmon::secret_eq(token, &key));
+                if !authorized {
                     return Err(StatusCode::UNAUTHORIZED);
                 }
                 let permit = busy
@@ -138,10 +143,16 @@ fn main() -> Result<()> {
         .clamp(5, 120);
     let buffer = buffer::Buffer::load()?;
     if mode == "hybrid" {
-        thread::spawn(move || {
-            if let Err(e) = push_loop(addr, key, interval, buffer) {
-                eprintln!("push: {e}")
+        thread::spawn(move || loop {
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                push_loop(addr.clone(), key.clone(), interval, buffer.clone())
+            }));
+            match res {
+                Ok(Ok(())) => break,
+                Ok(Err(e)) => rustmon::log_event("WARN", "agent", &format!("push: {e}")),
+                Err(_) => rustmon::log_event("ERROR", "agent", "push loop panicked"),
             }
+            thread::sleep(Duration::from_secs(5));
         });
         return tokio::runtime::Runtime::new()?.block_on(serve_pull());
     }
@@ -161,7 +172,9 @@ fn push_loop(
             };
             let ms = buffer::now()?;
             if let Err(e) = send(&addr, &key, &body, Some(ms), false) {
-                q.save(ms, &body)?;
+                if let Err(buf_err) = q.save(ms, &body) {
+                    return Err(format!("{e}; buffer save: {buf_err}").into());
+                }
                 return Err(e);
             }
             q.drain(|stamp, data| send(&addr, &key, data, Some(stamp), true))
@@ -170,7 +183,7 @@ fn push_loop(
             return res;
         }
         if let Err(e) = res {
-            eprintln!("collector: {e}")
+            rustmon::log_event("WARN", "collector", &format!("{e}"));
         }
         thread::sleep(Duration::from_secs(interval - 1))
     }

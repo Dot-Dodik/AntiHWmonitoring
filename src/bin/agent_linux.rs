@@ -26,6 +26,61 @@ fn memory(s: &str) -> Result<f64> {
     };
     Ok(100. * (1. - kb("MemAvailable:")? / kb("MemTotal:")?))
 }
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod native_vfs {
+    #[repr(C)]
+    struct Statvfs {
+        f_bsize: u64,
+        f_frsize: u64,
+        f_blocks: u64,
+        f_bfree: u64,
+        f_bavail: u64,
+        f_files: u64,
+        f_ffree: u64,
+        f_favail: u64,
+        f_fsid: u64,
+        f_flag: u64,
+        f_namemax: u64,
+        __f_spare: [i32; 6],
+    }
+    extern "C" {
+        fn statvfs(path: *const std::ffi::c_char, buf: *mut Statvfs) -> i32;
+    }
+    pub fn root_usage(inodes: bool) -> Option<f64> {
+        let mut vfs = std::mem::MaybeUninit::<Statvfs>::zeroed();
+        let path = b"/\0";
+        // SAFETY: path is NUL-terminated and vfs points to writable Statvfs storage.
+        let rc = unsafe { statvfs(path.as_ptr().cast(), vfs.as_mut_ptr()) };
+        if rc != 0 {
+            return None;
+        }
+        // SAFETY: statvfs returned 0 and initialized vfs.
+        let vfs = unsafe { vfs.assume_init() };
+        if inodes {
+            if vfs.f_files == 0 || vfs.f_ffree > vfs.f_files {
+                return None;
+            }
+            let used = vfs.f_files - vfs.f_ffree;
+            Some((100.0 * used as f64 / vfs.f_files as f64).clamp(0.0, 100.0))
+        } else {
+            if vfs.f_blocks == 0 || vfs.f_bfree > vfs.f_blocks {
+                return None;
+            }
+            let used = vfs.f_blocks - vfs.f_bfree;
+            let avail_total = used.saturating_add(vfs.f_bavail);
+            if avail_total == 0 {
+                return None;
+            }
+            Some((100.0 * used as f64 / avail_total as f64).clamp(0.0, 100.0))
+        }
+    }
+}
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+mod native_vfs {
+    pub fn root_usage(_inodes: bool) -> Option<f64> {
+        None
+    }
+}
 fn disk(flags: &str) -> Result<f64> {
     let out = Command::new("df")
         .args([flags, "/"])
@@ -41,6 +96,12 @@ fn disk(flags: &str) -> Result<f64> {
         .ok_or("disk missing")?
         .trim_end_matches('%')
         .parse()?)
+}
+fn root_disk(inodes: bool) -> Result<f64> {
+    if let Some(v) = native_vfs::root_usage(inodes) {
+        return Ok(v);
+    }
+    disk(if inodes { "-Pi" } else { "-P" })
 }
 fn uptime(text: &str) -> Option<f64> {
     let s = text.split_whitespace().next()?.parse::<f64>().ok()?;
@@ -98,7 +159,7 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
         limits: None,
     });
     let mut inode = Metric::usage("Inodes.root", 0.);
-    inode.value = disk("-Pi").ok().filter(|v| (0.0..=100.).contains(v));
+    inode.value = root_disk(true).ok().filter(|v| (0.0..=100.).contains(v));
     s.metrics.push(inode);
     for resource in ["cpu", "memory", "io"] {
         let path = format!("/proc/pressure/{resource}");
@@ -156,7 +217,7 @@ pub(super) fn collect() -> Result<Report> {
         site: env::var("SITE")?,
         cpu: 100. * (1. - b.1.saturating_sub(a.1) as f64 / elapsed),
         memory: memory(&info)?,
-        disk: disk("-P")?,
+        disk: root_disk(false)?,
         services: Some(services),
     })
 }
@@ -203,4 +264,9 @@ fn linux_service_selection_is_bounded() {
 pub(super) fn validate() -> Result<()> {
     configured_units(&env::var("LINUX_SERVICES").unwrap_or_default())?;
     Ok(())
+}
+#[test]
+fn linux_root_disk_reading() {
+    let usage = root_disk(false).unwrap();
+    assert!((0.0..=100.0).contains(&usage));
 }
