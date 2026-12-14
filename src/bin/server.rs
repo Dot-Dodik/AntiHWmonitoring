@@ -21,6 +21,8 @@ mod ingestion;
 mod management;
 #[path = "../rules.rs"]
 mod rules;
+#[path = "../snmp.rs"]
+mod snmp;
 struct App {
     directory: Option<identity::Directory>,
     pull: management::Pull,

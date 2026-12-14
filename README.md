@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.3.0
+# HWMonitoring · RustMon 1.4.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -553,3 +553,32 @@ Uji dengan `python3 scripts/test-delivery.py` setelah build debug. Skrip
 memerlukan PostgreSQL 16, Python dan curl serta port loopback 55647 dan
 18085. Penerima simulasi memakai port acak lokal. Tidak ada integrasi
 langsung dengan penyedia email atau aplikasi pesan.
+
+## v1.4.0 · Uptime perangkat lab melalui SNMPv3
+
+Server Linux dan worker mendukung satu pembacaan sysUpTime per perangkat
+terdaftar. Gunakan hanya pada perangkat lab yang dikelola sendiri. Target
+harus berupa alamat IPv4 privat atau loopback beserta port UDP. Konfigurasi
+menggunakan format `PULL_TARGETS=lab/device=snmpv3:127.0.0.1:21161`.
+Contoh loopback menunjuk ke namespace jaringan proses pembaca. Untuk
+worker terdistribusi, tetapkan juga WORKER_TARGETS sesuai penempatan site.
+Agen HTTP yang sudah ada tetap memakai konfigurasi sebelumnya.
+
+Sediakan konfigurasi Net-SNMP untuk akun baca terbatas dengan authPriv
+di luar repo. Mount direktori privat secara read-only pada setiap pembaca
+di /run/hwmonitoring/snmp. Untuk contoh di atas, lokasi berkas dalam
+container adalah /run/hwmonitoring/snmp/lab/device/snmp.conf dan harus
+bisa dibaca UID 10001. Pilih akun, algoritme dan parameter autentikasi
+melalui konfigurasi Net-SNMP lokal. Jangan letakkan kredensial di URL,
+environment Compose, source code atau argumen proses.
+
+Tambahkan host lab/device sebagai pull dan jalankan Pull now. Terima
+SNMP.Uptime melalui Discovery untuk mulai merekam sampel dalam detik.
+Nilai menunjukkan waktu sejak subsistem manajemen SNMP dimulai dan
+bisa kembali ke nol. Laporan parsial mempertahankan layanan lain.
+Cakupan tahap ini hanya sysUpTime.0 tanpa penelusuran jaringan.
+
+Uji lokal `sh scripts/test-snmp.sh` memerlukan build debug, OpenSSL,
+PostgreSQL 16, snmpget dan snmpd di PATH. Semua proses uji menggunakan
+loopback dengan port 55648, 18086 dan UDP 21161. Identitas simulasi
+dibuat sementara dan dihapus setelah pengujian.

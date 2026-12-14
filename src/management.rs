@@ -24,6 +24,21 @@ impl Pull {
                 .split_once('=')
                 .expect("expected site/host=address:port");
             let (site, host) = name.split_once('/').expect("expected site/host");
+            if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
+                assert!(
+                    valid_id(site)
+                        && valid_id(host)
+                        && !matches!(site, "." | "..")
+                        && !matches!(host, "." | "..")
+                        && snmp::allowed(endpoint),
+                    "invalid lab device"
+                );
+                assert!(
+                    targets.insert(name.into(), addr.into()).is_none(),
+                    "duplicate pull target"
+                );
+                continue;
+            }
             let (node, port) = addr.split_once(':').expect("expected address:port");
             assert!(
                 valid_id(site)
@@ -37,7 +52,7 @@ impl Pull {
                 "duplicate pull target"
             );
         }
-        let token = if targets.is_empty() {
+        let token = if targets.values().all(|v: &String| v.starts_with("snmpv3:")) {
             String::new()
         } else {
             secret("PULL_TOKEN")
@@ -139,10 +154,16 @@ async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code>
         .pull
         .target(site, host)
         .ok_or(Code::UNPROCESSABLE_ENTITY)?;
-    let report = timeout(Duration::from_secs(8), fetch(addr, &a.pull.token))
-        .await
-        .map_err(|_| Code::GATEWAY_TIMEOUT)?
-        .ok_or(Code::BAD_GATEWAY)?;
+    let report = timeout(Duration::from_secs(8), async {
+        if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
+            snmp::snapshot(site, host, endpoint).await
+        } else {
+            fetch(addr, &a.pull.token).await
+        }
+    })
+    .await
+    .map_err(|_| Code::GATEWAY_TIMEOUT)?
+    .ok_or(Code::BAD_GATEWAY)?;
     if report.site != site || report.host != host || !report.valid() {
         return Err(Code::BAD_GATEWAY);
     }

@@ -94,12 +94,21 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal
           cargo +1.88.0 build --locked --release --bin server
           cargo +1.88.0 build --locked
+      - name: Prepare Net-SNMP tools without installing a system daemon
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends snmp libpci3 libwrap0
+          cd "$RUNNER_TEMP"
+          apt-get download snmpd
+          dpkg-deb -x snmpd_*.deb snmp-lab
+          echo "$RUNNER_TEMP/snmp-lab/usr/sbin" >> "$GITHUB_PATH"
       - name: Exercise isolated clusters on loopback
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           postgres --version
           python3 scripts/test-directory.py
           python3 scripts/test-delivery.py
+          sh scripts/test-snmp.sh
           sh scripts/test-ha.sh
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
