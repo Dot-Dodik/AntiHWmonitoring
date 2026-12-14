@@ -113,6 +113,7 @@ jobs:
           sh scripts/test-snmp.sh
           sh scripts/test-ha.sh
           sh scripts/test-db-failover.sh
+          python3 scripts/test-agent-recovery.py
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
       - uses: actions/setup-python@v5

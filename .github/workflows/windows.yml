@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test offline recovery across process restarts
+        run: python scripts/test-agent-recovery.py
       - name: Build and verify agent package
         run: |
           cargo +1.88.0 build --release --locked --bin agent

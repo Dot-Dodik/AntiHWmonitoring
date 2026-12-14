@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private TextView status, preview;
     private Button repeat;
     private LinearLayout panel;
+    private final OfflineQueue queue = new OfflineQueue();
     private boolean running, busy;
     private final Runnable tick = () -> { if (running) send(); };
 
@@ -134,24 +135,31 @@ public final class MainActivity extends Activity {
             status.setText("Gunakan alamat dasar HTTPS dan token agen yang valid.");
             return;
         }
+        final String scope = url.toExternalForm() + "|" + site.getText().toString().trim()
+            + "|" + host.getText().toString().trim();
+        final long sampled = System.currentTimeMillis();
         busy = true;
         status.setText("Mengirim…");
         worker.execute(() -> {
-            int result = post(url, key, data);
+            int result = queue.send(scope, data, sampled,
+                (body, ms, replay) -> post(url, key, body, ms, replay));
+            int remaining = queue.size();
             ui.post(() -> {
                 busy = false;
                 if (isDestroyed()) return;
-                status.setText(result == 204 ? "Laporan diterima." : result < 0 ?
-                    "Koneksi gagal. Periksa jaringan dan HTTPS." : "Server merespons HTTP " + result);
-                if (result >= 400 && result < 500 && result != 429) stop();
+                status.setText((result == 204 ? "Laporan diterima." : result < 0 ?
+                    "Koneksi gagal. Periksa jaringan dan HTTPS." : "Server merespons HTTP " + result) + " Antrean memori: " + remaining);
+                if (result >= 400 && result < 500 && result != 408 && result != 429) stop();
                 if (running) ui.postDelayed(tick, 60000);
             });
         });
     }
-    private static int post(URL url, String key, String data) {
+    private static int post(URL url, String key, String data, long ms, boolean replay) {
         HttpsURLConnection c = null;
         try {
+            if (replay) url = new URL(url, "/api/replay");
             c = (HttpsURLConnection)url.openConnection();
+            c.setRequestProperty("X-HW-Sample-Ms", Long.toString(ms));
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(8000);
             c.setReadTimeout(8000);

@@ -26,6 +26,10 @@ jobs:
         with:
           gradle-version: '8.11.1'
           cache-disabled: true
+      - name: Test Android foreground queue without network access
+        run: |
+          javac -d "$RUNNER_TEMP" java/OfflineQueue.java ../tests/OfflineQueueTest.java
+          java -ea -cp "$RUNNER_TEMP" id.hwmonitoring.agent.OfflineQueueTest
       - name: Test core and build ARM64 JNI
         run: |
           rustup toolchain install 1.91.1 --profile minimal --target aarch64-linux-android

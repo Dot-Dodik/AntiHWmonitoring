@@ -1,4 +1,4 @@
-# HWMonitoring · RustMon 1.7.0
+# HWMonitoring · RustMon 1.8.0
 
 Monitoring untuk lab privat dengan agen Linux, Windows dan Android. Gunakan direktori yang berisi compose.yaml sebagai root proyek. Implementasi independen ini belum setara Checkmk Enterprise.
 
@@ -600,7 +600,7 @@ host, token, sertifikat privat atau kunci bersama paket.
 ### Linux
 
 Di direktori unduhan jalankan `sha256sum -c *.deb.sha256`, kemudian
-`sudo apt install ./hwmonitoring-agent-1.7.0-linux-amd64.deb`.
+`sudo apt install ./hwmonitoring-agent-1.8.0-linux-amd64.deb`.
 Paket menempatkan biner di /usr/bin dan tidak menyalakan layanan otomatis.
 Siapkan /etc/hwmonitoring/agent.env secara privat sesuai bagian agen Linux.
 Jika pernah memasang unit secara manual, periksa lokasi executable di unit
@@ -684,3 +684,18 @@ Uji menunggu replay WAL sebelum menghentikan primary, menjalankan ulang
 API, mempromosikan standby lalu memeriksa data lama dan pengiriman baru.
 Ini menguji failover terencana dengan restart, tanpa menjamin nol kehilangan
 data ketika primary gagal mendadak.
+
+## v1.8.0 · Validasi agen dan pemulihan koneksi
+
+Setelah `cargo build --locked`, jalankan `python scripts/test-agent-recovery.py`
+di Windows atau `python3 scripts/test-agent-recovery.py` di Linux. Penerima
+lokal sementara mengembalikan HTTP 503 untuk laporan pertama dan pengiriman
+ulang pertama. Uji memastikan proses baru dapat mengirim laporan terbaru,
+memulihkan antrean JSON v1 dan v2 dengan waktu aslinya dan menghapus laporan
+setelah diterima. Untuk penggunaan desktop aktifkan BUFFER_DIR secara eksplisit.
+
+Pada Android, aplikasi menyimpan maksimal 120 laporan di memori selama
+aktivitas berlangsung dan mencoba mengirim ulang setelah koneksi pulih.
+Lihat android/README.md untuk batasan. Actions menguji logika antrean di JVM,
+format metrik di Rust, dan pengemasan JNI ARM64. Pengujian perangkat fisik
+tetap diperlukan sebelum penerapan di lapangan.
