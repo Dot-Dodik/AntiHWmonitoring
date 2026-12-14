@@ -424,6 +424,16 @@
       cursor: default;
     }
     #problems[aria-pressed="true"] { background: #ffca72; color: #182227; }
+    #groupHosts[aria-pressed="true"] { background: var(--green); color: #0c231e; border-color: var(--green); font-weight: bold; }
+    .hostGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; margin-bottom: 14px; }
+    .hostCard { margin-bottom: 0; display: flex; flex-direction: column; }
+    .hostMeta { font-size: 12px; color: var(--muted); padding: 9px 15px; border-bottom: 1px solid #2d393f; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .hostSvc { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-bottom: 1px solid #2a363c; border-radius: 0; background: transparent; padding: 10px 15px; text-align: left; }
+    .hostSvc:last-child { border-bottom: 0; }
+    .hostSvc:hover { background: #34464c; }
+    .hostSvcName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hostSvcVal { font-variant-numeric: tabular-nums; color: #eef2f3; }
+    .hostSvcAck { color: var(--green); font-size: 11px; font-weight: bold; }
     #sla { margin: 16px 0; padding: 14px; background: #152126; border-radius: 8px; }
     #sla strong { display: block; font-size: 21px; margin: 8px 0; }
     #sla meter { width: 100%; height: 15px; }
@@ -448,6 +458,7 @@
       #rows td:last-child { grid-area: 3 / 2 / 5 / 3; align-self: center; text-align: right; }
       dialog, #content { overflow-wrap: anywhere; }
       #hostForm .hostFields { grid-template-columns: 1fr; }
+      .hostGrid { grid-template-columns: 1fr; }
     }
     @media (max-width: 550px) {
       .ring {
@@ -577,6 +588,7 @@
             <option value="">All sites</option>
           </select>
           <button id="problems" aria-pressed="false">Masalah</button>
+          <button id="groupHosts" aria-pressed="false">Per Host</button>
           <select id="status" aria-label="Status">
             <option value="">All services</option>
             <option>PROBLEM</option>
@@ -593,7 +605,8 @@
           /><button id="reportsButton" onclick="reports()">Laporan</button><button class="end" onclick="refresh()">Refresh</button>
         </div>
         <div class="grid" id="rings"></div>
-        <article>
+        <div id="hostCards" class="hostGrid" hidden></div>
+        <article id="serviceTableCard">
           <h3>
             Services <small id="matches"></small
             ><button class="end chip" id="prev">← Prev</button
@@ -639,6 +652,7 @@
     let token = "",
       page = 0,
       seq = 0,
+      perHost = false,
       timer;
     function esc(x) {
       const span = document.createElement("span");
@@ -769,6 +783,10 @@
         $("prev").disabled = !page;
         $("next").disabled = (page + 1) * 50 >= r.matches;
         $("empty").hidden = r.rows.length > 0;
+        $("groupHosts").setAttribute("aria-pressed", String(perHost));
+        $("hostCards").hidden = !perHost;
+        $("serviceTableCard").hidden = perHost;
+        renderHostCards(r.rows);
         $("rows").innerHTML = r.rows
           .map(
             (c) =>
@@ -798,6 +816,74 @@
     }
     function measurement(c) {
       return c.value == null ? "—" : c.value.toFixed(1) + " " + esc(c.unit || "%");
+    }
+    function renderHostCards(rows) {
+      if (!rows.length) {
+        $("hostCards").innerHTML =
+          '<article class="hostCard"><p class="pad muted">Belum ada host atau service yang cocok.</p></article>';
+        return;
+      }
+      const rank = { CRIT: 0, UNKNOWN: 1, WARN: 2, OK: 3 };
+      const groups = new Map();
+      for (const c of rows) {
+        const key = c.site + "\0" + c.host;
+        let g = groups.get(key);
+        if (!g) {
+          g = {
+            site: c.site,
+            host: c.host,
+            worst: c.state,
+            age: Math.max(0, c.age),
+            counts: { CRIT: 0, WARN: 0, UNKNOWN: 0, OK: 0 },
+            items: [],
+          };
+          groups.set(key, g);
+        }
+        if ((rank[c.state] ?? 9) < (rank[g.worst] ?? 9)) g.worst = c.state;
+        g.age = Math.min(g.age, Math.max(0, c.age));
+        g.counts[c.state] = (g.counts[c.state] || 0) + 1;
+        g.items.push(c);
+      }
+      const summary = (counts) =>
+        ["CRIT", "WARN", "UNKNOWN", "OK"]
+          .filter((k) => counts[k])
+          .map((k) => counts[k] + " " + k)
+          .join(" · ");
+      $("hostCards").innerHTML = [...groups.values()]
+        .map(
+          (g) =>
+            '<article class="hostCard"><h3>' +
+            badge(g.worst) +
+            ' <span class="link">' +
+            esc(g.host) +
+            '</span><small class="end">' +
+            esc(g.site) +
+            '</small></h3><div class="hostMeta"><span>' +
+            g.items.length +
+            " service · " +
+            summary(g.counts) +
+            '</span><span class="end">Update ' +
+            g.age +
+            ' s lalu</span></div><div>' +
+            g.items
+              .map(
+                (c) =>
+                  '<button type="button" class="hostSvc" data-i="' +
+                  c.id +
+                  '">' +
+                  badge(c.state) +
+                  '<span class="hostSvcName">' +
+                  esc(c.service) +
+                  "</span>" +
+                  (c.ack ? '<span class="hostSvcAck">✓ ACK</span>' : "") +
+                  '<span class="hostSvcVal">' +
+                  measurement(c) +
+                  "</span></button>",
+              )
+              .join("") +
+            "</div></article>",
+        )
+        .join("");
     }
     function chart(points, unit) {
       if (!points.length) return "<p>Belum ada sampel.</p>";
@@ -974,6 +1060,10 @@
       const row = e.target.closest("tr");
       if (row) detail(row.dataset.i);
     };
+    $("hostCards").onclick = (e) => {
+      const btn = e.target.closest("button[data-i]");
+      if (btn) detail(btn.dataset.i);
+    };
     $("directory").hidden = !(location.protocol === "https:" || ["localhost","127.0.0.1"].includes(location.hostname));
     $("directoryLogin").onsubmit = async e => {
       e.preventDefault();
@@ -1022,6 +1112,12 @@
     $("problems").onclick = () => {
       $("status").value = $("status").value === "PROBLEM" ? "" : "PROBLEM";
       $("status").onchange();
+    };
+    $("groupHosts").onclick = () => {
+      perHost = !perHost;
+      $("groupHosts").setAttribute("aria-pressed", String(perHost));
+      $("hostCards").hidden = !perHost;
+      $("serviceTableCard").hidden = perHost;
     };
     $("scope").onchange = $("status").onchange = () => {
       page = 0;
