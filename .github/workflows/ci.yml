@@ -91,6 +91,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Build release server and integration binaries
         run: |
           rustup toolchain install 1.88.0 --profile minimal
@@ -116,6 +117,9 @@ jobs:
           python3 scripts/test-agent-recovery.py
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
+          python3 scripts/endurance.py smoke
+          python3 scripts/test-upgrade.py
+          python3 tests/endurance-evidence.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

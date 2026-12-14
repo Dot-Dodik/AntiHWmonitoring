@@ -52,7 +52,7 @@ def cycle(port, token, number):
                                       for p in (50, 95, 99)})), flush=True)
 
 
-def run(folder):
+def run(folder, exercise=None, prepare=None, starts=1):
     env = dict(PATH=os.environ["PATH"], LC_ALL="C", PGUSER="postgres", PGHOST=LOCAL,
                PGDATABASE="postgres", PGPORT=str(free_port()), PGPASSWORD=secrets.token_hex(24))
     password = folder / "pw"
@@ -69,63 +69,74 @@ def run(folder):
             return sp.check_output(["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", statement],
                                    env=env, text=True).strip()
 
-        port = free_port()
-        admin, agent = secrets.token_hex(24), secrets.token_hex(24)
-        url = f"postgresql://postgres:{env['PGPASSWORD']}@{LOCAL}:{env['PGPORT']}/postgres"
-        with sp.Popen([SERVER], env=dict(DATABASE_URL=url, ADMIN_TOKEN=admin, AGENT_TOKEN=agent,
-                                         BIND_ADDR=f"{LOCAL}:{port}", POLL_ROLE="central"),
-                      stdout=sp.DEVNULL, stderr=sp.DEVNULL) as server:
-            try:
-                for _ in range(150):
-                    if server.poll() is not None:
-                        raise RuntimeError("server exited")
-                    try:
-                        with closing(HTTPConnection(LOCAL, port, timeout=2)) as conn:
-                            conn.request("GET", "/healthz")
-                            if conn.getresponse().status == 200:
-                                break
-                    except OSError:
-                        pass
-                    time.sleep(.1)
-                else:
-                    raise RuntimeError("server startup timeout")
-                cycle(port, agent, 0)
-                # Fixture setup only. Discovery leaves non-core services pending.
-                sql("UPDATE checks SET decision='active' WHERE decision='new'")
-                sql("ANALYZE")
-                for n in (1, 2):
-                    cycle(port, agent, n)
-                    counts = sql("""SELECT count(*), min(total), max(total), sum(points)
-                        FROM (SELECT site, host, count(distinct id) total, count(check_id) points
-                        FROM checks LEFT JOIN samples ON id=check_id
-                        WHERE decision='active' GROUP BY site,host) inventory""")
-                    if counts != f"{HOSTS}|20|20|{HOSTS*(3+20*n)}":
-                        raise RuntimeError(counts)
-                    invalid = sql(f"""SELECT count(*) FROM (
-                        SELECT id FROM checks LEFT JOIN samples ON id=check_id
-                        GROUP BY id HAVING count(check_id) <> {n} +
-                        CASE WHEN service IN ('CPU','Memory','Filesystem /') THEN 1 ELSE 0 END
-                        ) mismatches""")
-                    if invalid != "0":
-                        raise RuntimeError(f"{invalid} inconsistent series")
-                    print("hosts|min|max|samples", counts, flush=True)
-                for path, key, expected in (("dashboard", "matches", HOSTS*20),
-                                            ("reports", "total", HOSTS)):
-                    with closing(HTTPConnection(LOCAL, port, timeout=60)) as conn:
-                        start = time.perf_counter()
-                        conn.request("GET", "/api/" + path, headers={"Authorization": "Bearer " + admin})
-                        res = conn.getresponse()
-                        if res.status != 200 or json.load(res)[key] != expected:
-                            raise RuntimeError(path)
-                        print(path, expected, round(time.perf_counter()-start, 3), "seconds")
-            finally:
-                server.terminate()
-                try:
-                    server.wait(timeout=5)
-                except sp.TimeoutExpired:
-                    server.kill()
+        if prepare:
+            prepare(sql)
+        result = None
+        for _ in range(starts):
+            result = launch(env, sql, exercise)
+        return result
     finally:
         sp.run(ctl + ["-m", "fast", "stop"], env=env, check=True)
+
+
+def launch(env, sql, exercise):
+    port = free_port()
+    admin, agent = secrets.token_hex(24), secrets.token_hex(24)
+    url = f"postgresql://postgres:{env['PGPASSWORD']}@{LOCAL}:{env['PGPORT']}/postgres"
+    with sp.Popen([SERVER], env=dict(DATABASE_URL=url, ADMIN_TOKEN=admin, AGENT_TOKEN=agent,
+                                     BIND_ADDR=f"{LOCAL}:{port}", POLL_ROLE="central"),
+                  stdout=sp.DEVNULL, stderr=sp.DEVNULL) as server:
+        try:
+            for _ in range(150):
+                if server.poll() is not None:
+                    raise RuntimeError("server exited")
+                try:
+                    with closing(HTTPConnection(LOCAL, port, timeout=2)) as conn:
+                        conn.request("GET", "/healthz")
+                        if conn.getresponse().status == 200:
+                            break
+                except OSError:
+                    pass
+                time.sleep(.1)
+            else:
+                raise RuntimeError("server startup timeout")
+            if exercise is not None:
+                return exercise(port, agent, admin, sql, server)
+            cycle(port, agent, 0)
+            # Fixture setup only. Discovery leaves non-core services pending.
+            sql("UPDATE checks SET decision='active' WHERE decision='new'")
+            sql("ANALYZE")
+            for n in (1, 2):
+                cycle(port, agent, n)
+                counts = sql("""SELECT count(*), min(total), max(total), sum(points)
+                    FROM (SELECT site, host, count(distinct id) total, count(check_id) points
+                    FROM checks LEFT JOIN samples ON id=check_id
+                    WHERE decision='active' GROUP BY site,host) inventory""")
+                if counts != f"{HOSTS}|20|20|{HOSTS*(3+20*n)}":
+                    raise RuntimeError(counts)
+                invalid = sql(f"""SELECT count(*) FROM (
+                    SELECT id FROM checks LEFT JOIN samples ON id=check_id
+                    GROUP BY id HAVING count(check_id) <> {n} +
+                    CASE WHEN service IN ('CPU','Memory','Filesystem /') THEN 1 ELSE 0 END
+                    ) mismatches""")
+                if invalid != "0":
+                    raise RuntimeError(f"{invalid} inconsistent series")
+                print("hosts|min|max|samples", counts, flush=True)
+            for path, key, expected in (("dashboard", "matches", HOSTS*20),
+                                        ("reports", "total", HOSTS)):
+                with closing(HTTPConnection(LOCAL, port, timeout=60)) as conn:
+                    start = time.perf_counter()
+                    conn.request("GET", "/api/" + path, headers={"Authorization": "Bearer " + admin})
+                    res = conn.getresponse()
+                    if res.status != 200 or json.load(res)[key] != expected:
+                        raise RuntimeError(path)
+                    print(path, expected, round(time.perf_counter()-start, 3), "seconds")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except sp.TimeoutExpired:
+                server.kill()
 
 
 if __name__ == "__main__":
