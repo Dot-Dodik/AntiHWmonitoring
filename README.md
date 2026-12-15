@@ -9,7 +9,7 @@
 
 Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan satu biner `server` yang menyatukan dashboard operasional, NOC Command Center (`/noc`), serta Historical Excel Exporter (`/export`) beserta agen Linux, Windows, dan Android. Implementasi independen ini berdiri sendiri di atas PostgreSQL 16 tanpa memerlukan container Checkmk terpisah.
 
-Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md), dan untuk gerbang rilis versi `2.1.0`, lihat [RELEASE.md](RELEASE.md).
+Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md), gerbang rilis versi `2.1.0` di [RELEASE.md](RELEASE.md), dan rencana pengembangan jangka panjang (`v3.0` sampai `v10.0`) di [ROADMAP.md](ROADMAP.md).
 
 ## Bahasa pemrograman dan stack teknologi
 
