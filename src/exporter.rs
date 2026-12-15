@@ -317,7 +317,7 @@ pub async fn compare(
         .db()
         .query(
             "SELECT h.site, h.host, c.service, c.unit,
-                    (floor(extract(epoch FROM s.ts)::double precision / $3::double precision)::bigint * $3) AS bucket,
+                    (floor(extract(epoch FROM s.ts)::double precision / $3::bigint::double precision)::bigint * $3::bigint) AS bucket,
                     avg(s.value)::double precision AS avg_val,
                     max(s.value)::double precision AS peak_val,
                     count(*) FILTER (WHERE s.state IN ('CRIT','UNKNOWN'))::bigint AS bad_cnt,
@@ -821,7 +821,7 @@ async fn query_timeseries_bundle(
     let bucket_rows_raw = db
         .query(
             "SELECT h.site, h.host, c.service, c.unit,
-                    (floor(extract(epoch FROM s.ts)::double precision / $3::double precision)::bigint * $3) AS bucket,
+                    (floor(extract(epoch FROM s.ts)::double precision / $3::bigint::double precision)::bigint * $3::bigint) AS bucket,
                     avg(s.value)::double precision AS avg_v,
                     count(*) FILTER (WHERE s.state IN ('CRIT','UNKNOWN'))::bigint AS bad_cnt,
                     count(*)::bigint AS total_cnt
