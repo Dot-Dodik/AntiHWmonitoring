@@ -124,6 +124,21 @@ async function test() {
   $("hostForm").requestSubmit();
   await wait(() => $("hostRows").textContent.includes("archived"));
   console.log("PASS DOM host management and service discovery");
+
+  $("navAllHosts").click();
+  await wait(() => !$("allHostsView").hidden && $("uhRows").children.length > 0);
+  const collectorRow = [...$("uhRows").children].find((tr) => tr.textContent.includes("collector"));
+  assert.ok(collectorRow);
+  collectorRow.click();
+  await wait(() => !$("hostServicesView").hidden && $("hsRows").children.length > 0);
+  $("tabInv").click();
+  await wait(() => !$("hsInvWrap").hidden);
+  $("toggleAside").click();
+  assert.ok($("shellLayout").classList.contains("hide-aside"));
+  $("globalSearch").value = "All Hosts";
+  $("globalSearch").oninput();
+  await wait(() => !$("searchResults").hidden && $("searchResults").textContent.includes("All Hosts"));
+  console.log("PASS DOM Checkmk Ultimate All Hosts, Host Services, Inventory, Tactical Aside, Global Search");
   dom.window.close();
 }
 test().catch((e) => {

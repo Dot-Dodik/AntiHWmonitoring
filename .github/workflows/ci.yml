@@ -32,7 +32,7 @@ jobs:
           cargo +1.88.0 fmt --check
           cargo +1.88.0 clippy --locked --all-targets -- -D warnings
           cargo +1.88.0 test --locked
-          python3 scripts/release-check.py 2.1.0
+          python3 scripts/release-check.py 3.0.0
 
       - name: Configure Compose
         id: configure
@@ -102,7 +102,7 @@ jobs:
       - name: Prepare Net-SNMP tools without installing a system daemon
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends snmp libpci3 libwrap0
+          sudo apt-get install -y --no-install-recommends snmp libpci3 libwrap0 rpm
           cd "$RUNNER_TEMP"
           apt-get download snmpd
           dpkg-deb -x snmpd_*.deb snmp-lab
@@ -119,6 +119,7 @@ jobs:
           python3 scripts/test-agent-recovery.py
           sh scripts/test-workers.sh
           python3 scripts/benchmark.py
+          python3 scripts/simulate-production.py --self-test
           python3 scripts/endurance.py smoke
           python3 scripts/test-upgrade.py
           python3 tests/endurance-evidence.py

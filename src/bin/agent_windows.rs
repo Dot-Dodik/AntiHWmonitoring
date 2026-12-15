@@ -130,6 +130,29 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
             }),
         });
     }
+    if env::var("AGENT_INVENTORY").as_deref() != Ok("0") {
+        let mut mem = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: dwLength initialized to size_of::<MEMORYSTATUSEX>().
+        let mem_mb = if unsafe { GlobalMemoryStatusEx(&mut mem) } != 0 {
+            mem.ullTotalPhys / (1024 * 1024)
+        } else {
+            0
+        };
+        s.inventory = Some(serde_json::json!({
+            "hardware": {
+                "arch": std::env::consts::ARCH,
+                "memory_total_mb": mem_mb
+            },
+            "software": {
+                "os": "Windows",
+                "agent_version": env!("CARGO_PKG_VERSION"),
+                "protocol": 2
+            }
+        }));
+    }
     Ok(())
 }
 #[test]

@@ -11,13 +11,53 @@ from benchmark import run, LOCAL
 BASELINES = (
     ("v1.0.0", "9a8b276c60d2448a520697a2e4bcf55540e15d9af4468f3d7aa89c029af68598", 9),
     ("v1.8.0", "a80d0e0e020cef0aae1be8d44215cf51072ddfd5504f87fae3055444020a4228", 13),
+    ("v2.1.0", "d18d001c774c9e48340b0a5f287555d16241d8b6e6f88ce8a6df566d38b63ca4", 15),
 )
 
 
 def seed(sql, commit, revision):
     schema = sp.check_output(["git", "show", commit + ":src/schema.sql"], text=True)
+    extra = ""
+    if revision >= 15:
+        extra = """
+        INSERT INTO rustmon_migrations VALUES (13),(14),(15) ON CONFLICT DO NOTHING;
+        CREATE INDEX IF NOT EXISTS checks_active_scope ON checks(site, state, host, service) WHERE decision='active';
+        CREATE TABLE IF NOT EXISTS noc_settings (
+            singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+            config jsonb NOT NULL DEFAULT '{}'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO noc_settings(singleton, config) VALUES (true, '{}'::jsonb) ON CONFLICT DO NOTHING;
+        CREATE TABLE IF NOT EXISTS noc_contacts (
+            host_name text PRIMARY KEY,
+            device_type text NOT NULL DEFAULT '',
+            profile jsonb NOT NULL DEFAULT '{}'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO noc_contacts(host_name, device_type, profile)
+        VALUES ('legacy', 'INFRA', '{"pic":{"name":"Legacy PIC"}}'::jsonb);
+        CREATE TABLE IF NOT EXISTS noc_alert_state (
+            incident_key text PRIMARY KEY,
+            main_sent_at timestamptz,
+            supervisor_sent_at timestamptz
+        );
+        CREATE TABLE IF NOT EXISTS noc_schedule_fired (
+            slot_key text PRIMARY KEY,
+            fired_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS noc_logs (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            ts timestamptz NOT NULL DEFAULT now(),
+            channel text NOT NULL,
+            role text NOT NULL,
+            host_name text NOT NULL,
+            recipient text NOT NULL,
+            status text NOT NULL,
+            error text
+        );
+        """
     sql("BEGIN; CREATE TABLE rustmon_migrations(revision integer PRIMARY KEY);"
-        f"INSERT INTO rustmon_migrations VALUES ({revision});" + schema + """
+        f"INSERT INTO rustmon_migrations VALUES ({revision}) ON CONFLICT DO NOTHING;" + schema + extra + """
         INSERT INTO monitored_hosts(site,host,alias) VALUES ('lab','legacy','Before upgrade');
         INSERT INTO checks(site,host,service,value,state,ack,rule_warn,rule_crit,rule_unit)
         VALUES ('lab','legacy','CPU',95,'CRIT','investigating',70,90,'%');
@@ -47,6 +87,10 @@ def verify(port, token, admin, sql, server, revision):
     expected = "2" if revision == 9 else "1"
     if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (9,13)") != expected:
         raise RuntimeError("missing migrations")
+    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision=16") != "1":
+        raise RuntimeError("missing migration 16")
+    if revision >= 15 and sql("SELECT device_type FROM noc_contacts WHERE host_name='legacy'") != "INFRA":
+        raise RuntimeError("NOC contact changed")
     if sql("SELECT count(*) FROM webhook_queue") != "0":
         raise RuntimeError("unexpected notification")
     if len(item["history"]) == 1:
@@ -57,7 +101,7 @@ def verify(port, token, admin, sql, server, revision):
         raise RuntimeError("legacy ingestion")
     if sql("SELECT count(*) FROM monitored_hosts WHERE site='lab'") != "2":
         raise RuntimeError("mobile ingestion")
-    print("PASS legacy data, ACK, rule, alias and v1/v2 ingestion")
+    print("PASS legacy data, ACK, rule, alias, rev 16 migration, and v1/v2 ingestion")
 
 
 if __name__ == "__main__":

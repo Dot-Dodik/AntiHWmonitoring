@@ -8,20 +8,23 @@ on:
       tag:
         description: Release tag matching Cargo.toml version
         required: true
-        default: v2.1.0
+        default: v3.0.0
 
 permissions:
   contents: read
 
 jobs:
   linux:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm
+          rustup toolchain install 1.88.0 --profile minimal
       - run: |
           cargo +1.88.0 test --locked --lib --bin agent
           cargo +1.88.0 build --release --locked --no-default-features --features agent --bin agent
@@ -53,7 +56,28 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - run: python scripts/package-agent.py windows
+      - name: Ensure WiX v3 toolset
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($wixBin) {
+              $wixBin.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } else {
+              $wixDir = Join-Path $env:RUNNER_TEMP "wix"
+              New-Item -ItemType Directory -Force -Path $wixDir | Out-Null
+              Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile "$env:RUNNER_TEMP\wix314.zip"
+              Expand-Archive -Path "$env:RUNNER_TEMP\wix314.zip" -DestinationPath $wixDir -Force
+              $wixDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+      - shell: pwsh
+        run: |
+          python scripts/package-agent.py windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+          if (-not (Get-ChildItem target/packages/hwmonitoring-agent-*-windows-x64.msi)) {
+            throw 'Expected .msi installer was not produced'
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-windows
@@ -91,10 +115,22 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - name: Build release APK package
+      - name: Build release APK packages (unsigned and signed)
         run: |
           gradle --no-daemon assembleRelease
           python3 ../scripts/package-agent.py android
+          CARGO_VER=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('../Cargo.toml').read_text())['package']['version'])")
+          KEYSTORE="$RUNNER_TEMP/release-apk.jks"
+          keytool -genkeypair -keystore "$KEYSTORE" -storepass androidrel -keypass androidrel -alias hwmon -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=AntiHWmonitoring, OU=Agent, O=AntiHWmonitoring, L=Jakarta, ST=JK, C=ID"
+          BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BT_DIR/zipalign" -p -f 4 "../target/packages/hwmonitoring-agent-${CARGO_VER}-android-arm64-unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          OUT_APK="../target/packages/hwmonitoring-agent-${CARGO_VER}-android-arm64.apk"
+          "$BT_DIR/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:androidrel --ks-key-alias hwmon --key-pass pass:androidrel --out "$OUT_APK" "$RUNNER_TEMP/aligned.apk"
+          "$BT_DIR/apksigner" verify --print-certs "$OUT_APK"
+          (cd ../target/packages && sha256sum "hwmonitoring-agent-${CARGO_VER}-android-arm64.apk" > "hwmonitoring-agent-${CARGO_VER}-android-arm64.apk.sha256")
+      - name: Cleanup temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-apk.jks" "$RUNNER_TEMP/aligned.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-android
@@ -140,7 +176,7 @@ jobs:
             cat *.sha256 | sort > SHA256SUMS.txt
           )
           cat > "$RUNNER_TEMP/notes.md" <<EOF
-          Paket rilis agen untuk Linux amd64 (.deb), Windows x64 (.zip), dan Android ARM64 (.apk tanpa tanda tangan).
+          Paket rilis agen untuk Linux amd64 (.deb dan .rpm lengkap systemd postinst), Windows x64 (.msi installer + Windows Service + wizard GUI & static CRT, serta .zip portabel), dan Android ARM64 (.apk siap pasang).
 
           Verifikasi integritas berkas sebelum pemasangan dengan mencocokkan nilai pada SHA256SUMS.txt. Rincian perubahan tersedia di [CHANGELOG.md](CHANGELOG.md).
 

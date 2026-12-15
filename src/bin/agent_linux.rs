@@ -187,6 +187,31 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
         m.value = value;
         s.metrics.push(m);
     }
+    if env::var("AGENT_INVENTORY").as_deref() != Ok("0") {
+        let os_name = fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+                    .map(|v| v.trim_matches('"').to_string())
+            })
+            .unwrap_or_else(|| "Linux".into());
+        let cpu_cores = fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .map(|t| t.lines().filter(|l| l.starts_with("processor")).count())
+            .unwrap_or(0);
+        s.inventory = Some(serde_json::json!({
+            "hardware": {
+                "arch": std::env::consts::ARCH,
+                "logical_cpus": cpu_cores
+            },
+            "software": {
+                "os": os_name,
+                "agent_version": env!("CARGO_PKG_VERSION"),
+                "protocol": 2
+            }
+        }));
+    }
     Ok(())
 }
 pub(super) fn collect() -> Result<Report> {

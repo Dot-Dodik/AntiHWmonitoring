@@ -4,9 +4,11 @@ use rustmon::{
     secret, Report,
 };
 use std::{
-    env,
+    env, fs,
     io::{Read, Write},
     net::TcpStream,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
@@ -17,9 +19,110 @@ mod platform;
 #[cfg(windows)]
 #[path = "agent_windows.rs"]
 mod platform;
+#[cfg(windows)]
+mod win_service;
 use platform::collect;
 mod buffer;
 mod plugins;
+
+pub(crate) static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub(crate) fn log_service_warn(msg: &str) {
+    rustmon::log_event("WARN", "service", msg);
+}
+
+fn sanitize_host_id(raw: &str) -> String {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(100)
+        .collect();
+    if clean.is_empty() {
+        "host".into()
+    } else {
+        clean
+    }
+}
+
+fn default_env_file_path() -> PathBuf {
+    let args: Vec<String> = env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--config") {
+        if let Some(p) = args.get(pos + 1) {
+            return PathBuf::from(p);
+        }
+    }
+    if let Ok(p) = env::var("AGENT_CONFIG") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    #[cfg(windows)]
+    {
+        win_service::default_env_path()
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/etc/hwmonitoring/agent.env")
+    }
+}
+
+pub(crate) fn load_env_file() {
+    let path = default_env_file_path();
+    if let Ok(text) = fs::read_to_string(&path) {
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                let key = k.trim();
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                    continue;
+                }
+                let val = v.trim();
+                let clean = val
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                    .unwrap_or(val);
+                if env::var_os(key).is_none_or(|cur| cur.is_empty()) && !clean.is_empty() {
+                    env::set_var(key, clean);
+                }
+            }
+        }
+    }
+    if env::var_os("SITE").is_none_or(|v| v.is_empty()) {
+        env::set_var("SITE", "default");
+    }
+    if env::var_os("MONITOR_HOST").is_none_or(|v| v.is_empty()) {
+        let detected = env::var("COMPUTERNAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| fs::read_to_string("/etc/hostname").ok())
+            .or_else(|| env::var("HOSTNAME").ok())
+            .unwrap_or_else(|| "host".into());
+        env::set_var("MONITOR_HOST", sanitize_host_id(&detected));
+    }
+    if env::var_os("BUFFER_DIR").is_none_or(|v| v.is_empty()) {
+        #[cfg(windows)]
+        let state_dir = env::var("ProgramData")
+            .map(|p| PathBuf::from(p).join("AntiHWmonitoring\\buffer"))
+            .unwrap_or_else(|_| PathBuf::from("C:\\ProgramData\\AntiHWmonitoring\\buffer"));
+        #[cfg(not(windows))]
+        let state_dir = PathBuf::from("/var/lib/hwmonitoring");
+        if Path::new(&state_dir).is_dir() {
+            env::set_var("BUFFER_DIR", state_dir);
+        }
+    }
+}
 
 fn encode(r: Report) -> Result<serde_json::Value> {
     if !r.valid() {
@@ -111,7 +214,8 @@ async fn serve_pull() -> Result<()> {
     axum::serve(tokio::net::TcpListener::bind(addr).await?, router).await?;
     Ok(())
 }
-fn main() -> Result<()> {
+
+pub(crate) fn run_agent_loop() -> Result<()> {
     plugins::init()?;
     platform::validate()?;
     if env::args().any(|arg| arg == "--print-report") {
@@ -144,6 +248,9 @@ fn main() -> Result<()> {
     let buffer = buffer::Buffer::load()?;
     if mode == "hybrid" {
         thread::spawn(move || loop {
+            if STOP_REQUESTED.load(Ordering::Relaxed) {
+                break;
+            }
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 push_loop(addr.clone(), key.clone(), interval, buffer.clone())
             }));
@@ -158,13 +265,35 @@ fn main() -> Result<()> {
     }
     push_loop(addr, key, interval, buffer)
 }
+
+fn main() -> Result<()> {
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = env::args().collect();
+        match args.get(1).map(String::as_str) {
+            Some("configure") => return win_service::configure_from_args(&args[2..]),
+            Some("service") => return win_service::run_service(),
+            Some("setup-gui") => return win_service::run_setup_gui(),
+            None if env::var_os("SERVER_ADDR").is_none_or(|v| v.is_empty())
+                && env::var_os("AGENT_MODE").is_none_or(|v| v.is_empty())
+                && !win_service::default_env_path().is_file() =>
+            {
+                return win_service::run_setup_gui();
+            }
+            _ => {}
+        }
+    }
+    load_env_file();
+    run_agent_loop()
+}
+
 fn push_loop(
     addr: String,
     key: String,
     interval: u64,
     buffer: Option<buffer::Buffer>,
 ) -> Result<()> {
-    loop {
+    while !STOP_REQUESTED.load(Ordering::Relaxed) {
         let res = (|| -> Result<()> {
             let body = serde_json::to_string(&encode(collect()?)?)?;
             let Some(q) = &buffer else {
@@ -185,6 +314,12 @@ fn push_loop(
         if let Err(e) = res {
             rustmon::log_event("WARN", "collector", &format!("{e}"));
         }
-        thread::sleep(Duration::from_secs(interval - 1))
+        for _ in 0..interval.saturating_sub(1) {
+            if STOP_REQUESTED.load(Ordering::Relaxed) {
+                break;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
     }
+    Ok(())
 }

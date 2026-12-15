@@ -1,0 +1,1122 @@
+//! Checkmk Ultimate-inspired navigation, server-side host/service tables,
+//! HW/SW inventory tree, multi-range series, idempotent bulk actions, downtimes,
+//! saved views, and bounded summary caching.
+
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+struct CachedSummary {
+    computed_at: Instant,
+    value: Value,
+}
+
+pub struct EngineState {
+    ingested_reports: AtomicU64,
+    replayed_reports: AtomicU64,
+    cache_hits: AtomicU64,
+    summary_cache: Mutex<Option<CachedSummary>>,
+}
+
+impl EngineState {
+    pub fn new() -> Self {
+        Self {
+            ingested_reports: AtomicU64::new(0),
+            replayed_reports: AtomicU64::new(0),
+            cache_hits: AtomicU64::new(0),
+            summary_cache: Mutex::new(None),
+        }
+    }
+
+    pub fn record_ingest(&self, replay: bool) {
+        if replay {
+            self.replayed_reports.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.ingested_reports.fetch_add(1, Ordering::Relaxed);
+        }
+        self.invalidate_cache();
+    }
+
+    pub fn invalidate_cache(&self) {
+        if let Ok(mut guard) = self.summary_cache.lock() {
+            *guard = None;
+        }
+    }
+}
+
+fn host_state_label(code: i16) -> &'static str {
+    match code {
+        0 => "UP",
+        1 => "DOWN",
+        2 => "UNREACHABLE",
+        _ => "DOWN",
+    }
+}
+
+async fn get_summary(a: &App) -> Result<Value> {
+    if let Ok(guard) = a.ultimate.summary_cache.lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.computed_at.elapsed() < Duration::from_secs(2) {
+                a.ultimate.cache_hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(entry.value.clone());
+            }
+        }
+    }
+    let row = a
+        .db()
+        .query_one(
+            "SELECT jsonb_build_object(
+               'hosts_total', (SELECT count(*) FROM monitored_hosts WHERE status='enabled'),
+               'up', (SELECT count(*) FROM monitored_hosts WHERE status='enabled' AND host_state=0),
+               'down', (SELECT count(*) FROM monitored_hosts WHERE status='enabled' AND host_state=1),
+               'unreachable', (SELECT count(*) FROM monitored_hosts WHERE status='enabled' AND host_state=2),
+               'services_total', (SELECT count(*) FROM checks c JOIN monitored_hosts h USING(site,host) WHERE h.status='enabled' AND c.decision='active'),
+               'ok', (SELECT count(*) FROM checks c JOIN monitored_hosts h USING(site,host) WHERE h.status='enabled' AND c.decision='active' AND c.state='OK'),
+               'warn', (SELECT count(*) FROM checks c JOIN monitored_hosts h USING(site,host) WHERE h.status='enabled' AND c.decision='active' AND c.state='WARN'),
+               'crit', (SELECT count(*) FROM checks c JOIN monitored_hosts h USING(site,host) WHERE h.status='enabled' AND c.decision='active' AND c.state='CRIT'),
+               'unknown', (SELECT count(*) FROM checks c JOIN monitored_hosts h USING(site,host) WHERE h.status='enabled' AND c.decision='active' AND c.state='UNKNOWN'),
+               'active_downtimes', (SELECT count(*) FROM downtimes WHERE now() BETWEEN starts_at AND ends_at)
+             )",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    let val: Value = row.get(0);
+    if let Ok(mut guard) = a.ultimate.summary_cache.lock() {
+        *guard = Some(CachedSummary {
+            computed_at: Instant::now(),
+            value: val.clone(),
+        });
+    }
+    Ok(val)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct HostsQuery {
+    site: String,
+    host_state: String,
+    q: String,
+    sort: String,
+    page: u32,
+    limit: u32,
+}
+
+pub async fn hosts(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Query(f): Query<HostsQuery>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let limit = i64::from(if f.limit == 0 {
+        50
+    } else {
+        f.limit.clamp(10, 200)
+    });
+    let offset = i64::from(f.page).saturating_mul(limit);
+    let sort_key = match f.sort.as_str() {
+        "host" => "host",
+        "age" => "age",
+        "services" => "services",
+        _ => "severity",
+    };
+    let state_filter: i16 = match f.host_state.as_str() {
+        "UP" => 0,
+        "DOWN" => 1,
+        "UNREACHABLE" => 2,
+        "PROBLEM" => -2,
+        _ => -1,
+    };
+    let summary = get_summary(&a).await?;
+    let row = a
+        .db()
+        .query_one(
+            "WITH base AS (
+               SELECT h.id, h.site, h.host, h.alias, h.mode, h.status, h.parent_host,
+                      h.host_state, h.last_seen, h.hw_sw_inventory, h.inventory_updated_at,
+                      coalesce(floor(extract(epoch from now() - h.last_seen))::bigint, -1) AS age_s,
+                      EXISTS (
+                        SELECT 1 FROM downtimes d
+                        WHERE d.site = h.site AND d.host = h.host AND d.service = ''
+                          AND now() BETWEEN d.starts_at AND d.ends_at
+                      ) AS in_downtime,
+                      coalesce(cnt.total, 0) AS services_total,
+                      coalesce(cnt.ok_n, 0) AS ok_n,
+                      coalesce(cnt.warn_n, 0) AS warn_n,
+                      coalesce(cnt.crit_n, 0) AS crit_n,
+                      coalesce(cnt.unknown_n, 0) AS unknown_n,
+                      coalesce(cnt.acked_n, 0) AS acked_n
+               FROM monitored_hosts h
+               LEFT JOIN LATERAL (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (WHERE state = 'OK') AS ok_n,
+                        count(*) FILTER (WHERE state = 'WARN') AS warn_n,
+                        count(*) FILTER (WHERE state = 'CRIT') AS crit_n,
+                        count(*) FILTER (WHERE state = 'UNKNOWN') AS unknown_n,
+                        count(*) FILTER (WHERE ack <> '') AS acked_n
+                 FROM checks c
+                 WHERE c.site = h.site AND c.host = h.host AND c.decision = 'active'
+               ) cnt ON true
+               WHERE h.status = 'enabled'
+                 AND ($1 = '' OR h.site = $1)
+                 AND ($2 = -1 OR ($2 = -2 AND (h.host_state > 0 OR coalesce(cnt.crit_n,0) > 0 OR coalesce(cnt.warn_n,0) > 0)) OR h.host_state = $2)
+                 AND ($3 = '' OR strpos(lower(h.host || ' ' || h.alias || ' ' || h.site), lower($3)) > 0)
+             ),
+             total_matches AS (SELECT count(*)::bigint AS n FROM base),
+             ordered AS (
+               SELECT * FROM base
+               ORDER BY
+                 CASE WHEN $4 = 'severity' THEN (CASE host_state WHEN 1 THEN 0 WHEN 2 THEN 1 ELSE 2 END) END ASC,
+                 CASE WHEN $4 = 'severity' THEN crit_n END DESC,
+                 CASE WHEN $4 = 'severity' THEN warn_n END DESC,
+                 CASE WHEN $4 = 'age' THEN age_s END DESC,
+                 CASE WHEN $4 = 'services' THEN services_total END DESC,
+                 site ASC, host ASC
+               LIMIT $5 OFFSET $6
+             )
+             SELECT (SELECT n FROM total_matches),
+                    coalesce(jsonb_agg(jsonb_build_object(
+                      'id', id,
+                      'site', site,
+                      'host', host,
+                      'alias', alias,
+                      'mode', mode,
+                      'status', status,
+                      'parent_host', parent_host,
+                      'host_state', host_state,
+                      'host_state_label', CASE host_state WHEN 0 THEN 'UP' WHEN 1 THEN 'DOWN' ELSE 'UNREACHABLE' END,
+                      'age_s', age_s,
+                      'last_seen', last_seen,
+                      'in_downtime', in_downtime,
+                      'has_inventory', hw_sw_inventory <> '{}'::jsonb,
+                      'inventory_stale', inventory_updated_at IS NULL OR inventory_updated_at < now() - interval '600 seconds',
+                      'services_total', services_total,
+                      'ok', ok_n,
+                      'warn', warn_n,
+                      'crit', crit_n,
+                      'unknown', unknown_n,
+                      'acked', acked_n
+                    )), '[]'::jsonb),
+                    (SELECT coalesce(jsonb_agg(DISTINCT site ORDER BY site), '[]'::jsonb) FROM monitored_hosts WHERE status='enabled')
+             FROM ordered",
+            &[&f.site, &state_filter, &f.q, &sort_key, &limit, &offset],
+        )
+        .await
+        .map_err(db_err)?;
+
+    let matches: i64 = row.get(0);
+    let rows: Value = row.get(1);
+    let sites: Value = row.get(2);
+    Ok(Json(serde_json::json!({
+        "summary": summary,
+        "sites": sites,
+        "matches": matches,
+        "page": f.page,
+        "limit": limit,
+        "rows": rows
+    })))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct HostServicesQuery {
+    state: String,
+    q: String,
+}
+
+pub async fn host_services(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Query(f): Query<HostServicesQuery>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_opt(
+            "SELECT h.id, h.site, h.host, h.alias, h.mode, h.status, h.parent_host,
+                    h.host_state, h.last_seen, h.hw_sw_inventory, h.inventory_updated_at,
+                    coalesce(floor(extract(epoch from now() - h.last_seen))::bigint, -1) AS age_s,
+                    EXISTS (
+                      SELECT 1 FROM downtimes d
+                      WHERE d.site = h.site AND d.host = h.host AND d.service = ''
+                        AND now() BETWEEN d.starts_at AND d.ends_at
+                    ) AS in_downtime
+             FROM monitored_hosts h WHERE h.id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+
+    let site: String = row.get(1);
+    let host: String = row.get(2);
+    let host_state: i16 = row.get(7);
+    let last_seen: Option<Value> = row.get::<_, Option<std::time::SystemTime>>(8).map(|t| {
+        let secs = t
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        Value::String(rustmon::format_utc_rfc3339(secs))
+    });
+    let inv_tree: Value = row.get(9);
+    let inv_updated: Option<String> = row.get::<_, Option<std::time::SystemTime>>(10).map(|t| {
+        let secs = t
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        rustmon::format_utc_rfc3339(secs)
+    });
+    let inv_stale = row
+        .get::<_, Option<std::time::SystemTime>>(10)
+        .is_none_or(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 600));
+
+    let svc_row = a
+        .db()
+        .query_one(
+            "WITH all_svcs AS (
+               SELECT c.id, c.service, c.state, c.state_code, c.state_type, c.attempt, c.max_attempts,
+                      c.value, c.unit, c.seen, c.changed, c.ack, c.ack_actor, c.ack_expires_at,
+                      c.rule_warn, c.rule_crit, c.rule_unit, c.rule_revision, c.decision,
+                      coalesce(floor(extract(epoch from now() - c.seen))::bigint, -1) AS age_s,
+                      EXISTS (
+                        SELECT 1 FROM downtimes d
+                        WHERE d.site = c.site AND d.host = c.host
+                          AND (d.service = '' OR d.service = c.service)
+                          AND now() BETWEEN d.starts_at AND d.ends_at
+                      ) AS in_downtime
+               FROM checks c
+               WHERE c.site = $1 AND c.host = $2 AND c.decision = 'active'
+             ),
+             filtered AS (
+               SELECT * FROM all_svcs
+               WHERE ($3 = '' OR state = $3 OR ($3 = 'PROBLEM' AND state <> 'OK') OR ($3 = 'ACK' AND ack <> ''))
+                 AND ($4 = '' OR strpos(lower(service), lower($4)) > 0)
+               ORDER BY CASE state WHEN 'CRIT' THEN 0 WHEN 'WARN' THEN 1 WHEN 'UNKNOWN' THEN 2 ELSE 3 END, service
+             )
+             SELECT jsonb_build_object(
+                      'total', (SELECT count(*) FROM all_svcs),
+                      'ok', (SELECT count(*) FROM all_svcs WHERE state='OK'),
+                      'warn', (SELECT count(*) FROM all_svcs WHERE state='WARN'),
+                      'crit', (SELECT count(*) FROM all_svcs WHERE state='CRIT'),
+                      'unknown', (SELECT count(*) FROM all_svcs WHERE state='UNKNOWN'),
+                      'acked', (SELECT count(*) FROM all_svcs WHERE ack <> '')
+                    ),
+                    coalesce((SELECT jsonb_agg(filtered) FROM filtered), '[]'::jsonb),
+                    coalesce((SELECT jsonb_agg(d ORDER BY d.ends_at ASC)
+                              FROM downtimes d
+                              WHERE d.site = $1 AND d.host = $2 AND d.ends_at >= now()), '[]'::jsonb)",
+            &[&site, &host, &f.state, &f.q],
+        )
+        .await
+        .map_err(db_err)?;
+
+    Ok(Json(serde_json::json!({
+        "host": {
+            "id": id,
+            "site": site,
+            "host": host,
+            "alias": row.get::<_, String>(3),
+            "mode": row.get::<_, String>(4),
+            "status": row.get::<_, String>(5),
+            "parent_host": row.get::<_, String>(6),
+            "host_state": host_state,
+            "host_state_label": host_state_label(host_state),
+            "age_s": row.get::<_, i64>(11),
+            "last_seen": last_seen,
+            "in_downtime": row.get::<_, bool>(12)
+        },
+        "summary": svc_row.get::<_, Value>(0),
+        "services": svc_row.get::<_, Value>(1),
+        "downtimes": svc_row.get::<_, Value>(2),
+        "inventory": {
+            "tree": inv_tree,
+            "updated_at": inv_updated,
+            "stale": inv_stale
+        }
+    })))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct SeriesQuery {
+    range: String,
+}
+
+fn range_spec(range: &str) -> (&'static str, i64, bool) {
+    match range {
+        "1h" => ("1h", 3600, false),
+        "6h" => ("6h", 21_600, false),
+        "24h" => ("24h", 86_400, false),
+        "7d" => ("7d", 7 * 86_400, true),
+        "30d" => ("30d", 30 * 86_400, true),
+        "90d" => ("90d", 90 * 86_400, true),
+        "365d" => ("365d", 365 * 86_400, true),
+        _ => ("24h", 86_400, false),
+    }
+}
+
+pub async fn check_series(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Query(q): Query<SeriesQuery>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let (label, span_s, use_hourly) = range_spec(&q.range);
+    let check = a
+        .db()
+        .query_opt(
+            "SELECT site, host, service, unit, state, state_type, attempt, max_attempts FROM checks WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let unit: String = check.get(3);
+
+    let bucket_s: i64 = (span_s / 200).max(1);
+    let rows = if use_hourly {
+        a.db()
+            .query(
+                "WITH rollup AS (
+                   SELECT extract(epoch from bucket)::bigint AS ts, avg_val AS v, min_val AS lo, max_val AS hi
+                   FROM samples_hourly
+                   WHERE check_id = $1 AND bucket >= now() - make_interval(secs => $2::double precision)
+                 ), live_hour AS (
+                   SELECT extract(epoch from date_trunc('hour', ts))::bigint AS ts,
+                          avg(value) AS v, min(value) AS lo, max(value) AS hi
+                   FROM samples
+                   WHERE check_id = $1 AND unit = $3 AND ts >= date_trunc('hour', now())
+                   GROUP BY date_trunc('hour', ts)
+                 )
+                 SELECT ts, v, lo, hi FROM (
+                   SELECT * FROM rollup
+                   UNION ALL
+                   SELECT l.* FROM live_hour l WHERE NOT EXISTS (SELECT 1 FROM rollup r WHERE r.ts = l.ts)
+                 ) merged ORDER BY ts ASC",
+                &[&id, &(span_s as f64), &unit],
+            )
+            .await
+            .map_err(db_err)?
+    } else {
+        a.db()
+            .query(
+                "SELECT ((extract(epoch from ts)::bigint / $3::bigint) * $3::bigint) AS bts,
+                        avg(value) AS v, min(value) AS lo, max(value) AS hi
+                 FROM samples
+                 WHERE check_id = $1 AND unit = $4
+                   AND ts >= now() - make_interval(secs => $2::double precision)
+                 GROUP BY bts
+                 ORDER BY bts ASC",
+                &[&id, &(span_s as f64), &bucket_s, &unit],
+            )
+            .await
+            .map_err(db_err)?
+    };
+
+    let mut points = Vec::with_capacity(rows.len());
+    let mut sum = 0.0f64;
+    let mut g_min = f64::INFINITY;
+    let mut g_max = f64::NEG_INFINITY;
+    for r in rows {
+        let ts: i64 = r.get(0);
+        let v: f64 = r.get(1);
+        let lo: f64 = r.get(2);
+        let hi: f64 = r.get(3);
+        sum += v;
+        g_min = g_min.min(lo);
+        g_max = g_max.max(hi);
+        points.push(serde_json::json!({
+            "ts": ts,
+            "value": (v * 1000.0).round() / 1000.0,
+            "min": (lo * 1000.0).round() / 1000.0,
+            "max": (hi * 1000.0).round() / 1000.0
+        }));
+    }
+    let count = points.len();
+    let avg = if count == 0 {
+        None
+    } else {
+        Some(((sum / count as f64) * 1000.0).round() / 1000.0)
+    };
+    Ok(Json(serde_json::json!({
+        "id": id,
+        "site": check.get::<_, String>(0),
+        "host": check.get::<_, String>(1),
+        "service": check.get::<_, String>(2),
+        "unit": unit,
+        "state": check.get::<_, String>(4),
+        "state_type": check.get::<_, String>(5),
+        "attempt": check.get::<_, i32>(6),
+        "max_attempts": check.get::<_, i32>(7),
+        "range": label,
+        "points": points,
+        "stats": {
+            "count": count,
+            "min": (count > 0).then(|| (g_min * 1000.0).round() / 1000.0),
+            "avg": avg,
+            "max": (count > 0).then(|| (g_max * 1000.0).round() / 1000.0)
+        }
+    })))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct SearchQuery {
+    q: String,
+}
+
+pub async fn search(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Query(f): Query<SearchQuery>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let needle = f.q.trim().to_ascii_lowercase();
+    let nav_items = [
+        ("Monitor: Main Dashboard", "view", "dashboard", Role::Viewer),
+        ("Monitor: All Hosts", "view", "all-hosts", Role::Viewer),
+        (
+            "Monitor: Service Problems",
+            "view",
+            "problems",
+            Role::Viewer,
+        ),
+        ("Monitor: Downtimes", "view", "downtimes", Role::Viewer),
+        ("Monitor: NOC Command Center", "link", "/noc", Role::Viewer),
+        (
+            "Monitor: Excel Exporter (.xlsx)",
+            "link",
+            "/export",
+            Role::Viewer,
+        ),
+        (
+            "Setup: Host Discovery & Bakery",
+            "view",
+            "setup-hosts",
+            Role::Viewer,
+        ),
+        (
+            "Setup: Agent Packages (.msi/.deb/.rpm/.apk)",
+            "view",
+            "agents",
+            Role::Viewer,
+        ),
+        ("Setup: Poll Workers", "view", "workers", Role::Viewer),
+        ("Setup: Access Audit", "view", "audit", Role::Admin),
+    ];
+    let navigation: Vec<Value> = nav_items
+        .iter()
+        .filter(|(label, _, _, min_role)| {
+            user.role >= *min_role && (needle.is_empty() || label.to_ascii_lowercase().contains(&needle))
+        })
+        .map(|(label, kind, target, _)| {
+            serde_json::json!({"label": label, "kind": kind, "target": target})
+        })
+        .collect();
+
+    let (hosts, services) = if needle.is_empty() {
+        (Value::Array(Vec::new()), Value::Array(Vec::new()))
+    } else {
+        let h_rows = a
+            .db()
+            .query(
+                "SELECT id, site, host, alias, host_state
+                 FROM monitored_hosts
+                 WHERE status = 'enabled'
+                   AND strpos(lower(host || ' ' || alias || ' ' || site), $1) > 0
+                 ORDER BY host_state DESC, site, host LIMIT 12",
+                &[&needle],
+            )
+            .await
+            .map_err(db_err)?;
+        let s_rows = a
+            .db()
+            .query(
+                "SELECT c.id, c.site, c.host, c.service, c.state, c.state_type
+                 FROM checks c
+                 JOIN monitored_hosts h USING(site, host)
+                 WHERE h.status = 'enabled' AND c.decision = 'active'
+                   AND strpos(lower(c.host || ' ' || c.service), $1) > 0
+                 ORDER BY c.state_code DESC, c.host, c.service LIMIT 12",
+                &[&needle],
+            )
+            .await
+            .map_err(db_err)?;
+        let h_json: Vec<Value> = h_rows
+            .into_iter()
+            .map(|r| {
+                let st: i16 = r.get(4);
+                serde_json::json!({
+                    "id": r.get::<_, i64>(0),
+                    "site": r.get::<_, String>(1),
+                    "host": r.get::<_, String>(2),
+                    "alias": r.get::<_, String>(3),
+                    "host_state_label": host_state_label(st)
+                })
+            })
+            .collect();
+        let s_json: Vec<Value> = s_rows
+            .into_iter()
+            .map(|r| {
+                serde_json::json!({
+                    "id": r.get::<_, i64>(0),
+                    "site": r.get::<_, String>(1),
+                    "host": r.get::<_, String>(2),
+                    "service": r.get::<_, String>(3),
+                    "state": r.get::<_, String>(4),
+                    "state_type": r.get::<_, String>(5)
+                })
+            })
+            .collect();
+        (Value::Array(h_json), Value::Array(s_json))
+    };
+
+    Ok(Json(serde_json::json!({
+        "navigation": navigation,
+        "hosts": hosts,
+        "services": services
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkRequest {
+    action: String,
+    #[serde(default)]
+    host_ids: Vec<i64>,
+    #[serde(default)]
+    check_ids: Vec<i64>,
+    #[serde(default)]
+    site: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    duration_minutes: Option<i64>,
+    #[serde(default)]
+    expires_minutes: Option<i64>,
+    #[serde(default)]
+    max_attempts: Option<i32>,
+    #[serde(default)]
+    idempotency_key: String,
+}
+
+fn valid_idempotency_key(k: &str) -> bool {
+    (8..=128).contains(&k.len())
+        && k.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
+}
+
+async fn resolve_bulk_checks(
+    a: &App,
+    req: &BulkRequest,
+    non_ok_only: bool,
+) -> Result<Vec<(i64, String, String, String, String)>> {
+    if req.host_ids.is_empty()
+        && req.check_ids.is_empty()
+        && req.site.is_empty()
+        && req.state.is_empty()
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+    if req.host_ids.len() > 500 || req.check_ids.len() > 500 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let rows = if !req.check_ids.is_empty() {
+        a.db()
+            .query(
+                "SELECT c.id, c.site, c.host, c.service, c.state
+                 FROM checks c JOIN monitored_hosts h USING(site, host)
+                 WHERE h.status = 'enabled' AND c.decision = 'active'
+                   AND c.id = ANY($1::bigint[])
+                   AND (NOT $2::boolean OR c.state <> 'OK')
+                 ORDER BY c.site, c.host, c.service LIMIT 500",
+                &[&req.check_ids, &non_ok_only],
+            )
+            .await
+            .map_err(db_err)?
+    } else if !req.host_ids.is_empty() {
+        a.db()
+            .query(
+                "SELECT c.id, c.site, c.host, c.service, c.state
+                 FROM checks c JOIN monitored_hosts h USING(site, host)
+                 WHERE h.status = 'enabled' AND c.decision = 'active'
+                   AND h.id = ANY($1::bigint[])
+                   AND (NOT $2::boolean OR c.state <> 'OK')
+                 ORDER BY c.site, c.host, c.service LIMIT 500",
+                &[&req.host_ids, &non_ok_only],
+            )
+            .await
+            .map_err(db_err)?
+    } else {
+        a.db()
+            .query(
+                "SELECT c.id, c.site, c.host, c.service, c.state
+                 FROM checks c JOIN monitored_hosts h USING(site, host)
+                 WHERE h.status = 'enabled' AND c.decision = 'active'
+                   AND ($1 = '' OR c.site = $1)
+                   AND ($2 = '' OR c.state = $2 OR ($2 = 'PROBLEM' AND c.state <> 'OK'))
+                   AND (NOT $3::boolean OR c.state <> 'OK')
+                 ORDER BY c.site, c.host, c.service LIMIT 500",
+                &[&req.site, &req.state, &non_ok_only],
+            )
+            .await
+            .map_err(db_err)?
+    };
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)))
+        .collect())
+}
+
+async fn resolve_bulk_hosts(a: &App, req: &BulkRequest) -> Result<Vec<(i64, String, String, i16)>> {
+    if req.host_ids.is_empty() && req.site.is_empty() {
+        return Err(Code::BAD_REQUEST);
+    }
+    if req.host_ids.len() > 500 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let rows = if !req.host_ids.is_empty() {
+        a.db()
+            .query(
+                "SELECT id, site, host, host_state FROM monitored_hosts
+                 WHERE status = 'enabled' AND id = ANY($1::bigint[]) ORDER BY site, host LIMIT 500",
+                &[&req.host_ids],
+            )
+            .await
+            .map_err(db_err)?
+    } else {
+        a.db()
+            .query(
+                "SELECT id, site, host, host_state FROM monitored_hosts
+                 WHERE status = 'enabled' AND site = $1 ORDER BY site, host LIMIT 500",
+                &[&req.site],
+            )
+            .await
+            .map_err(db_err)?
+    };
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect())
+}
+
+pub async fn bulk_preview(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<BulkRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Operator)?;
+    match req.action.as_str() {
+        "ack" | "clear_ack" | "max_attempts" => {
+            if req.action == "max_attempts" {
+                user.require(Role::Admin)?;
+            }
+            let targets = resolve_bulk_checks(&a, &req, req.action == "ack").await?;
+            let items: Vec<Value> = targets
+                .iter()
+                .map(|(id, site, host, svc, st)| {
+                    serde_json::json!({"kind": "service", "id": id, "site": site, "host": host, "service": svc, "state": st})
+                })
+                .collect();
+            Ok(Json(serde_json::json!({
+                "action": req.action,
+                "target_count": items.len(),
+                "targets": items
+            })))
+        }
+        "downtime" => {
+            if !req.check_ids.is_empty() {
+                let targets = resolve_bulk_checks(&a, &req, false).await?;
+                let items: Vec<Value> = targets
+                    .iter()
+                    .map(|(id, site, host, svc, st)| {
+                        serde_json::json!({"kind": "service", "id": id, "site": site, "host": host, "service": svc, "state": st})
+                    })
+                    .collect();
+                Ok(Json(serde_json::json!({
+                    "action": "downtime",
+                    "target_count": items.len(),
+                    "targets": items
+                })))
+            } else {
+                let hosts = resolve_bulk_hosts(&a, &req).await?;
+                let items: Vec<Value> = hosts
+                    .iter()
+                    .map(|(id, site, host, st)| {
+                        serde_json::json!({"kind": "host", "id": id, "site": site, "host": host, "service": "", "state": host_state_label(*st)})
+                    })
+                    .collect();
+                Ok(Json(serde_json::json!({
+                    "action": "downtime",
+                    "target_count": items.len(),
+                    "targets": items
+                })))
+            }
+        }
+        _ => Err(Code::BAD_REQUEST),
+    }
+}
+
+pub async fn bulk_apply(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<BulkRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Operator)?;
+    if !valid_idempotency_key(&req.idempotency_key) {
+        return Err(Code::BAD_REQUEST);
+    }
+    if let Some(existing) = a
+        .db()
+        .query_opt(
+            "SELECT result FROM bulk_operations WHERE idempotency_key = $1",
+            &[&req.idempotency_key],
+        )
+        .await
+        .map_err(db_err)?
+    {
+        let mut stored: Value = existing.get(0);
+        stored["replayed"] = Value::Bool(true);
+        return Ok(Json(stored));
+    }
+
+    let comment = req.comment.trim();
+    if comment.len() > 240 {
+        return Err(Code::BAD_REQUEST);
+    }
+
+    let (affected, items): (i32, Vec<Value>) = match req.action.as_str() {
+        "ack" => {
+            if comment.is_empty() {
+                return Err(Code::BAD_REQUEST);
+            }
+            if let Some(mins) = req.expires_minutes {
+                if !(1..=43_200).contains(&mins) {
+                    return Err(Code::BAD_REQUEST);
+                }
+            }
+            let targets = resolve_bulk_checks(&a, &req, true).await?;
+            let ids: Vec<i64> = targets.iter().map(|t| t.0).collect();
+            let count = if ids.is_empty() {
+                0
+            } else {
+                a.db()
+                    .execute(
+                        "UPDATE checks
+                         SET ack = $2, ack_actor = $3,
+                             ack_expires_at = CASE WHEN $4::bigint IS NULL THEN NULL ELSE now() + make_interval(mins => $4::bigint::int) END
+                         WHERE id = ANY($1::bigint[]) AND state <> 'OK'",
+                        &[&ids, &comment, &user.actor, &req.expires_minutes],
+                    )
+                    .await
+                    .map_err(db_err)? as i32
+            };
+            let list = targets
+                .into_iter()
+                .map(|(id, site, host, svc, st)| {
+                    serde_json::json!({"kind": "service", "id": id, "site": site, "host": host, "service": svc, "state": st})
+                })
+                .collect();
+            (count, list)
+        }
+        "clear_ack" => {
+            let targets = resolve_bulk_checks(&a, &req, false).await?;
+            let ids: Vec<i64> = targets.iter().map(|t| t.0).collect();
+            let count = if ids.is_empty() {
+                0
+            } else {
+                a.db()
+                    .execute(
+                        "UPDATE checks SET ack = '', ack_actor = '', ack_expires_at = NULL
+                         WHERE id = ANY($1::bigint[]) AND ack <> ''",
+                        &[&ids],
+                    )
+                    .await
+                    .map_err(db_err)? as i32
+            };
+            let list = targets
+                .into_iter()
+                .map(|(id, site, host, svc, st)| {
+                    serde_json::json!({"kind": "service", "id": id, "site": site, "host": host, "service": svc, "state": st})
+                })
+                .collect();
+            (count, list)
+        }
+        "downtime" => {
+            let mins = req.duration_minutes.unwrap_or(60);
+            if comment.is_empty() || !(1..=43_200).contains(&mins) {
+                return Err(Code::BAD_REQUEST);
+            }
+            if !req.check_ids.is_empty() {
+                let targets = resolve_bulk_checks(&a, &req, false).await?;
+                let mut inserted = 0i32;
+                let mut list = Vec::with_capacity(targets.len());
+                for (id, site, host, svc, st) in targets {
+                    inserted += a
+                        .db()
+                        .execute(
+                            "INSERT INTO downtimes(site, host, service, starts_at, ends_at, comment, actor)
+                             VALUES ($1, $2, $3, now(), now() + make_interval(mins => $4::int), $5, $6)",
+                            &[&site, &host, &svc, &(mins as i32), &comment, &user.actor],
+                        )
+                        .await
+                        .map_err(db_err)? as i32;
+                    list.push(serde_json::json!({"kind": "service", "id": id, "site": site, "host": host, "service": svc, "state": st}));
+                }
+                (inserted, list)
+            } else {
+                let hosts = resolve_bulk_hosts(&a, &req).await?;
+                let mut inserted = 0i32;
+                let mut list = Vec::with_capacity(hosts.len());
+                for (id, site, host, st) in hosts {
+                    inserted += a
+                        .db()
+                        .execute(
+                            "INSERT INTO downtimes(site, host, service, starts_at, ends_at, comment, actor)
+                             VALUES ($1, $2, '', now(), now() + make_interval(mins => $3::int), $4, $5)",
+                            &[&site, &host, &(mins as i32), &comment, &user.actor],
+                        )
+                        .await
+                        .map_err(db_err)? as i32;
+                    list.push(serde_json::json!({"kind": "host", "id": id, "site": site, "host": host, "service": "", "state": host_state_label(st)}));
+                }
+                (inserted, list)
+            }
+        }
+        "max_attempts" => {
+            user.require(Role::Admin)?;
+            let max_a = req.max_attempts.ok_or(Code::BAD_REQUEST)?;
+            if !(1..=10).contains(&max_a) {
+                return Err(Code::BAD_REQUEST);
+            }
+            let targets = resolve_bulk_checks(&a, &req, false).await?;
+            let ids: Vec<i64> = targets.iter().map(|t| t.0).collect();
+            let count = if ids.is_empty() {
+                0
+            } else {
+                a.db()
+                    .execute(
+                        "UPDATE checks
+                         SET max_attempts = $2,
+                             attempt = least(attempt, $2),
+                             state_type = CASE WHEN state = 'OK' OR least(attempt, $2) >= $2 THEN 'HARD' ELSE 'SOFT' END
+                         WHERE id = ANY($1::bigint[])",
+                        &[&ids, &max_a],
+                    )
+                    .await
+                    .map_err(db_err)? as i32
+            };
+            let list = targets
+                .into_iter()
+                .map(|(id, site, host, svc, st)| {
+                    serde_json::json!({"kind": "service", "id": id, "site": site, "host": host, "service": svc, "state": st})
+                })
+                .collect();
+            (count, list)
+        }
+        _ => return Err(Code::BAD_REQUEST),
+    };
+
+    let result = serde_json::json!({
+        "ok": true,
+        "replayed": false,
+        "action": req.action,
+        "affected": affected,
+        "items": items
+    });
+    let inserted = a
+        .db()
+        .execute(
+            "INSERT INTO bulk_operations(idempotency_key, actor, action, affected, result)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (idempotency_key) DO NOTHING",
+            &[
+                &req.idempotency_key,
+                &user.actor,
+                &req.action,
+                &affected,
+                &tokio_postgres::types::Json(&result),
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    if inserted == 0 {
+        if let Some(existing) = a
+            .db()
+            .query_opt(
+                "SELECT result FROM bulk_operations WHERE idempotency_key = $1",
+                &[&req.idempotency_key],
+            )
+            .await
+            .map_err(db_err)?
+        {
+            let mut stored: Value = existing.get(0);
+            stored["replayed"] = Value::Bool(true);
+            return Ok(Json(stored));
+        }
+    }
+    a.ultimate.invalidate_cache();
+    Ok(Json(result))
+}
+
+pub async fn downtimes(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(jsonb_build_object(
+               'id', id, 'site', site, 'host', host, 'service', service,
+               'starts_at', starts_at, 'ends_at', ends_at,
+               'comment', comment, 'actor', actor,
+               'active', now() BETWEEN starts_at AND ends_at
+             ) ORDER BY ends_at ASC), '[]'::jsonb)
+             FROM downtimes WHERE ends_at >= now()",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn delete_downtime(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Code> {
+    user.require(Role::Operator)?;
+    let n = a
+        .db()
+        .execute("DELETE FROM downtimes WHERE id = $1", &[&id])
+        .await
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(Code::NOT_FOUND);
+    }
+    a.ultimate.invalidate_cache();
+    Ok(Code::NO_CONTENT)
+}
+
+pub async fn list_views(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(jsonb_build_object(
+               'id', id, 'name', name, 'scope', scope, 'updated_at', updated_at
+             ) ORDER BY updated_at DESC, id DESC), '[]'::jsonb)
+             FROM saved_views WHERE owner = $1",
+            &[&user.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveViewRequest {
+    name: String,
+    scope: Value,
+}
+
+pub async fn save_view(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(v): Json<SaveViewRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let name = v.name.trim();
+    if name.is_empty() || name.len() > 80 || !v.scope.is_object() {
+        return Err(Code::BAD_REQUEST);
+    }
+    let existing_count: i64 = a
+        .db()
+        .query_one(
+            "SELECT count(*) FROM saved_views WHERE owner = $1 AND name <> $2",
+            &[&user.actor, &name],
+        )
+        .await
+        .map_err(db_err)?
+        .get(0);
+    if existing_count >= 30 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let row = a
+        .db()
+        .query_one(
+            "INSERT INTO saved_views(owner, name, scope, updated_at)
+             VALUES ($1, $2, $3::jsonb, now())
+             ON CONFLICT (owner, name) DO UPDATE SET scope = excluded.scope, updated_at = now()
+             RETURNING jsonb_build_object('id', id, 'name', name, 'scope', scope, 'updated_at', updated_at)",
+            &[&user.actor, &name, &tokio_postgres::types::Json(&v.scope)],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn delete_view(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Code> {
+    user.require(Role::Viewer)?;
+    let n = a
+        .db()
+        .execute(
+            "DELETE FROM saved_views WHERE id = $1 AND owner = $2",
+            &[&id, &user.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(Code::NOT_FOUND);
+    }
+    Ok(Code::NO_CONTENT)
+}
+
+pub async fn engine(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT (SELECT count(*) FROM downtimes WHERE now() BETWEEN starts_at AND ends_at),
+                    (SELECT count(*) FROM samples_hourly)",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    let profile = std::env::var("ENGINE_PROFILE").unwrap_or_else(|_| "balanced".into());
+    Ok(Json(serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "ingested_reports": a.ultimate.ingested_reports.load(Ordering::Relaxed),
+        "replayed_reports": a.ultimate.replayed_reports.load(Ordering::Relaxed),
+        "cache_hits": a.ultimate.cache_hits.load(Ordering::Relaxed),
+        "active_downtimes": row.get::<_, i64>(0),
+        "hourly_rollup_rows": row.get::<_, i64>(1),
+        "profile": profile
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idempotency_and_range_specs() {
+        assert!(valid_idempotency_key("bulk-ack-20261215-01"));
+        assert!(!valid_idempotency_key("short"));
+        assert!(!valid_idempotency_key("bad space key"));
+        assert_eq!(host_state_label(0), "UP");
+        assert_eq!(host_state_label(1), "DOWN");
+        assert_eq!(host_state_label(2), "UNREACHABLE");
+        assert_eq!(range_spec("1h"), ("1h", 3600, false));
+        assert_eq!(range_spec("7d"), ("7d", 7 * 86_400, true));
+        assert_eq!(range_spec("365d"), ("365d", 365 * 86_400, true));
+    }
+}

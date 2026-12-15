@@ -2,7 +2,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::Html,
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use rustmon::{
@@ -28,6 +28,7 @@ struct App {
     pull: management::Pull,
     readers: ingestion::Readers,
     writers: ingestion::Writers,
+    ultimate: ultimate::EngineState,
     agent: String,
     admin: String,
     viewer: Option<String>,
@@ -80,6 +81,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         );
         CREATE INDEX IF NOT EXISTS noc_logs_recent ON noc_logs(id DESC);",
     ),
+    (16, include_str!("../migration_16.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -96,6 +98,8 @@ mod exporter;
 mod identity;
 #[path = "../noc.rs"]
 mod noc;
+#[path = "../ultimate.rs"]
+mod ultimate;
 #[path = "../xlsx.rs"]
 mod xlsx;
 use axum::Extension;
@@ -257,6 +261,8 @@ async fn detail(
 struct Ack {
     note: String,
     changed: String,
+    #[serde(default)]
+    expires_minutes: Option<i64>,
 }
 async fn ack(
     State(a): Shared,
@@ -265,13 +271,35 @@ async fn ack(
     Json(v): Json<Ack>,
 ) -> Result<Code> {
     user.require(Role::Operator)?;
-    if v.note.len() > 500 || v.changed.len() > 64 {
+    if v.note.len() > 500
+        || v.changed.len() > 64
+        || v.expires_minutes
+            .is_some_and(|m| !(1..=43_200).contains(&m))
+    {
         return Err(Code::BAD_REQUEST);
     }
-    let count=a.db().execute("UPDATE checks SET ack=$2 WHERE id=$1 AND state<>'OK' AND changed=$3::text::timestamptz",&[&id,&v.note.trim(),&v.changed]).await.map_err(db_err)?;
+    let trimmed = v.note.trim();
+    let actor = if trimmed.is_empty() {
+        ""
+    } else {
+        user.actor.as_str()
+    };
+    let count = a
+        .db()
+        .execute(
+            "UPDATE checks
+             SET ack=$2,
+                 ack_actor=$4,
+                 ack_expires_at=CASE WHEN $2='' OR $5::bigint IS NULL THEN NULL ELSE now()+make_interval(mins => $5::bigint::int) END
+             WHERE id=$1 AND state<>'OK' AND changed=$3::text::timestamptz",
+            &[&id, &trimmed, &v.changed, &actor, &v.expires_minutes],
+        )
+        .await
+        .map_err(db_err)?;
     if count == 0 {
         return Err(Code::CONFLICT);
     }
+    a.ultimate.invalidate_cache();
     Ok(Code::NO_CONTENT)
 }
 async fn health(State(a): Shared) -> Result<Code> {
@@ -375,6 +403,7 @@ async fn main() {
         host_tokens,
         writers: ingestion::Writers::open().await,
         readers: ingestion::Readers::open(db, role == "worker").await,
+        ultimate: ultimate::EngineState::new(),
         agent,
         admin,
         pull,
@@ -420,14 +449,56 @@ async fn main() {
             "DELETE FROM directory_sessions WHERE expires<=now();
              DELETE FROM access_audit WHERE ts<now()-interval '90 days';
              DELETE FROM samples WHERE ts<now()-interval '{retention_days} days';
+             DELETE FROM samples_hourly WHERE bucket<now()-interval '{retention_days} days';
+             DELETE FROM downtimes WHERE ends_at<now()-interval '30 days';
+             DELETE FROM bulk_operations WHERE created_at<now()-interval '7 days';
              DELETE FROM events WHERE ts<now()-interval '{retention_days} days';
              DELETE FROM notifications WHERE ts<now()-interval '30 days';
              DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
              DELETE FROM noc_logs WHERE id NOT IN (SELECT id FROM noc_logs ORDER BY id DESC LIMIT 200)"
         );
+        let tick_sql = "
+            UPDATE checks SET state='UNKNOWN',state_code=3,state_type='HARD',attempt=max_attempts,changed=now(),ack='',ack_expires_at=NULL,ack_actor=''
+            WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled')
+              AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN';
+            UPDATE monitored_hosts h
+            SET host_state = CASE
+              WHEN h.last_seen IS NOT NULL AND h.last_seen >= now()-interval '180 seconds' THEN 0
+              WHEN h.parent_host <> '' AND EXISTS (
+                SELECT 1 FROM monitored_hosts p
+                WHERE p.site = h.site AND p.host = h.parent_host
+                  AND (p.last_seen IS NULL OR p.last_seen < now()-interval '180 seconds' OR p.host_state IN (1, 2))
+              ) THEN 2
+              ELSE 1
+            END
+            WHERE h.status='enabled' AND h.host_state IS DISTINCT FROM CASE
+              WHEN h.last_seen IS NOT NULL AND h.last_seen >= now()-interval '180 seconds' THEN 0
+              WHEN h.parent_host <> '' AND EXISTS (
+                SELECT 1 FROM monitored_hosts p
+                WHERE p.site = h.site AND p.host = h.parent_host
+                  AND (p.last_seen IS NULL OR p.last_seen < now()-interval '180 seconds' OR p.host_state IN (1, 2))
+              ) THEN 2
+              ELSE 1
+            END;
+            UPDATE checks SET ack='',ack_expires_at=NULL,ack_actor=''
+            WHERE ack<>'' AND ack_expires_at IS NOT NULL AND ack_expires_at<=now();
+            INSERT INTO samples_hourly(check_id,bucket,min_val,avg_val,max_val,count_n,ok_n,warn_n,crit_n)
+            SELECT check_id,date_trunc('hour',ts) AS b,min(value),avg(value),max(value),count(*)::int,
+                   count(*) FILTER(WHERE state='OK')::int,
+                   count(*) FILTER(WHERE state='WARN')::int,
+                   count(*) FILTER(WHERE state='CRIT')::int
+            FROM samples
+            WHERE ts>=date_trunc('hour',now()-interval '2 hours')
+            GROUP BY check_id,b
+            ON CONFLICT(check_id,bucket) DO UPDATE SET
+              min_val=excluded.min_val,avg_val=excluded.avg_val,max_val=excluded.max_val,
+              count_n=excluded.count_n,ok_n=excluded.ok_n,warn_n=excluded.warn_n,crit_n=excluded.crit_n;
+        ";
         let mut ticks = 0;
         loop {
-            if let Err(e)=maintenance.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
+            if let Err(e) = maintenance.batch_execute(tick_sql).await {
+                db_err(e);
+            }
             if ticks == 0 {
                 if let Err(e) = maintenance.batch_execute(&purge_sql).await {
                     db_err(e);
@@ -470,6 +541,29 @@ async fn main() {
         .route("/api/export/catalog", get(exporter::catalog))
         .route("/api/export/compare", get(exporter::compare))
         .route("/api/export/download", get(exporter::download))
+        .route("/api/ultimate/hosts", get(ultimate::hosts))
+        .route(
+            "/api/ultimate/hosts/{id}/services",
+            get(ultimate::host_services),
+        )
+        .route(
+            "/api/ultimate/checks/{id}/series",
+            get(ultimate::check_series),
+        )
+        .route("/api/ultimate/search", get(ultimate::search))
+        .route("/api/ultimate/bulk/preview", post(ultimate::bulk_preview))
+        .route("/api/ultimate/bulk/apply", post(ultimate::bulk_apply))
+        .route("/api/ultimate/downtimes", get(ultimate::downtimes))
+        .route(
+            "/api/ultimate/downtimes/{id}",
+            delete(ultimate::delete_downtime),
+        )
+        .route(
+            "/api/ultimate/views",
+            get(ultimate::list_views).post(ultimate::save_view),
+        )
+        .route("/api/ultimate/views/{id}", delete(ultimate::delete_view))
+        .route("/api/ultimate/engine", get(ultimate::engine))
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

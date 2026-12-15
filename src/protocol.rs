@@ -18,6 +18,8 @@ pub struct Snapshot {
     pub host: String,
     pub complete: bool,
     pub metrics: Vec<Metric>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -104,6 +106,9 @@ impl Snapshot {
             && valid_id(&self.host)
             && (1..=67).contains(&self.metrics.len())
             && self.metrics.iter().all(|m| m.valid() && ids.insert(&m.id))
+            && self.inventory.as_ref().is_none_or(|v| {
+                v.is_object() && serde_json::to_string(v).is_ok_and(|s| s.len() <= 8192)
+            })
     }
 }
 impl WireReport {
@@ -132,6 +137,7 @@ impl From<Report> for Snapshot {
             host: r.host,
             complete,
             metrics,
+            inventory: None,
         }
     }
 }
@@ -145,6 +151,7 @@ mod tests {
             host: "phone".into(),
             complete: true,
             metrics: vec![Metric::usage("Memory", 30.)],
+            inventory: None,
         }
     }
     #[test]
@@ -178,6 +185,19 @@ mod tests {
         assert!(!s.valid());
         s.metrics[0].value = Some(0.);
         s.metrics[0].limits = Some(Limits { warn: 2., crit: 2. });
+        assert!(!s.valid());
+    }
+    #[test]
+    fn snapshot_inventory_validation() {
+        let mut s = sample();
+        s.inventory = Some(serde_json::json!({
+            "hardware": { "arch": "x86_64" },
+            "software": { "os": "linux", "agent_version": "3.0.0" }
+        }));
+        assert!(s.valid());
+        s.inventory = Some(serde_json::json!(["not-an-object"]));
+        assert!(!s.valid());
+        s.inventory = Some(serde_json::json!({ "blob": "x".repeat(9000) }));
         assert!(!s.valid());
     }
     #[test]

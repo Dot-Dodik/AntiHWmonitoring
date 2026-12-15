@@ -45,16 +45,17 @@ Berbeda dari cabang pembanding `HWMonitoring`, repo `AntiHWmonitoring` sudah mem
 
 ### Matriks status fitur saat ini (baseline v2.1.0)
 
-| Domain fitur | Status di v2.1.0 | Keterangan |
+| Domain fitur | Status saat rilis v3.0.0 | Keterangan |
 |---|---|---|
-| Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji | Berjalan di CI dan OMV port `8082` (skema revisi 15). |
-| NOC Command Center, Cardbook, jadwal WIB/WITA/WIT | Tersedia | Berjalan native di `/noc`; perlu uji beban dan verifikasi penuh terhadap `AddOn-cmk-Rust`. |
-| Historical Excel `.xlsx` Exporter + grafik DrawingML | Tersedia | Berjalan native di `/export`; perlu uji ekspor paralel dan sinkronisasi nilai dengan grafik detail layanan. |
-| Tampilan Per Host sederhana | Sebagian | Toggle kartu per host ada di `web/index.html`, belum berupa tata letak Ultimate (sidebar, panel kanan, paginasi server). |
-| Pemisahan state Host (`UP`/`DOWN`/`UNREACHABLE`) vs Service (`OK`/`WARN`/`CRIT`/`UNKNOWN`) + `SOFT`/`HARD` | Belum tersedia | Masuk tahap v3.0 sampai v3.4 dan v6.0. |
-| Pohon inventaris HW/SW dan aksi massal ACK/downtime | Belum tersedia | Masuk tahap v3.6 dan v3.8. |
-| Installer agen native (`.msi` GUI+Silent, `.deb`/`.rpm` `postinst`, signed `.apk`) | Belum tersedia | Saat ini baru `.zip` CLI Windows, `.deb` dasar, dan `.apk` unsigned. Masuk tahap v5.0. |
-| Kapasitas 10.000 host / 14,4 juta laporan per hari | Belum teruji | Perlu pemisahan current state vs histori, batch write, agregasi roll-up, dan uji 24 jam di tahap v3.9, v7.0, dan v9.0. |
+| Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji | Berjalan di CI dan migrasi mulus dari revisi 9, 13, dan 15 ke revisi 16. |
+| NOC Command Center, Cardbook, jadwal WIB/WITA/WIT | Tersedia & teruji smoke | Berjalan native di `/noc`; perbandingan skala besar terhadap acuan eksternal berlanjut pada lab target. |
+| Historical Excel `.xlsx` Exporter + grafik DrawingML | Tersedia & teruji smoke | Berjalan native di `/export`; berbagi rentang agregasi dengan grafik detail layanan `v3.0.0`. |
+| Antarmuka Checkmk Ultimate (sidebar, panel tactical, breadcrumb, `All Hosts -> Services of Host -> Detail & Grafik` multi-rentang) | Tersedia & teruji DOM | Diimplementasikan pada `v3.0.0` (`web/index.html` dan `src/ultimate.rs`). |
+| Pemisahan state Host (`UP`/`DOWN`/`UNREACHABLE`) vs Service (`OK`/`WARN`/`CRIT`/`UNKNOWN`) + `SOFT`/`HARD` + downtime + ACK expiry | Tersedia & teruji smoke | Diimplementasikan pada `src/migration_16.sql`, `src/report.sql`, dan maintenance leader loop `src/bin/server.rs`. |
+| Pohon inventaris HW/SW, Saved Views, dan aksi massal idempoten dengan pratinjau | Tersedia & teruji smoke | Data inventaris dikirim melalui protokol JSON v2 dan disimpan di PostgreSQL. |
+| Installer agen native (`.msi` GUI+Silent, `.deb`/`.rpm` `postinst`, signed `.apk`) | Tersedia di workflow rilis | `src/bin/win_service.rs`, `installers/wix/hwmonitoring-agent.wxs`, `scripts/package-agent.py`, dan workflow CI/Release. |
+| Simulator replika produksi (`68 host` / `1.515 layanan`) + agregasi `samples_hourly` | Teruji CI | Berjalan melalui `scripts/simulate-production.py --self-test` di `isolated-benchmark`. |
+| Kapasitas 10.000 host selama 24 jam penuh (14,4 juta laporan) dan migrasi produksi OMV | Belum diuji 24 jam penuh | Menunggu mesin uji lab khusus (`v9.0`) serta persetujuan migrasi terpisah (`v10.0`). |
 
 ## 3. Temuan produksi pada 15 Desember 2026
 

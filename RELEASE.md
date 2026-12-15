@@ -1,18 +1,17 @@
-# AntiHWmonitoring 2.1.0
+# AntiHWmonitoring 3.0.0
 
-Versi `2.1.0` menyatukan NOC Command Center, Cardbook eskalasi multi-kanal, dan Historical Excel Exporter (`.xlsx` plus `LineChart` native) ke dalam biner `server` yang sama tanpa menambah dependensi crate pihak ketiga, sambil mempertahankan format agen JSON v1 dan v2, nama volume Compose, kompatibilitas skema migrasi mulai revisi 13 (dengan revisi 14 dan 15), serta paket agen dari seri 1.x dan 2.0.0.
+Versi `3.0.0` menghadirkan konsol operasional bergaya Checkmk Ultimate, pemisahan state Host (`UP`/`DOWN`/`UNREACHABLE`) dan Service (`OK`/`WARN`/`CRIT`/`UNKNOWN`) dengan transisi `SOFT`/`HARD`, pohon inventaris HW/SW, aksi massal idempoten dengan pratinjau sasaran, agregasi sampel per jam (`samples_hourly`), simulator replika produksi (`68 host` / `1.515 layanan`), dan installer agen native Windows `.msi` (GUI & silent CLI + Windows Service SCM + static CRT), Linux `.deb`/`.rpm` dengan `postinst`, serta Android signed `.apk`.
 
-## Gerbang rilis
+Kompatibilitas protokol agen JSON v1/v2, modul native `/noc` dan `/export` `.xlsx`, serta alur migrasi database mulai dari skema v1.0, v1.8, hingga v2.1 (revisi 9, 13, 15 ke revisi 16) tetap dipertahankan.
 
-- Semua unit test, Clippy (`-D warnings`), Compose, dashboard, failover, paket agen, SNMP, LDAP, webhook, NOC/XLSX smoke test, upgrade sintetis, dan benchmark 10.000 host harus lulus.
-- `scripts/test-upgrade.py` harus berhasil dua kali untuk basis `v1.0.0` dan `v1.8.0` tanpa kehilangan histori, ACK, aturan, atau alias host.
-- `scripts/release-check.py 2.1.0` memastikan seluruh identitas versi sama, container berjalan sebagai UID 10001, dan repositori tidak melacak materi kunci atau signing.
-- APK rilis CI biasa tetap tanpa tanda tangan. Workflow `Android signed release` hanya dapat dijalankan melalui environment terlindungi dengan keystore tetap yang tidak pernah masuk repositori. Validasi perangkat fisik tetap dilakukan di luar CI.
+## Gerbang rilis yang teruji pada v3.0.0
 
-## Uji ketahanan ditunda
+- Unit test Rust (`cargo test --locked`), formatter (`cargo fmt --check`), dan lint (`cargo clippy --locked --all-targets -- -D warnings`) bebas peringatan.
+- Uji integrasi Compose (`tests/sla.sh`, `scripts/smoke.py` tahap 1 sampai 4 termasuk `SOFT -> HARD`, inventaris, serial multi-rentang, dan aksi massal idempoten), `tests/dashboard.cjs` (`jsdom` pada alur klasik dan alur Ultimate), serta failover HAProxy (`compose.ha.yaml`).
+- Uji terisolasi PostgreSQL lokal: failover database, LDAP, webhook delivery, SNMPv3, recovery antrean agen, worker terdistribusi, benchmark burst 10.000 host (`scripts/benchmark.py`), simulator replika produksi 68 host / 1.515 layanan (`scripts/simulate-production.py --self-test`), uji smoke ketahanan (`scripts/endurance.py smoke`), dan uji upgrade berulang dari `v1.0.0`, `v1.8.0`, dan `v2.1.0` (`scripts/test-upgrade.py`).
+- Pemeriksaan identitas rilis (`scripts/release-check.py 3.0.0`) memastikan kesesuaian versi, container non-root `UID 10001`, verifikasi PE static CRT pada binary Windows, dan tidak adanya berkas kunci privat di dalam repositori.
 
-Uji 24 jam tidak menjadi syarat rilis `2.1.0`. Belum ada bukti lengkap untuk 7.200.000 laporan dari 10.000 host selama 86.400 detik tanpa putus. Saat uji dilanjutkan, verifikasi log dengan `scripts/verify-endurance.py`.
+## Gerbang lanjutan yang tetap berada di luar CI otomatis
 
-## Batasan yang masih berlaku
-
-Klaster PostgreSQL eksternal tetap membutuhkan pengelola untuk fencing, promosi primary, dan pemulihan replika. APK Android hanya mengantre selama aktivitas hidup. TLS publik, penyimpanan rahasia, signing paket, dan pengujian perangkat fisik tetap menjadi tanggung jawab lingkungan penerapan.
+- Uji ketahanan fisik 24 jam penuh untuk 10.000 host (`v9.0`) pada mesin lab khusus tetap menjadi tahapan terpisah (`scripts/verify-endurance.py`).
+- Pemindahan beban produksi Checkmk ke server OMV (`v10.0`) tetap memerlukan jadwal, pencadangan pra-upgrade, dan persetujuan terpisah dari pemilik server.

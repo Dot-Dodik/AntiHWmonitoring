@@ -38,11 +38,31 @@ jobs:
           python-version: '3.12'
       - name: Test offline recovery across process restarts
         run: python scripts/test-agent-recovery.py
-      - name: Build and verify agent package
+      - name: Ensure WiX v3 toolset
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin\candle.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($wixBin) {
+              $wixBin.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            } else {
+              $wixDir = Join-Path $env:RUNNER_TEMP "wix"
+              New-Item -ItemType Directory -Force -Path $wixDir | Out-Null
+              Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile "$env:RUNNER_TEMP\wix314.zip"
+              Expand-Archive -Path "$env:RUNNER_TEMP\wix314.zip" -DestinationPath $wixDir -Force
+              $wixDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+      - name: Build and verify agent package (.zip and .msi)
+        shell: pwsh
         run: |
           cargo +1.88.0 build --release --locked --no-default-features --features agent --bin agent
           if ($LASTEXITCODE -ne 0) { throw 'Agent build failed' }
           python scripts/package-agent.py windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+          if (-not (Get-ChildItem target/packages/hwmonitoring-agent-*-windows-x64.msi)) {
+            throw 'Expected .msi installer was not produced'
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hwmonitoring-agent-windows

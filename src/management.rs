@@ -127,23 +127,27 @@ pub async fn store(
             .map_err(db_err)?
             .get(0);
         return if ok {
+            a.ultimate.record_ingest(true);
             Ok(Code::NO_CONTENT)
         } else {
             Err(Code::CONFLICT)
         };
     }
+    let inv_json = r.inventory.as_ref().map(tokio_postgres::types::Json);
     let ok: bool = writer
         .db
         .query_one(
             &writer.report,
             &[
                 &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units, &stamp,
+                &inv_json,
             ],
         )
         .await
         .map_err(db_err)?
         .get(0);
     if ok {
+        a.ultimate.record_ingest(false);
         Ok(Code::NO_CONTENT)
     } else {
         Err(Code::CONFLICT)
@@ -236,6 +240,8 @@ pub struct Config {
     alias: String,
     mode: String,
     status: String,
+    #[serde(default)]
+    parent_host: String,
     id: Option<i64>,
     revision: Option<i64>,
 }
@@ -250,6 +256,7 @@ pub async fn save(
         || c.alias.len() > 200
         || !matches!(c.mode.as_str(), "pull" | "push" | "hybrid")
         || !matches!(c.status.as_str(), "enabled" | "paused" | "archived")
+        || (!c.parent_host.is_empty() && (!valid_id(&c.parent_host) || c.parent_host == c.host))
     {
         return Err(Code::BAD_REQUEST);
     }
@@ -259,7 +266,7 @@ pub async fn save(
     let row = if let Some(id) = c.id {
         a.db()
             .query_opt(
-                "UPDATE monitored_hosts SET alias=$3,mode=$4,status=$5,revision=revision+1
+                "UPDATE monitored_hosts SET alias=$3,mode=$4,status=$5,parent_host=$8,revision=revision+1
           WHERE site=$1 AND host=$2 AND id=$6 AND revision=$7 RETURNING to_jsonb(monitored_hosts)",
                 &[
                     &c.site,
@@ -269,20 +276,22 @@ pub async fn save(
                     &c.status,
                     &id,
                     &c.revision,
+                    &c.parent_host,
                 ],
             )
             .await
     } else {
         a.db()
             .query_opt(
-                "INSERT INTO monitored_hosts(site,host,alias,mode,status) VALUES($1,$2,$3,$4,$5)
+                "INSERT INTO monitored_hosts(site,host,alias,mode,status,parent_host) VALUES($1,$2,$3,$4,$5,$6)
           ON CONFLICT DO NOTHING RETURNING to_jsonb(monitored_hosts)",
-                &[&c.site, &c.host, &c.alias, &c.mode, &c.status],
+                &[&c.site, &c.host, &c.alias, &c.mode, &c.status, &c.parent_host],
             )
             .await
     }
     .map_err(db_err)?
     .ok_or(Code::CONFLICT)?;
+    a.ultimate.invalidate_cache();
     Ok(Json(row.get(0)))
 }
 pub async fn list(

@@ -1,10 +1,10 @@
-# AntiHWmonitoring · RustMon 2.1.0
+# AntiHWmonitoring · RustMon 3.0.0
 
-![RustMon](https://img.shields.io/badge/RustMon-v2.1.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
+![RustMon](https://img.shields.io/badge/RustMon-v3.0.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%20HA%20Ready-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20amd64-FCC624?style=for-the-badge&logo=linux&logoColor=black)
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%7C%20Server%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Android](https://img.shields.io/badge/Android%20ARM64-JNI%20Agent%20v2.1.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
+![Linux](https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20%7C%20RHEL-FCC624?style=for-the-badge&logo=linux&logoColor=black)
+![Windows](https://img.shields.io/badge/Windows-MSI%20Service%20%26%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
+![Android](https://img.shields.io/badge/Android%20ARM64-Signed%20APK%20v3.0.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-Compose%20%26%20HAProxy-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
 Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan satu biner `server` yang menyatukan dashboard operasional, NOC Command Center (`/noc`), serta Historical Excel Exporter (`/export`) beserta agen Linux, Windows, dan Android. Implementasi independen ini berdiri sendiri di atas PostgreSQL 16 tanpa memerlukan container Checkmk terpisah.
@@ -294,9 +294,9 @@ Untuk melihat hasil pembacaan lokal tanpa mengirim ke server:
 SITE=Jakarta MONITOR_HOST=db-01 target/release/agent --print-report
 ```
 
-Pada Windows x64, agen membaca metrik CPU, memori, volume tetap, uptime, dan baterai langsung lewat Win32 API tanpa PowerShell atau WMI. Untuk aplikasi Android ARM64 (Android 8+), lihat panduan build dan batasan di [android/README.md](android/README.md).
+Pada Windows x64, agen membaca metrik CPU, memori, volume tetap, uptime, dan baterai langsung lewat Win32 API tanpa PowerShell atau WMI, serta menyertakan mode Windows Service (`AntiHWmonitoringAgent`), static CRT (tanpa perlu VCRUNTIME140), dan dialog konfigurasi grafis. Untuk aplikasi Android ARM64 (Android 8+), lihat panduan build dan batasan di [android/README.md](android/README.md).
 
-Paket DEB Linux amd64, ZIP Windows x64, dan APK Android rilis tanpa tanda tangan beserta checksum SHA-256 dapat dibuat melalui `python3 scripts/package-agent.py <linux|windows|android>` atau diunduh dari GitHub Actions Artifacts. Mendorong tag `vX.Y.Z` (atau menjalankan workflow [release.yml](.github/workflows/release.yml) secara manual) juga menerbitkan ketiga paket dan `SHA256SUMS.txt` ke halaman GitHub Releases.
+Paket installer siap pakai meliputi Windows `.msi` (Wizard GUI maupun silent CLI `msiexec /i ... /qn SERVER_ADDR=IP:PORT AGENT_TOKEN=TOKEN SITE=default`), Linux `.deb` dan `.rpm` lengkap dengan `postinst`/`prerm` systemd serta `/etc/hwmonitoring/agent.env`, dan Android `.apk` yang sudah ditandatangani. Seluruh paket beserta checksum SHA-256 dapat dibuat melalui `python3 scripts/package-agent.py <linux|windows|android>` atau diunduh dari halaman GitHub Releases (`v3.0.0`).
 
 ## Ketersediaan tinggi dan konfigurasi koneksi
 
@@ -318,7 +318,7 @@ cargo test --locked --no-default-features
 cargo test --locked
 cargo build --release --locked --no-default-features --features agent --bin agent
 cargo build --release --locked --bin server
-python3 scripts/release-check.py 2.1.0
+python3 scripts/release-check.py 3.0.0
 ```
 
 Uji integrasi Compose, API, dan DOM (`jsdom`) pada instance uji lokal bersih:
@@ -333,7 +333,7 @@ npm ci --prefix tests --ignore-scripts
 node tests/dashboard.cjs
 ```
 
-Uji terisolasi tambahan di lingkungan Linux non-root dengan PostgreSQL 16, OpenSSL, curl, dan Net-SNMP di `PATH` mencakup `scripts/test-directory.py`, `scripts/test-delivery.py`, `scripts/test-snmp.sh`, `scripts/test-ha.sh`, `scripts/test-db-failover.sh`, `scripts/test-agent-recovery.py`, `scripts/test-workers.sh`, `scripts/benchmark.py`, `scripts/endurance.py`, `scripts/test-upgrade.py`, dan `tests/endurance-evidence.py`.
+Uji terisolasi tambahan di lingkungan Linux non-root dengan PostgreSQL 16, OpenSSL, curl, dan Net-SNMP di `PATH` mencakup `scripts/test-directory.py`, `scripts/test-delivery.py`, `scripts/test-snmp.sh`, `scripts/test-ha.sh`, `scripts/test-db-failover.sh`, `scripts/test-agent-recovery.py`, `scripts/test-workers.sh`, `scripts/benchmark.py`, `scripts/simulate-production.py --self-test`, `scripts/endurance.py`, `scripts/test-upgrade.py`, dan `tests/endurance-evidence.py`.
 
 ## Endpoint utama
 
@@ -354,6 +354,11 @@ Uji terisolasi tambahan di lingkungan Linux non-root dengan PostgreSQL 16, OpenS
 | `GET` | `/api/workers`, `/api/reports`, `/api/notifications` | `VIEWER_TOKEN` atau lebih tinggi |
 | `POST` | `/api/notifications/{id}/read` | `OPERATOR_TOKEN` atau lebih tinggi |
 | `GET` | `/api/delivery`, `/api/audit` | `ADMIN_TOKEN` |
+| `GET` | `/api/ultimate/hosts`, `/api/ultimate/hosts/{id}/services` | `VIEWER_TOKEN` atau lebih tinggi |
+| `GET` | `/api/ultimate/checks/{id}/series`, `/api/ultimate/search`, `/api/ultimate/engine`, `/api/ultimate/downtimes` | `VIEWER_TOKEN` atau lebih tinggi |
+| `GET`, `POST`, `DELETE` | `/api/ultimate/views`, `/api/ultimate/views/{id}` | Per pengguna terautentikasi |
+| `POST` | `/api/ultimate/bulk/preview`, `/api/ultimate/bulk/apply` | `OPERATOR_TOKEN` atau `ADMIN_TOKEN` |
+| `DELETE` | `/api/ultimate/downtimes/{id}` | `OPERATOR_TOKEN` atau lebih tinggi |
 | `GET` | `/noc`, `/export` | Shell HTML publik dengan autentikasi sisi klien |
 | `GET` | `/api/noc/overview`, `/api/noc/export`, `/api/noc/settings`, `/api/export/*` | `VIEWER_TOKEN` atau lebih tinggi |
 | `POST`, `DELETE` | `/api/noc/acknowledge`, `/api/noc/contacts`, `/api/noc/send-host` | `OPERATOR_TOKEN` atau lebih tinggi |
@@ -362,8 +367,8 @@ Uji terisolasi tambahan di lingkungan Linux non-root dengan PostgreSQL 16, OpenS
 ## Peta kode
 
 - `src/lib.rs`, `src/protocol.rs`, dan `src/bakery.rs` berisi tipe bersama, validasi, utilitas kalender/CSV, perbandingan token constant-time, dan logger terstruktur.
-- `src/bin/server.rs`, `src/identity.rs`, `src/ingestion.rs`, `src/management.rs`, `src/rules.rs`, `src/delivery.rs`, `src/snmp.rs`, `src/noc.rs`, `src/exporter.rs`, dan `src/xlsx.rs` menangani API HTTP, LDAPS, rate limiter, pool baca/tulis PostgreSQL, NOC Command Center, eskalasi alert HA, dan generator OOXML `.xlsx` native.
-- `src/bin/agent.rs`, `src/bin/agent_linux.rs`, `src/bin/agent_windows.rs`, `src/bin/buffer.rs`, dan `src/bin/plugins.rs` menangani pengumpulan metrik dan antrean offline.
+- `src/bin/server.rs`, `src/identity.rs`, `src/ingestion.rs`, `src/management.rs`, `src/rules.rs`, `src/delivery.rs`, `src/snmp.rs`, `src/noc.rs`, `src/exporter.rs`, `src/xlsx.rs`, dan `src/ultimate.rs` menangani API HTTP, LDAPS, rate limiter, pool baca/tulis PostgreSQL, state machine Host/Service, aksi massal idempoten, NOC Command Center, eskalasi alert HA, dan generator OOXML `.xlsx` native.
+- `src/bin/agent.rs`, `src/bin/agent_linux.rs`, `src/bin/agent_windows.rs`, `src/bin/win_service.rs`, `src/bin/buffer.rs`, dan `src/bin/plugins.rs` menangani pengumpulan metrik, inventaris HW/SW, Windows Service SCM, dialog konfigurasi, dan antrean offline.
 - `src/schema.sql` dan `src/*.sql` memuat skema dan query terparameter.
 - `web/index.html`, `web/noc.html`, dan `web/export.html` menyajikan antarmuka operasional utama, NOC Command Center, dan Historical Excel Exporter.
 - Empat dokumen di `docs/` merangkum desain target jangka panjang skala 10.000 host, terpisah dari skema migrasi aplikasi ini.

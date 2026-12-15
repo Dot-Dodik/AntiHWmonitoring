@@ -261,3 +261,55 @@ with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
     assert 'xl/workbook.xml' in names and 'xl/charts/chart1.xml' in names
 
 print('PASS native NOC Command Center, Cardbook RBAC, settings masking, ACK, and XLSX charts')
+
+# Stage 4. Checkmk Ultimate API, SOFT/HARD transitions, HW/SW inventory, saved views & idempotent bulk actions.
+api('ingest', agent, dict(live, cpu=14), 204)
+chk_meta = api('checks/' + str(cpu_chk['id']))['check']
+api('checks/' + str(cpu_chk['id']) + '/rule', admin, dict(unit='%', warn=None, crit=None, revision=chk_meta['rule_revision'], max_attempts=3), 204)
+notifs_before = len([x for x in api('notifications')['items'] if x['check_id'] == cpu_chk['id']])
+api('ingest', agent, dict(live, cpu=99), 204)
+c1 = api('checks/' + str(cpu_chk['id']))['check']
+assert (c1['state'], c1['state_type'], c1['attempt'], c1['max_attempts']) == ('CRIT', 'SOFT', 1, 3)
+assert len([x for x in api('notifications')['items'] if x['check_id'] == cpu_chk['id']]) == notifs_before
+api('ingest', agent, dict(live, cpu=99), 204)
+c2 = api('checks/' + str(cpu_chk['id']))['check']
+assert (c2['state_type'], c2['attempt']) == ('SOFT', 2)
+assert len([x for x in api('notifications')['items'] if x['check_id'] == cpu_chk['id']]) == notifs_before
+api('ingest', agent, dict(live, cpu=99), 204)
+c3 = api('checks/' + str(cpu_chk['id']))['check']
+assert (c3['state_type'], c3['attempt']) == ('HARD', 3)
+assert len([x for x in api('notifications')['items'] if x['check_id'] == cpu_chk['id']]) == notifs_before + 1
+
+inv_packet = dict(packet, inventory=dict(hardware=dict(arch='arm64'), software=dict(os='Android 15', agent_version='3.0.0')))
+api('ingest', agent, inv_packet, 204)
+uh = api('ultimate/hosts?site=mobile&q=' + phone)
+assert uh['matches'] == 1 and uh['rows'][0]['has_inventory'] is True
+hs = api('ultimate/hosts/' + str(uh['rows'][0]['id']) + '/services')
+assert hs['inventory']['tree']['software']['os'] == 'Android 15'
+
+series_24 = api('ultimate/checks/' + str(cpu_chk['id']) + '/series?range=24h')
+series_7d = api('ultimate/checks/' + str(cpu_chk['id']) + '/series?range=7d')
+assert series_24['stats']['count'] >= 1 and series_7d['range'] == '7d'
+
+sr = api('ultimate/search?q=All%20Hosts')
+assert any(x['label'] == 'Monitor: All Hosts' for x in sr['navigation'])
+
+sv = api('ultimate/views', admin, dict(name='Smoke View', scope=dict(mode='allHosts', site='mobile')))
+assert any(v['id'] == sv['id'] for v in api('ultimate/views'))
+api('ultimate/views/' + str(sv['id']), admin, None, 204, None, 'DELETE')
+
+idem = 'smoke-bulk-' + uuid.uuid4().hex[:16]
+prev = api('ultimate/bulk/preview', admin, dict(action='ack', check_ids=[cpu_chk['id']]))
+assert prev['target_count'] == 1
+b1 = api('ultimate/bulk/apply', admin, dict(action='ack', check_ids=[cpu_chk['id']], comment='bulk smoke ack', idempotency_key=idem))
+b2 = api('ultimate/bulk/apply', admin, dict(action='ack', check_ids=[cpu_chk['id']], comment='bulk smoke ack', idempotency_key=idem))
+assert b1['replayed'] is False and b1['affected'] == 1 and b2['replayed'] is True and b2['affected'] == 1
+
+dt_res = api('ultimate/bulk/apply', admin, dict(action='downtime', check_ids=[cpu_chk['id']], comment='smoke dt', duration_minutes=30, idempotency_key='dt-' + uuid.uuid4().hex[:16]))
+assert dt_res['affected'] == 1
+dt_list = api('ultimate/downtimes')
+assert any(d['comment'] == 'smoke dt' for d in dt_list)
+dt_id = next(d['id'] for d in dt_list if d['comment'] == 'smoke dt')
+api('ultimate/downtimes/' + str(dt_id), admin, None, 204, None, 'DELETE')
+
+print('PASS Checkmk Ultimate API, SOFT/HARD alerts, HW/SW inventory, multi-range series, saved views & idempotent bulk actions')

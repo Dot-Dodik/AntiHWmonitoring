@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="AntiHWmonitoring Agent"
+           Language="1033"
+           Version="3.0.0.0"
+           Manufacturer="AntiHWmonitoring"
+           UpgradeCode="6E4A2D91-48C7-4B53-9A14-8F27E1B63C09">
+
+    <Package InstallerVersion="200"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="Native Rust infrastructure monitoring agent (AntiHWmonitoring v3.0.0)" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of AntiHWmonitoring Agent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="SERVER_ADDR" Value="" Secure="yes" />
+    <Property Id="AGENT_TOKEN" Value="" Hidden="yes" Secure="yes" />
+    <Property Id="SITE" Value="default" Secure="yes" />
+    <Property Id="MONITOR_HOST" Value="" Secure="yes" />
+    <Property Id="INTERVAL" Value="15" Secure="yes" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Buka konfigurasi Server &amp; Agent Token sekarang" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="installers\wix\License.rtf" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="AntiHWmonitoring" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="AntiHWmonitoring" />
+      </Directory>
+    </Directory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="8C1B442A-3F05-4176-B087-A2438D01A9C2" Win64="yes">
+        <File Id="AgentExe"
+              Name="hwmonitoring-agent.exe"
+              Source="target\release\agent.exe"
+              KeyPath="yes" />
+
+        <ServiceInstall Id="AgentServiceInstall"
+                        Type="ownProcess"
+                        Vital="yes"
+                        Name="AntiHWmonitoringAgent"
+                        DisplayName="AntiHWmonitoring Agent"
+                        Description="Native Rust monitoring agent for AntiHWmonitoring (v3.0.0)"
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal"
+                        Arguments="service" />
+
+        <ServiceControl Id="AgentServiceControl"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Name="AntiHWmonitoringAgent"
+                        Wait="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="2D5F08E3-91D7-49EA-A745-B2D79103C418" Win64="yes">
+        <Shortcut Id="SetupGuiShortcut"
+                  Name="AntiHWmonitoring Agent Setup"
+                  Description="Konfigurasi Server Address dan Agent Token"
+                  Target="[INSTALLFOLDER]hwmonitoring-agent.exe"
+                  Arguments="setup-gui"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\AntiHWmonitoring\Agent"
+                       Name="installed"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <CustomAction Id="ConfigureAgent"
+                  FileKey="AgentExe"
+                  ExeCommand="configure --server &quot;[SERVER_ADDR]&quot; --token &quot;[AGENT_TOKEN]&quot; --site &quot;[SITE]&quot; --host &quot;[MONITOR_HOST]&quot; --interval &quot;[INTERVAL]&quot;"
+                  Execute="deferred"
+                  Return="ignore"
+                  Impersonate="no" />
+
+    <CustomAction Id="LaunchSetupGui"
+                  FileKey="AgentExe"
+                  ExeCommand="setup-gui"
+                  Execute="immediate"
+                  Return="asyncNoWait"
+                  Impersonate="yes" />
+
+    <InstallExecuteSequence>
+      <Custom Action="ConfigureAgent" After="InstallFiles">NOT REMOVE ~= "ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchSetupGui">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed</Publish>
+    </UI>
+
+    <Feature Id="ProductFeature" Title="AntiHWmonitoring Agent" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+    </Feature>
+  </Product>
+</Wix>

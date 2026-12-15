@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.0.0 · Antarmuka Checkmk Ultimate, State Machine Host/Service, dan Installer Agen Native
+
+- **Skema revisi 16 (`src/migration_16.sql`) dan state machine Nagios-compatible**: memisahkan status host (`0` `UP`, `1` `DOWN`, `2` `UNREACHABLE` berdasar `parent_host`) dari status layanan (`0` `OK`, `1` `WARN`, `2` `CRIT`, `3` `UNKNOWN`), menambahkan transisi `SOFT` ke `HARD` (`max_attempts` `1..10`) pada `src/report.sql`, peredaman notifikasi selama jendela `downtimes`, masa berlaku ACK (`ack_expires_at`), serta tabel agregasi per jam `samples_hourly`.
+- **Modul Backend Checkmk Ultimate (`src/ultimate.rs`)**: endpoint `GET /api/ultimate/hosts` (filter, sort, dan paginasi di PostgreSQL + ringkasan cache terbatas 2 detik), `GET /api/ultimate/hosts/{id}/services` (layanan + pohon inventaris HW/SW), `GET /api/ultimate/checks/{id}/series` (rentang `1h` hingga `365d` memakai `samples` dan `samples_hourly`), `GET /api/ultimate/search` tersaring RBAC, `saved_views` per pengguna, dan `POST /api/ultimate/bulk/preview` + `apply` dengan idempotency key (`bulk_operations`).
+- **Antarmuka web `web/index.html` berorientasi Checkmk Ultimate**: sidebar kiri (`Monitor`, `Setup`, `Customize`), pencarian global, panel kanan Tactical Overview collapsible, breadcrumb dengan pemulihan filter/halaman/posisi scroll, alur penuh `All Hosts -> Services of Host -> Detail & Grafik multi-rentang`, tab pohon inventaris HW/SW, serta dialog pratinjau/eksekusi ACK massal dan downtime.
+- **Paket agen native siap pasang ala `cmkagent-rust`**: `src/bin/win_service.rs` + `.cargo/config.toml` (static CRT bebas `VCRUNTIME140.dll`, Windows Service SCM `AntiHWmonitoringAgent`, dialog setup GUI Win32, serta CLI `configure`), definisi WiX `installers/wix/hwmonitoring-agent.wxs` menghasilkan `.msi` dengan wizard maupun silent `msiexec /qn`, paket Linux `.deb` dan `.rpm` dengan `postinst`/`prerm` systemd + `/etc/hwmonitoring/agent.env`, serta penandatanganan APK Android siap pasang di CI dan rilis.
+- **Simulator replika produksi dan perluasan uji**: penambahan `scripts/simulate-production.py` (`--self-test` mereplikasi 68 host `24 UP / 44 DOWN` dan 1.515 layanan `1.339 OK / 68 WARN / 98 CRIT / 10 UNKNOWN` lengkap latensi API `<200 ms` p95),Stage 4 pada `scripts/smoke.py`, uji DOM Ultimate pada `tests/dashboard.cjs`, serta baseline `v2.1.0` pada `scripts/test-upgrade.py`.
+
 ## v2.1.0 · Integrasi native NOC Command Center & Excel Exporter
 
 - Penggabungan penuh fitur `AddOn-cmk-Rust` ke dalam satu biner `server` di port `8080` berbasis PostgreSQL 16 tanpa container Docker terpisah, tanpa Apache CGI, dan tanpa tambahan dependensi crate di `Cargo.toml` / `Cargo.lock`.
