@@ -23,6 +23,8 @@ mod ingestion;
 mod management;
 #[path = "../rules.rs"]
 mod rules;
+#[path = "../scheduler.rs"]
+mod scheduler;
 #[path = "../snmp.rs"]
 mod snmp;
 struct App {
@@ -31,6 +33,8 @@ struct App {
     readers: ingestion::Readers,
     writers: ingestion::Writers,
     ultimate: ultimate::EngineState,
+    scheduler_cfg: scheduler::SchedulerConfig,
+    scheduler_stats: scheduler::SchedulerStats,
     agent: String,
     admin: String,
     viewer: Option<String>,
@@ -86,6 +90,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (16, include_str!("../migration_16.sql")),
     (17, include_str!("../migration_17.sql")),
     (18, include_str!("../migration_18.sql")),
+    (19, include_str!("../migration_19.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -509,6 +514,8 @@ async fn main() {
         writers: ingestion::Writers::open().await,
         readers: ingestion::Readers::open(db, role == "worker").await,
         ultimate: ultimate::EngineState::new(),
+        scheduler_cfg: scheduler::SchedulerConfig::from_env(),
+        scheduler_stats: scheduler::SchedulerStats::new(),
         agent,
         admin,
         pull,
@@ -742,6 +749,7 @@ async fn main() {
             "/api/ultimate/checkmk/test",
             post(ultimate::test_checkmk_compat),
         )
+        .route("/api/ultimate/scheduler", get(ultimate::scheduler_status))
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

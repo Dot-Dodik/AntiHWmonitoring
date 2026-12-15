@@ -63,10 +63,11 @@ impl Pull {
         } else {
             secret("PULL_TOKEN")
         };
+        let cfg = scheduler::SchedulerConfig::from_env();
         Self {
             targets,
             token,
-            slots: Arc::new(tokio::sync::Semaphore::new(32)),
+            slots: Arc::new(tokio::sync::Semaphore::new(cfg.concurrency)),
         }
     }
     pub fn verify_separation(&self, agent: &str, admin: &str) {
@@ -159,12 +160,23 @@ pub async fn store(
         Err(Code::CONFLICT)
     }
 }
+struct InFlightGuard<'a>(&'a scheduler::SchedulerStats);
+impl<'a> Drop for InFlightGuard<'a> {
+    fn drop(&mut self) {
+        self.0.dec_in_flight();
+    }
+}
+
 async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code> {
     let addr = a
         .pull
         .target(site, host)
         .ok_or(Code::UNPROCESSABLE_ENTITY)?;
-    let report = timeout(Duration::from_secs(8), async {
+    a.scheduler_stats.inc_attempted();
+    a.scheduler_stats.inc_in_flight();
+    let _guard = InFlightGuard(&a.scheduler_stats);
+    let wait = Duration::from_secs(a.scheduler_cfg.timeout_secs);
+    let report = match timeout(wait, async {
         if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
             snmp::snapshot(site, host, endpoint).await
         } else if let Some(endpoint) = addr.strip_prefix("cmk:") {
@@ -174,12 +186,29 @@ async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code>
         }
     })
     .await
-    .map_err(|_| Code::GATEWAY_TIMEOUT)?
-    .ok_or(Code::BAD_GATEWAY)?;
+    {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            a.scheduler_stats.inc_failed();
+            return Err(Code::BAD_GATEWAY);
+        }
+        Err(_) => {
+            a.scheduler_stats.inc_timed_out();
+            a.scheduler_stats.inc_failed();
+            return Err(Code::GATEWAY_TIMEOUT);
+        }
+    };
     if report.site != site || report.host != host || !report.valid() {
+        a.scheduler_stats.inc_failed();
         return Err(Code::BAD_GATEWAY);
     }
-    store(a, report, Some(revision), None, false).await
+    let res = store(a, report, Some(revision), None, false).await;
+    if res.is_ok() {
+        a.scheduler_stats.inc_succeeded();
+    } else {
+        a.scheduler_stats.inc_failed();
+    }
+    res
 }
 pub async fn schedule(a: Arc<App>, name: String) {
     let targets: Vec<_> = a.pull.targets.keys().cloned().collect();
@@ -190,6 +219,8 @@ pub async fn schedule(a: Arc<App>, name: String) {
     sites.sort_unstable();
     sites.dedup();
     let (mut good, mut bad) = (0i64, 0i64);
+    let batch_limit = i32::try_from(a.scheduler_cfg.batch_size).unwrap_or(48);
+    let base_interval = i32::try_from(a.scheduler_cfg.interval_secs).unwrap_or(60);
     loop {
         if let Err(e)=a.db().execute("INSERT INTO poll_workers(name,sites,heartbeat,succeeded,failed)
           VALUES($1,$2,now(),$3,$4) ON CONFLICT(name) DO UPDATE SET sites=excluded.sites,heartbeat=now(),
@@ -200,7 +231,14 @@ pub async fn schedule(a: Arc<App>, name: String) {
             continue
         }
         (good, bad) = (0, 0);
-        let rows = match a.db().query(include_str!("claim.sql"), &[&targets]).await {
+        let rows = match a
+            .db()
+            .query(
+                include_str!("claim.sql"),
+                &[&targets, &batch_limit, &base_interval],
+            )
+            .await
+        {
             Ok(rows) => rows,
             Err(e) => {
                 db_err(e);
@@ -208,26 +246,56 @@ pub async fn schedule(a: Arc<App>, name: String) {
                 continue;
             }
         };
-        let full = rows.len() == 32;
+        let full = rows.len() == a.scheduler_cfg.batch_size;
         let mut tasks = tokio::task::JoinSet::new();
         for row in rows {
             let a = a.clone();
             tasks.spawn(async move {
                 let _permit = a.pull.slots.clone().acquire_owned().await.unwrap();
-                let site: String = row.get(0);
-                let host: String = row.get(1);
-                if let Err(e) = collect(&a, &site, &host, row.get(2)).await {
-                    rustmon::log_event("WARN", "pull", &format!("pull {site}/{host}: {e}"));
-                    let _ = a
-                        .db()
-                        .execute(
-                            "UPDATE monitored_hosts SET next_poll = least(next_poll, now() + interval '15 seconds') WHERE site=$1 AND host=$2",
-                            &[&site, &host],
-                        )
-                        .await;
-                    return false;
+                let host_id: i64 = row.get(0);
+                let site: String = row.get(1);
+                let host: String = row.get(2);
+                let revision: i64 = row.get(3);
+                let prev_failures: i32 = row.get(4);
+                match collect(&a, &site, &host, revision).await {
+                    Ok(_) => {
+                        if prev_failures > 0 {
+                            let _ = a
+                                .db()
+                                .execute(
+                                    "UPDATE monitored_hosts SET consecutive_failures = 0, last_poll_error = '' WHERE id = $1::bigint",
+                                    &[&host_id],
+                                )
+                                .await;
+                            a.scheduler_stats.inc_recoveries();
+                        }
+                        true
+                    }
+                    Err(e) => {
+                        let next_fail = prev_failures.saturating_add(1).min(1000);
+                        let backoff = scheduler::next_retry_secs(
+                            next_fail as u32,
+                            a.scheduler_cfg.retry_base_secs,
+                            a.scheduler_cfg.retry_max_secs,
+                            host_id,
+                        ) as f64;
+                        let err_msg: String = format!("{e}").chars().take(240).collect();
+                        rustmon::log_event("WARN", "pull", &format!("pull {site}/{host} fail #{next_fail}: {err_msg} (retry {backoff}s)"));
+                        let _ = a
+                            .db()
+                            .execute(
+                                "UPDATE monitored_hosts
+                                 SET consecutive_failures = $2::int,
+                                     last_poll_error = $3::text,
+                                     next_poll = now() + make_interval(secs => $4::float8)
+                                 WHERE id = $1::bigint",
+                                &[&host_id, &next_fail, &err_msg, &backoff],
+                            )
+                            .await;
+                        a.scheduler_stats.inc_retries();
+                        false
+                    }
                 }
-                true
             });
         }
         while let Some(done) = tasks.join_next().await {

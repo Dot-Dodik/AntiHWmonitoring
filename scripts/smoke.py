@@ -387,3 +387,10 @@ assert act_res['activated'] >= 1 and act_res['status'] == 'activated'
 compat_res = api('ultimate/checkmk/test', admin, dict(site='compat', host='cmk-preview', payload=cmk_raw))
 assert compat_res['compatible'] is True and len(compat_res['discovered_services']) >= 3
 print('PASS v5.0.0 Setup SNMP rules, service discovery, pending changes activate/discard & Checkmk compat')
+
+# Stage 7. v6.0.0 Rust monitoring scheduler & state machine telemetry.
+sched = api('ultimate/scheduler')
+assert sched['config']['concurrency'] >= 1 and sched['config']['retry_base_secs'] >= 5
+assert 'polls_attempted' in sched['stats'] and 'recoveries' in sched['stats']
+assert sched['state_machine']['services_total'] >= 1 and isinstance(sched['failing_hosts'], list)
+print('PASS v6.0.0 scheduler telemetry & state machine API')

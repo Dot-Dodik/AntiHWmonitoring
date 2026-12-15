@@ -45,19 +45,20 @@ Berbeda dari cabang pembanding `HWMonitoring`, repo `AntiHWmonitoring` sudah mem
 
 ### Matriks status fitur saat ini (baseline v2.1.0)
 
-| Domain fitur | Status saat rilis v5.0.0 | Keterangan |
+| Domain fitur | Status saat rilis v6.0.0 | Keterangan |
 |---|---|---|
-| Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji CI | Migrasi idempoten dari revisi 9, 13, 15, 16, dan 17 ke revisi 18. |
-| Auto-update GHCR nol-kompilasi + backup/restore PostgreSQL | Tersedia di v4.0.0 & v5.0.0 | `.github/workflows/ghcr.yml`, `compose.ghcr.yaml`, `scripts/auto-update.sh`, dan `scripts/restore-backup.sh`. |
+| Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji CI | Migrasi idempoten dari revisi 9, 13, 15, 16, 17, dan 18 ke revisi 19. |
+| Auto-update GHCR nol-kompilasi + backup/restore PostgreSQL | Tersedia di v4.0.0 sampai v6.0.0 | `.github/workflows/ghcr.yml`, `compose.ghcr.yaml`, `scripts/auto-update.sh`, dan `scripts/restore-backup.sh`. |
 | NOC Command Center & Excel `.xlsx` Exporter native | Teruji paritas (`verify-addon-parity.py`) | Berjalan di `/noc` dan `/export` dalam satu biner `server`; perbandingan diuji otomatis di CI. |
 | Antarmuka Checkmk Ultimate (`All Hosts -> Services of Host -> Detail & Grafik` multi-rentang, HW/SW tree, Saved Views) | Tersedia & teruji DOM | Diimplementasikan pada `web/index.html` dan `src/ultimate.rs`. |
 | Setup workflows (`Pending changes`, `SNMP rules`, `Service Discovery`, dan uji `Checkmk compat`) | Tersedia & teruji smoke (v5.0.0) | Skema revisi 18 (`src/migration_18.sql`), `/api/ultimate/changes*`, `/api/ultimate/snmp-rules*`, `/api/ultimate/hosts/{id}/discover`, `/api/ultimate/checkmk/test`. |
-| Pemisahan state Host (`UP`/`DOWN`/`UNREACHABLE`) vs Service (`OK`/`WARN`/`CRIT`/`UNKNOWN`) + `SOFT`/`HARD` + downtime + ACK expiry | Teruji smoke | Skema revisi 16/17/18, `src/report.sql`, dan maintenance leader loop. |
+| Mesin scheduler Rust 5.000 host, retry backoff eksponensial & pemulihan otomatis | Tersedia & teruji unit + smoke (v6.0.0) | `src/scheduler.rs`, `src/migration_19.sql`, `src/claim.sql`, `GET /api/ultimate/scheduler`, dan `--scheduler-5000`. |
+| Pemisahan state Host (`UP`/`DOWN`/`UNREACHABLE`) vs Service (`OK`/`WARN`/`CRIT`/`UNKNOWN`) + `SOFT`/`HARD` + downtime + ACK expiry | Teruji smoke | Skema revisi 16 sampai 19, `src/report.sql`, dan maintenance leader loop. |
 | Kampanye rollout bertahap + rollback otomatis + audit kepatuhan & telemetri storage | Tersedia & teruji smoke | Endpoint `/api/ultimate/rollouts*`, `/api/ultimate/storage`, `/api/ultimate/compliance`. |
 | Batch ingest + adaptor Checkmk Raw, Prometheus, dan OTLP cloud | Tersedia & teruji unit + smoke | `src/compat.rs`, `/api/ingest/batch`, `cmk:IP:PORT`, `/api/ingest/prometheus`, `/api/ingest/otel`. |
-| Installer agen native (`.msi` GUI+Silent, `.deb`/`.rpm` `postinst`, signed `.apk`) | Tersedia di workflow rilis v5.0.0 | `src/bin/win_service.rs`, `hwmonitoring-agent.wxs`, `scripts/package-agent.py`, dan `.github/workflows/release.yml`. |
-| Rollup multi-tier (`5m`/`1h`/`1d`), simulator 68 host & 1.000 host, pengukur biaya modul | Teruji unit + CI | `scripts/simulate-production.py`, `scripts/benchmark.py`, dan `scripts/benchmark-modules.py`. |
-| Scheduler skala menengah/besar (5.000-10.000 host / 24 jam) & migrasi Checkmk produksi OMV | Menunggu lab & persetujuan (`v6.0`-`v10.0`) | Memerlukan mesin lab terpisah di luar OMV `i3-7100` produksi dan persetujuan cutover bertahap. |
+| Installer agen native (`.msi` GUI+Silent, `.deb`/`.rpm` `postinst`, signed `.apk`) | Tersedia di workflow rilis v6.0.0 | `src/bin/win_service.rs`, `hwmonitoring-agent.wxs`, `scripts/package-agent.py`, dan `.github/workflows/release.yml`. |
+| Rollup multi-tier (`5m`/`1h`/`1d`), simulator 68, 1.000 & 5.000 host, pengukur biaya modul | Teruji unit + CI | `scripts/simulate-production.py`, `scripts/benchmark.py`, dan `scripts/benchmark-modules.py`. |
+| Retensi histori partisi jangka panjang, verifikasi penuh AddOn, & uji 10.000 host 24 jam | Menunggu lab & tahapan `v7.0`-`v10.0` | Memerlukan mesin lab terpisah di luar OMV `i3-7100` produksi dan persetujuan cutover bertahap. |
 
 ## 3. Temuan produksi pada 15 Desember 2026
 
@@ -167,7 +168,8 @@ Profil **Eco** (120 detik), **Balanced** (60 detik), dan **Performance** (60 det
 - [x] Bangun kerangka UI Checkmk Ultimate (`web/index.html`, `src/ultimate.rs`), adaptor Checkmk/Prometheus/OTel (`src/compat.rs`), installer agen native (`.msi`/`.deb`/`.rpm`/signed `.apk`), dan auto-update GHCR (`scripts/auto-update.sh`).
 - [x] Tambahkan skrip verifikasi paritas AddOn (`scripts/verify-addon-parity.py`) dan pengukur biaya modul (`scripts/benchmark-modules.py`) serta mutakhirkan `README.md`.
 - [x] Tuntaskan Setup workflows `v5.0.0`: skema revisi 18 (`src/migration_18.sql`), `Pending changes` (aktivasi & pembatalan), `SNMP rules`, `Service Discovery` per host (`monitored`/`undecided`/`vanished`), serta uji kompatibilitas parser agen Checkmk Raw (`POST /api/ultimate/checkmk/test`).
-- [ ] Jalankan uji ketahanan fisik 24 jam penuh (`5.000` sampai `10.000` host pada tahap `v6.0`-`v9.0` via `scripts/endurance.py 24h`) di mesin lab terpisah dan siapkan cutover bertahap hanya setelah persetujuan pemilik server (`v10.0`).
+- [x] Bangun mesin scheduler & state machine Rust mandiri `v6.0.0`: `src/scheduler.rs`, migrasi revisi 19 (`consecutive_failures`, `last_poll_error`), retry backoff eksponensial + pemulihan otomatis, endpoint `/api/ultimate/scheduler`, dan simulator 5.000 host (`--scheduler-5000`).
+- [ ] Jalankan uji histori/partisi (`v7.0`), verifikasi penuh AddOn (`v8.0`), serta uji ketahanan fisik 24 jam penuh (`10.000` host pada `v9.0` via `scripts/endurance.py 24h`) di mesin lab terpisah sebelum cutover bertahap (`v10.0`).
 
 **Data produksi yang masih perlu divalidasi di lab** meliputi interval polling aktual, ukuran respons agen per host, jumlah metrik per layanan, kebutuhan retensi riil, jumlah operator serentak, serta kompatibilitas plugin lokal. Pengembangan navigasi, tabel, dan state machine dapat langsung dimulai memakai data sintetis.
 

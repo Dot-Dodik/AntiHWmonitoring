@@ -361,9 +361,115 @@ def verify_operator_1000(port, agent_token, admin_token, sql, _server):
     }))
 
 
+def verify_scheduler_5000(port, agent_token, admin_token, sql, _server):
+    base_url = f"http://{LOCAL}:{port}"
+    t0 = time.perf_counter()
+    batch = []
+    for h in range(5000):
+        site = SITES[h % len(SITES)]
+        host_name = f"sched-node-{h + 1:05d}"
+        batch.append({
+            "version": 2,
+            "site": site,
+            "host": host_name,
+            "complete": True,
+            "metrics": [
+                {"id": "CPU", "unit": "percent", "value": float((h * 7) % 97), "limits": {"warn": 80.0, "crit": 95.0}},
+                {"id": "Memory", "unit": "percent", "value": float((h * 5) % 91), "limits": {"warn": 80.0, "crit": 95.0}},
+                {"id": "Filesystem /", "unit": "percent", "value": 45.0, "limits": {"warn": 80.0, "crit": 95.0}},
+            ],
+        })
+        if len(batch) == 50:
+            code, res, _ = http_json(base_url, "/api/ingest/batch", agent_token, batch)
+            assert code == 200 and res["accepted"] == 50, (code, res)
+            batch = []
+
+    # Verify SOFT -> HARD -> OK transitions and parent DOWN -> child UNREACHABLE state machine.
+    sql("UPDATE monitored_hosts SET parent_host = 'sched-node-00001' WHERE host = 'sched-node-00002'")
+    sql(
+        "UPDATE monitored_hosts "
+        "SET last_seen = now() - interval '300 seconds', host_state = 1, consecutive_failures = 3, last_poll_error = '504 Gateway Timeout' "
+        "WHERE host = 'sched-node-00001'"
+    )
+    sql(
+        "UPDATE monitored_hosts h "
+        "SET last_seen = now() - interval '300 seconds', "
+        "host_state = CASE WHEN EXISTS (SELECT 1 FROM monitored_hosts p WHERE p.host = h.parent_host AND p.host_state <> 0) THEN 2 ELSE 1 END "
+        "WHERE h.host = 'sched-node-00002'"
+    )
+    sql("UPDATE checks SET max_attempts = 3 WHERE host = 'sched-node-00003' AND service = 'CPU'")
+    for _ in range(2):
+        c_soft, _, _ = http_json(
+            base_url,
+            "/api/ingest",
+            agent_token,
+            {
+                "version": 2,
+                "site": SITES[2],
+                "host": "sched-node-00003",
+                "complete": True,
+                "metrics": [
+                    {"id": "CPU", "unit": "percent", "value": 98.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                    {"id": "Memory", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                    {"id": "Filesystem /", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                ],
+            },
+        )
+        assert c_soft == 204
+    assert sql("SELECT state_type || ':' || attempt FROM checks WHERE host = 'sched-node-00003' AND service = 'CPU'") in ("SOFT:2", "HARD:3")
+    http_json(
+        base_url,
+        "/api/ingest",
+        agent_token,
+        {
+            "version": 2,
+            "site": SITES[2],
+            "host": "sched-node-00003",
+            "complete": True,
+            "metrics": [
+                {"id": "CPU", "unit": "percent", "value": 98.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                {"id": "Memory", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                {"id": "Filesystem /", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+            ],
+        },
+    )
+    assert sql("SELECT state_type || ':' || attempt FROM checks WHERE host = 'sched-node-00003' AND service = 'CPU'") == "HARD:3"
+    http_json(
+        base_url,
+        "/api/ingest",
+        agent_token,
+        {
+            "version": 2,
+            "site": SITES[2],
+            "host": "sched-node-00003",
+            "complete": True,
+            "metrics": [
+                {"id": "CPU", "unit": "percent", "value": 15.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                {"id": "Memory", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+                {"id": "Filesystem /", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+            ],
+        },
+    )
+    assert sql("SELECT state || ':' || state_type FROM checks WHERE host = 'sched-node-00003' AND service = 'CPU'") == "OK:HARD"
+
+    code, sched, lat = http_json(base_url, "/api/ultimate/scheduler", admin_token)
+    assert code == 200 and lat < 500.0, (code, lat)
+    sm = sched["state_machine"]
+    assert sm["hosts_up"] >= 4998 and sm["hosts_down"] >= 1 and sm["hosts_unreachable"] >= 1, sm
+    assert len(sched["failing_hosts"]) >= 1 and sched["failing_hosts"][0]["consecutive_failures"] == 3
+    print("PASS scheduler-5000 (5,000 hosts / SOFT->HARD->OK / DOWN->UNREACHABLE):", json.dumps({
+        "hosts_up": sm["hosts_up"],
+        "hosts_down": sm["hosts_down"],
+        "hosts_unreachable": sm["hosts_unreachable"],
+        "scheduler_api_ms": round(lat, 2),
+        "elapsed_s": round(time.perf_counter() - t0, 3),
+    }))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--scheduler-5000", action="store_true")
     parser.add_argument("--url", help="External lab server URL (never production)")
     parser.add_argument("--agent-token", default="")
     parser.add_argument("--admin-token", default="")
@@ -376,6 +482,10 @@ def main():
     parser.add_argument("--clients", type=int, default=0)
     args = parser.parse_args()
 
+    if args.scheduler_5000:
+        with tempfile.TemporaryDirectory() as directory:
+            run_isolated_pg(Path(directory), verify_scheduler_5000)
+        return
     if args.self_test:
         runner = verify_operator_1000 if args.preset == "operator-1000" else verify_self_test
         with tempfile.TemporaryDirectory() as directory:

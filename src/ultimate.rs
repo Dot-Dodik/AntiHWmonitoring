@@ -509,6 +509,12 @@ pub async fn search(
             Role::Viewer,
         ),
         ("Monitor: Downtimes", "view", "downtimes", Role::Viewer),
+        (
+            "Monitor: Scheduler & State Machine",
+            "view",
+            "scheduler",
+            Role::Viewer,
+        ),
         ("Monitor: NOC Command Center", "link", "/noc", Role::Viewer),
         (
             "Monitor: Excel Exporter (.xlsx)",
@@ -2036,4 +2042,58 @@ pub async fn test_checkmk_compat(
         "discovered_services": discovered_services,
         "report": snap
     })))
+}
+
+pub async fn scheduler_status(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT jsonb_build_object(
+               'state_machine', jsonb_build_object(
+                 'hosts_up', (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled' AND host_state=0),
+                 'hosts_down', (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled' AND host_state=1),
+                 'hosts_unreachable', (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled' AND host_state=2),
+                 'services_soft', (SELECT count(*)::bigint FROM checks WHERE decision='active' AND state_type='SOFT'),
+                 'services_hard', (SELECT count(*)::bigint FROM checks WHERE decision='active' AND state_type='HARD'),
+                 'services_total', (SELECT count(*)::bigint FROM checks WHERE decision='active')
+               ),
+               'failing_hosts', coalesce((
+                 SELECT jsonb_agg(x) FROM (
+                   SELECT id, site, host, host_state, consecutive_failures, last_poll_error, next_poll
+                   FROM monitored_hosts
+                   WHERE status = 'enabled' AND consecutive_failures > 0
+                   ORDER BY consecutive_failures DESC, next_poll ASC
+                   LIMIT 20
+                 ) x
+               ), '[]'::jsonb)
+             )",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    let mut out: Value = row.get(0);
+    let snap = a.scheduler_stats.snapshot();
+    out["config"] = serde_json::json!({
+        "profile": a.scheduler_cfg.profile.as_str(),
+        "concurrency": a.scheduler_cfg.concurrency,
+        "timeout_secs": a.scheduler_cfg.timeout_secs,
+        "retry_base_secs": a.scheduler_cfg.retry_base_secs,
+        "retry_max_secs": a.scheduler_cfg.retry_max_secs,
+        "batch_size": a.scheduler_cfg.batch_size,
+        "interval_secs": a.scheduler_cfg.interval_secs
+    });
+    out["stats"] = serde_json::json!({
+        "polls_attempted": snap.polls_attempted,
+        "polls_succeeded": snap.polls_succeeded,
+        "polls_timed_out": snap.polls_timed_out,
+        "polls_failed": snap.polls_failed,
+        "retries_scheduled": snap.retries_scheduled,
+        "recoveries": snap.recoveries,
+        "in_flight": snap.in_flight
+    });
+    Ok(Json(out))
 }

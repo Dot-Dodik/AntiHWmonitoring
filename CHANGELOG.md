@@ -1,5 +1,12 @@
 # Changelog
 
+## v6.0.0 · Mesin Scheduler & State Machine Rust Mandiri (Skala 5.000 Host)
+
+- **Modul scheduler mandiri & backoff eksponensial (`src/scheduler.rs`)**: mendukung profil `eco`/`balanced`/`performance`, batas konkurensi terukur (`POLL_CONCURRENCY`), timeout adaptif (`POLL_TIMEOUT_SECS`), ukuran batch klaim dinamis (`POLL_BATCH_SIZE`), telemetri atomik bebas-kunci (`polls_attempted`, `polls_succeeded`, `polls_timed_out`, `polls_failed`, `retries_scheduled`, `recoveries`, `in_flight`), serta helper murni transisi `SOFT`/`HARD`/`OK` dan `UP`/`DOWN`/`UNREACHABLE` tanpa ketergantungan Nagios.
+- **Skema revisi 19 (`src/migration_19.sql`, `src/claim.sql`, `src/management.rs`)**: menambahkan kolom `consecutive_failures` beserta `last_poll_error` pada `monitored_hosts` plus indeks antrean retry parsial, memparametrisasi ukuran batch dan interval dasar pada `src/claim.sql`, menerapkan retry backoff eksponensial + jitter per host saat gagal, dan pemulihan otomatis (`consecutive_failures = 0`) begitu target kembali sehat.
+- **Endpoint & tampilan Scheduler UI (`src/ultimate.rs`, `web/index.html`)**: endpoint `GET /api/ultimate/scheduler` dan modal **Scheduler** di sidebar Monitor menampilkan profil aktif, counter polling real-time, ringkasan state machine Host/Service, serta daftar host dalam antrean retry/backoff.
+- **Simulator 5.000 host & uji upgrade (`scripts/simulate-production.py`, `scripts/smoke.py`, `scripts/test-upgrade.py`)**: mode `--scheduler-5000` untuk menguji 5.000 host batch ingest, transisi `SOFT -> HARD -> OK`, dependensi parent `DOWN` -> `UNREACHABLE`, Tahap 7 pada `smoke.py`, dan baseline `v5.0.0` ke skema revisi 19.
+
 ## v5.0.0 · Setup, Aturan SNMP, Service Discovery, Pending Changes, dan Kompatibilitas Checkmk Raw
 
 - **Skema revisi 18 (`src/migration_18.sql`)**: menambahkan tabel `snmp_rules` (aturan profil OID SNMPv2c/v3 per site dan pola host) serta `pending_changes` (antrean aktivasi dan pembatalan perubahan Setup yang diaudit).
