@@ -57,23 +57,130 @@ flowchart TD
     API --> WH
 ```
 
-## Jalankan dengan Docker Compose
+## Instalasi dari awal ke container (Ubuntu Server dan OpenMediaVault)
 
-Prasyarat: Linux, macOS, atau WSL dengan Docker, Compose v2 (`--wait`), `sh`, dan OpenSSL.
+Prasyarat umum adalah mesin x86_64 dengan Git, OpenSSL, Docker Engine, dan plugin Compose v2 (`docker compose`). Skrip `scripts/init.sh` membuat `.env` berizin `0600` berisi token acak dan tidak menimpa berkas yang sudah ada. Jangan memasukkan `.env`, dump database, sertifikat privat, atau token ke Git. Jika volume database sudah terinisialisasi, mengubah `DB_PASSWORD` di `.env` saja tidak mengganti kata sandi di PostgreSQL.
+
+Secara bawaan `BIND_IP` terikat ke `127.0.0.1` (`PORT=8080`). Untuk server LAN tanpa tampilan desktop, atur `BIND_IP=0.0.0.0` (atau IP LAN server tersebut) di `.env`, atau pertahankan `127.0.0.1` di belakang reverse proxy HTTPS. Jangan membuka endpoint HTTP polos langsung ke internet.
+
+### 1. Ubuntu Server (22.04 atau 24.04 LTS)
+
+Langkah berikut berlaku pada instalasi Ubuntu Server baru yang belum memiliki Git maupun Docker.
+
+1. Pasang paket dasar, repositori resmi Docker Engine, dan plugin Compose v2:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl gnupg git openssl
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+. /etc/os-release
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
+newgrp docker
+```
+
+2. Clone repositori ke `/opt/antihwmonitoring` (karena repositori bersifat privat, gunakan SSH deploy key atau Personal Access Token GitHub saat clone):
+
+```sh
+sudo mkdir -p /opt/antihwmonitoring
+sudo chown -R "$USER:$USER" /opt/antihwmonitoring
+git clone https://github.com/Dot-Dodik/AntiHWmonitoring.git /opt/antihwmonitoring
+cd /opt/antihwmonitoring
+```
+
+3. Buat konfigurasi awal, izinkan akses jaringan lokal bila perlu (sesuaikan subnet LAN Anda), lalu bangun dan jalankan container:
 
 ```sh
 sh scripts/init.sh
+printf 'BIND_IP=0.0.0.0\nSAMPLES_RETENTION_DAYS=30\n' >> .env
 docker compose config --quiet
 docker compose build server
 docker compose up -d --wait
 docker compose ps
 ```
 
-Buka `http://127.0.0.1:8080`, ambil nilai `ADMIN_TOKEN` dari `.env` lokal, lalu masukkan ke form login. Laporan pertama dari container `collector` muncul dalam sekitar 15 detik. Klik salah satu service untuk melihat grafik, laporan SLA 24 jam, aturan ambang, dan catatan acknowledgement (`ACK`). Dari bilah atas, tekan **NOC** (`/noc`) untuk NOC Command Center dan Cardbook PIC, atau **Excel** (`/export`) untuk mengunduh laporan historis `.xlsx` beserta grafik garis native.
+4. Ambil `ADMIN_TOKEN` untuk login pertama kali, dan buka firewall `ufw` hanya dari subnet LAN jika `ufw` aktif:
 
-Skrip `scripts/init.sh` membuat `.env` berizin `0600` berisi token acak dan tidak menimpa berkas yang sudah ada. Jangan memasukkan `.env`, dump database, sertifikat privat, atau token ke Git. Jika database sudah terinisialisasi, mengubah `DB_PASSWORD` di `.env` saja tidak mengganti kata sandi di volume PostgreSQL.
+```sh
+grep '^ADMIN_TOKEN=' .env
+sudo ufw allow from 192.168.0.0/16 to any port 8080 proto tcp
+```
 
-Port dashboard hanya terikat ke `127.0.0.1` (`PORT`, bawaan `8080`). Pada server jarak jauh, akses melalui tunnel privat atau reverse proxy HTTPS. Jangan membuka endpoint HTTP langsung ke internet.
+5. Buka `http://<IP-UBUNTU>:8080` di browser dan masuk memakai `ADMIN_TOKEN`. Laporan pertama dari container `collector` muncul dalam sekitar 15 detik. Dari bilah atas, buka **NOC** (`/noc`) untuk NOC Command Center dan Cardbook PIC, atau **Excel** (`/export`) untuk laporan historis `.xlsx`.
+
+### 2. OpenMediaVault (OMV 6 atau OMV 7)
+
+OpenMediaVault memakai Debian sebagai sistem dasar dan memakai port `80` (atau port custom OMV) untuk Web GUI. Letakkan direktori penyimpanan Docker maupun folder aplikasi di disk data (`/srv/dev-disk-by-uuid-...`) agar drive sistem root OMV tidak cepat penuh.
+
+Prasyarat di Web GUI OpenMediaVault sebelum instalasi:
+
+1. Pasang **omv-extras** dan plugin **openmediavault-compose** lewat menu `System -> Plugins`, lalu aktifkan **SSH** di `Services -> SSH`.
+2. Buka `Services -> Compose -> Settings`, arahkan `Docker storage` ke folder pada disk data (misalnya `/srv/dev-disk-by-uuid-<UUID>/docker`), lalu simpan dan klik `Install Docker` jika Docker belum aktif.
+
+#### Opsi A: Deploy via SSH OMV (disarankan untuk build awal)
+
+1. Masuk via SSH ke OMV, cari nama folder UUID disk data di `/srv`, lalu clone repositori:
+
+```sh
+ls -d /srv/dev-disk-by-uuid-*
+APP_DIR="/srv/dev-disk-by-uuid-<UUID>/appdata/antihwmonitoring"
+sudo mkdir -p "$APP_DIR"
+sudo chown -R "$USER:$USER" "$APP_DIR"
+git clone https://github.com/Dot-Dodik/AntiHWmonitoring.git "$APP_DIR"
+cd "$APP_DIR"
+```
+
+2. Buat `.env`, ganti `PORT` ke `8088` agar tidak bentrok dengan port layanan OMV lain, dan aktifkan `BIND_IP=0.0.0.0` untuk akses dari LAN:
+
+```sh
+sh scripts/init.sh
+sed -i 's/^PORT=8080$/PORT=8088/' .env
+printf 'BIND_IP=0.0.0.0\nSAMPLES_RETENTION_DAYS=30\n' >> .env
+docker compose config --quiet
+docker compose build server
+docker compose up -d --wait
+docker compose ps
+```
+
+3. Cek token admin dengan `grep '^ADMIN_TOKEN=' .env`, lalu buka `http://<IP-OMV>:8088`, `http://<IP-OMV>:8088/noc`, dan `http://<IP-OMV>:8088/export`.
+
+#### Opsi B: Kelola lewat Web GUI OMV (`Services -> Compose -> Files`)
+
+Setelah `docker compose build server` selesai membangun image `rustmon:2.1.0` dan `.env` sudah dibuat pada Opsi A:
+
+1. Di Web GUI OMV, atur `Shared folder` pada `Services -> Compose -> Settings` agar mengarah ke folder `appdata` pada disk data Anda.
+2. Buka `Services -> Compose -> Files -> Import` (atau `+ Add`), salin isi `compose.yaml` beserta variabel dari `.env` ke tab `Environment`, lalu simpan.
+3. Jalankan atau hentikan stack langsung dari tombol **Up**, **Down**, **Restart**, dan **Logs** di menu `Services -> Compose -> Files`. Jika memperbarui versi nantinya, jalankan `git pull` dan `docker compose build server` lagi lewat SSH sebelum menekan **Up** di OMV GUI.
+
+### 3. Memantau host bare-metal Ubuntu dan OMV serta cara pembaruan
+
+Container `collector` hanya membaca `/proc/stat`, `/proc/meminfo`, dan root filesystem container. Untuk memantau suhu, inode disk nyata, status systemd, dan seluruh filesystem di server Ubuntu atau NAS OpenMediaVault secara langsung, pasang paket agen `.deb` dari halaman GitHub Releases (`v2.1.0`; jika repo masih privat, unduh berkas `.deb` lewat browser atau `gh release download v2.1.0`):
+
+```sh
+curl -fsSLO https://github.com/Dot-Dodik/AntiHWmonitoring/releases/download/v2.1.0/hwmonitoring-agent-2.1.0-linux-amd64.deb
+curl -fsSLO https://github.com/Dot-Dodik/AntiHWmonitoring/releases/download/v2.1.0/hwmonitoring-agent-2.1.0-linux-amd64.deb.sha256
+sha256sum -c hwmonitoring-agent-2.1.0-linux-amd64.deb.sha256
+sudo dpkg -i hwmonitoring-agent-2.1.0-linux-amd64.deb
+```
+
+Isi `/etc/hwmonitoring/agent.env` (`SERVER_ADDR`, `AGENT_TOKEN` dari `.env` server, `SITE`, dan `MONITOR_HOST` unik per server), lalu aktifkan servicenya:
+
+```sh
+sudo systemctl enable --now hwmonitoring-agent
+```
+
+Untuk memperbarui container ke rilis terbaru di Ubuntu maupun OMV tanpa menghapus data volume PostgreSQL `pgdata`:
+
+```sh
+git pull
+docker compose build server
+docker compose up -d --wait
+```
 
 ## Layanan yang berjalan
 
