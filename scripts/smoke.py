@@ -358,3 +358,32 @@ assert st_info['database_bytes'] > 0 and len(st_info['tables']) == 6
 comp_info = api('ultimate/compliance?since_hours=24')
 assert len(comp_info['audit_events']) >= 1 and comp_info['sla_summary']['rollout_campaigns'] >= 1
 print('PASS batch ingest, Checkmk/Prometheus/OTLP adapters, rollout auto-rollback, storage & compliance APIs')
+
+# Stage 6. v5.0.0 Setup workflows: SNMP rules, Service Discovery, Pending Changes (discard/activate) & Checkmk compat.
+snmp_rule = api('ultimate/snmp-rules', admin, dict(
+    name='smoke-snmp-rule',
+    site='compat',
+    host_pattern='cmk-*',
+    snmp_version='v3',
+    oid_profile='ifaces',
+    interval_seconds=60,
+    timeout_seconds=5,
+))
+assert snmp_rule['name'] == 'smoke-snmp-rule'
+assert any(r['id'] == snmp_rule['id'] for r in api('ultimate/snmp-rules'))
+chg_before = api('ultimate/changes')
+assert chg_before['pending_count'] >= 1
+
+disc = api('ultimate/hosts/' + str(h_ids[0]) + '/discover', admin, dict(checkmk_raw=cmk_raw, stage=True))
+assert 'monitored' in disc and 'undecided' in disc and disc['staged'] is True
+
+disc_res = api('ultimate/changes/discard', admin, {})
+assert disc_res['discarded'] >= 1 and disc_res['status'] == 'discarded'
+
+api('ultimate/snmp-rules/' + str(snmp_rule['id']), admin, None, 204, None, 'DELETE')
+act_res = api('ultimate/changes/activate', admin, {})
+assert act_res['activated'] >= 1 and act_res['status'] == 'activated'
+
+compat_res = api('ultimate/checkmk/test', admin, dict(site='compat', host='cmk-preview', payload=cmk_raw))
+assert compat_res['compatible'] is True and len(compat_res['discovered_services']) >= 3
+print('PASS v5.0.0 Setup SNMP rules, service discovery, pending changes activate/discard & Checkmk compat')

@@ -523,6 +523,19 @@ pub async fn search(
             Role::Viewer,
         ),
         (
+            "Setup: Pending Changes",
+            "view",
+            "pending-changes",
+            Role::Viewer,
+        ),
+        ("Setup: SNMP Rules", "view", "snmp-rules", Role::Viewer),
+        (
+            "Setup: Checkmk Compat",
+            "view",
+            "checkmk-compat",
+            Role::Operator,
+        ),
+        (
             "Setup: Agent Packages (.msi/.deb/.rpm/.apk)",
             "view",
             "agents",
@@ -1504,5 +1517,523 @@ mod tests {
         assert_eq!(range_spec("1h"), ("1h", 3600, "raw"));
         assert_eq!(range_spec("7d"), ("7d", 7 * 86_400, "hourly"));
         assert_eq!(range_spec("365d"), ("365d", 365 * 86_400, "daily"));
+        assert!(snmp_pattern_matches("*", "srv-core-01"));
+        assert!(snmp_pattern_matches("srv-*", "srv-core-01"));
+        assert!(!snmp_pattern_matches("omv-*", "srv-core-01"));
+        assert_eq!(
+            extract_checkmk_sections(
+                "<<<check_mk>>>\nVersion: 2.3.0\n<<<cpu>>>\n0.4 0.3 0.2 1/120 4"
+            ),
+            vec!["check_mk".to_string(), "cpu".to_string()]
+        );
     }
+}
+
+pub fn snmp_pattern_matches(pattern: &str, host: &str) -> bool {
+    let p = pattern.trim().to_ascii_lowercase();
+    let h = host.trim().to_ascii_lowercase();
+    if p.is_empty() || p == "*" {
+        return true;
+    }
+    if !p.contains('*') {
+        return p == h;
+    }
+    let needle = p.replace('*', "");
+    h.contains(&needle)
+}
+
+pub fn extract_checkmk_sections(payload: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in payload.lines() {
+        let line = raw.trim();
+        if let Some(sec) = line.strip_prefix("<<<").and_then(|s| s.strip_suffix(">>>")) {
+            let name = sec.split(':').next().unwrap_or("").trim();
+            if !name.is_empty() && !out.iter().any(|x| x == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub async fn list_changes(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT jsonb_build_object(
+               'pending_count', (SELECT count(*)::bigint FROM pending_changes WHERE status = 'pending'),
+               'items', coalesce((
+                 SELECT jsonb_agg(x) FROM (
+                   SELECT id, kind, site, target, summary, payload, actor, status,
+                          created_at, resolved_at, resolved_by
+                   FROM pending_changes
+                   ORDER BY (status = 'pending') DESC, id DESC
+                   LIMIT 50
+                 ) x
+               ), '[]'::jsonb)
+             )",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn activate_changes(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let row = a
+        .db()
+        .query_one(
+            "WITH act AS (
+               UPDATE pending_changes
+               SET status = 'activated', resolved_at = now(), resolved_by = $1::text
+               WHERE status = 'pending'
+               RETURNING id
+             ),
+             aud AS (
+               INSERT INTO access_audit(actor, role, action, status)
+               VALUES ($1::text, 'admin', 'POST /api/ultimate/changes/activate', 200)
+             )
+             SELECT count(*)::bigint FROM act",
+            &[&user.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    let activated: i64 = row.get(0);
+    a.ultimate.invalidate_cache();
+    Ok(Json(serde_json::json!({
+        "activated": activated,
+        "status": "activated"
+    })))
+}
+
+pub async fn discard_changes(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let row = a
+        .db()
+        .query_one(
+            "WITH disc AS (
+               UPDATE pending_changes
+               SET status = 'discarded', resolved_at = now(), resolved_by = $1::text
+               WHERE status = 'pending'
+               RETURNING id
+             )
+             SELECT count(*)::bigint FROM disc",
+            &[&user.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    let discarded: i64 = row.get(0);
+    a.ultimate.invalidate_cache();
+    Ok(Json(serde_json::json!({
+        "discarded": discarded,
+        "status": "discarded"
+    })))
+}
+
+pub async fn list_snmp_rules(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
+               SELECT id, name, site, host_pattern, snmp_version, oid_profile,
+                      interval_seconds, timeout_seconds, enabled, created_by, updated_at
+               FROM snmp_rules
+               ORDER BY id DESC
+               LIMIT 200
+             ) x",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveSnmpRuleRequest {
+    name: String,
+    #[serde(default)]
+    site: String,
+    #[serde(default = "default_host_pattern")]
+    host_pattern: String,
+    #[serde(default = "default_snmp_version")]
+    snmp_version: String,
+    #[serde(default = "default_oid_profile")]
+    oid_profile: String,
+    #[serde(default = "default_snmp_interval")]
+    interval_seconds: i32,
+    #[serde(default = "default_snmp_timeout")]
+    timeout_seconds: i32,
+    #[serde(default = "default_enabled")]
+    enabled: bool,
+}
+
+fn default_host_pattern() -> String {
+    "*".into()
+}
+fn default_snmp_version() -> String {
+    "v2c".into()
+}
+fn default_oid_profile() -> String {
+    "standard".into()
+}
+fn default_snmp_interval() -> i32 {
+    60
+}
+fn default_snmp_timeout() -> i32 {
+    5
+}
+fn default_enabled() -> bool {
+    true
+}
+
+pub async fn save_snmp_rule(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<SaveSnmpRuleRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let name = req.name.trim();
+    let site = req.site.trim();
+    let host_pattern = req.host_pattern.trim();
+    let snmp_version = req.snmp_version.trim();
+    let oid_profile = req.oid_profile.trim();
+    if name.is_empty()
+        || name.len() > 100
+        || (!site.is_empty() && !valid_id(site))
+        || host_pattern.is_empty()
+        || host_pattern.len() > 100
+        || !matches!(snmp_version, "v2c" | "v3")
+        || oid_profile.is_empty()
+        || oid_profile.len() > 80
+        || !(15..=3600).contains(&req.interval_seconds)
+        || !(1..=30).contains(&req.timeout_seconds)
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+
+    let summary = format!(
+        "Aturan SNMP {name} ({snmp_version}, profil {oid_profile}, interval {}s)",
+        req.interval_seconds
+    );
+    let payload = serde_json::json!({
+        "name": name,
+        "site": site,
+        "host_pattern": host_pattern,
+        "snmp_version": snmp_version,
+        "oid_profile": oid_profile,
+        "interval_seconds": req.interval_seconds,
+        "timeout_seconds": req.timeout_seconds,
+        "enabled": req.enabled
+    });
+
+    let row = a
+        .db()
+        .query_one(
+            "WITH saved AS (
+               INSERT INTO snmp_rules(
+                 name, site, host_pattern, snmp_version, oid_profile,
+                 interval_seconds, timeout_seconds, enabled, created_by, updated_at
+               )
+               VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::int, $7::int, $8::bool, $9::text, now())
+               ON CONFLICT (name) DO UPDATE SET
+                 site = excluded.site,
+                 host_pattern = excluded.host_pattern,
+                 snmp_version = excluded.snmp_version,
+                 oid_profile = excluded.oid_profile,
+                 interval_seconds = excluded.interval_seconds,
+                 timeout_seconds = excluded.timeout_seconds,
+                 enabled = excluded.enabled,
+                 updated_at = now()
+               RETURNING id, name, site, host_pattern, snmp_version, oid_profile,
+                         interval_seconds, timeout_seconds, enabled, created_by, updated_at
+             ),
+             chg AS (
+               INSERT INTO pending_changes(kind, site, target, summary, payload, actor)
+               SELECT 'snmp_rule', site, name, $10::text, $11::jsonb, $9::text FROM saved
+             )
+             SELECT jsonb_build_object(
+               'id', id,
+               'name', name,
+               'site', site,
+               'host_pattern', host_pattern,
+               'snmp_version', snmp_version,
+               'oid_profile', oid_profile,
+               'interval_seconds', interval_seconds,
+               'timeout_seconds', timeout_seconds,
+               'enabled', enabled,
+               'created_by', created_by,
+               'updated_at', updated_at
+             ) FROM saved",
+            &[
+                &name,
+                &site,
+                &host_pattern,
+                &snmp_version,
+                &oid_profile,
+                &req.interval_seconds,
+                &req.timeout_seconds,
+                &req.enabled,
+                &user.actor,
+                &summary,
+                &tokio_postgres::types::Json(&payload),
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn delete_snmp_rule(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Code> {
+    user.require(Role::Admin)?;
+    let row = a
+        .db()
+        .query_one(
+            "WITH del AS (
+               DELETE FROM snmp_rules WHERE id = $1::bigint RETURNING id, name, site
+             ),
+             chg AS (
+               INSERT INTO pending_changes(kind, site, target, summary, payload, actor)
+               SELECT 'snmp_rule', site, name, 'Hapus aturan SNMP ' || name,
+                      jsonb_build_object('rule_id', id, 'deleted', true), $2::text
+               FROM del
+             )
+             SELECT count(*)::bigint FROM del",
+            &[&id, &user.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    let deleted: i64 = row.get(0);
+    if deleted == 0 {
+        return Err(Code::NOT_FOUND);
+    }
+    Ok(Code::NO_CONTENT)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoverRequest {
+    #[serde(default)]
+    checkmk_raw: String,
+    #[serde(default)]
+    stage: bool,
+}
+
+pub async fn discover_host_services(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    body: Option<Json<DiscoverRequest>>,
+) -> Result<Json<Value>> {
+    user.require(Role::Operator)?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    if req.checkmk_raw.len() > 262_144 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let host_row = a
+        .db()
+        .query_opt(
+            "SELECT id, site, host, alias, mode FROM monitored_hosts WHERE id = $1::bigint",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let site: String = host_row.get(1);
+    let host: String = host_row.get(2);
+    let alias: String = host_row.get(3);
+    let mode: String = host_row.get(4);
+
+    let check_rows = a
+        .db()
+        .query(
+            "SELECT id, service, decision, state, value, unit
+             FROM checks
+             WHERE site = $1::text AND host = $2::text
+             ORDER BY service",
+            &[&site, &host],
+        )
+        .await
+        .map_err(db_err)?;
+
+    let mut monitored = Vec::new();
+    let mut undecided = Vec::new();
+    let mut vanished = Vec::new();
+    let mut existing_names = std::collections::HashSet::new();
+
+    for r in &check_rows {
+        let cid: i64 = r.get(0);
+        let svc: String = r.get(1);
+        let decision: String = r.get(2);
+        let state: String = r.get(3);
+        let val: Option<f64> = r.get(4);
+        let unit: String = r.get(5);
+        existing_names.insert(svc.clone());
+        let item = serde_json::json!({
+            "id": cid,
+            "service": svc,
+            "decision": decision,
+            "state": state,
+            "value": val,
+            "unit": unit,
+            "source": "agent"
+        });
+        match decision.as_str() {
+            "active" => monitored.push(item),
+            "new" => undecided.push(item),
+            _ => vanished.push(item),
+        }
+    }
+
+    if !req.checkmk_raw.trim().is_empty() {
+        if let Some(snap) = crate::compat::parse_checkmk_agent(&site, &host, &req.checkmk_raw) {
+            for m in snap.metrics {
+                if !existing_names.contains(&m.id) {
+                    undecided.push(serde_json::json!({
+                        "id": Value::Null,
+                        "service": m.id,
+                        "decision": "new",
+                        "state": "PENDING",
+                        "value": m.value,
+                        "unit": format!("{:?}", m.unit),
+                        "source": "checkmk-raw"
+                    }));
+                }
+            }
+        }
+    }
+
+    let snmp_rows = a
+        .db()
+        .query(
+            "SELECT id, name, site, host_pattern, snmp_version, oid_profile, interval_seconds
+             FROM snmp_rules
+             WHERE enabled = true AND (site = '' OR site = $1::text)
+             ORDER BY id",
+            &[&site],
+        )
+        .await
+        .map_err(db_err)?;
+    let mut matched_snmp_rules = Vec::new();
+    for sr in &snmp_rows {
+        let pattern: String = sr.get(3);
+        if snmp_pattern_matches(&pattern, &host) {
+            matched_snmp_rules.push(serde_json::json!({
+                "id": sr.get::<_, i64>(0),
+                "name": sr.get::<_, String>(1),
+                "site": sr.get::<_, String>(2),
+                "host_pattern": pattern,
+                "snmp_version": sr.get::<_, String>(4),
+                "oid_profile": sr.get::<_, String>(5),
+                "interval_seconds": sr.get::<_, i32>(6)
+            }));
+        }
+    }
+
+    if req.stage {
+        let summary = format!(
+            "Service discovery {host}: {} monitored, {} undecided, {} vanished",
+            monitored.len(),
+            undecided.len(),
+            vanished.len()
+        );
+        let payload = serde_json::json!({
+            "host_id": id,
+            "monitored_count": monitored.len(),
+            "undecided_count": undecided.len(),
+            "vanished_count": vanished.len(),
+            "snmp_rules": matched_snmp_rules.len()
+        });
+        let _ = a
+            .db()
+            .execute(
+                "INSERT INTO pending_changes(kind, site, target, summary, payload, actor)
+                 VALUES ('service_discover', $1::text, $2::text, $3::text, $4::jsonb, $5::text)",
+                &[
+                    &site,
+                    &host,
+                    &summary,
+                    &tokio_postgres::types::Json(&payload),
+                    &user.actor,
+                ],
+            )
+            .await
+            .map_err(db_err)?;
+    }
+
+    Ok(Json(serde_json::json!({
+        "host": {
+            "id": id,
+            "site": site,
+            "host": host,
+            "alias": alias,
+            "mode": mode
+        },
+        "monitored": monitored,
+        "undecided": undecided,
+        "vanished": vanished,
+        "matched_snmp_rules": matched_snmp_rules,
+        "staged": req.stage
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckmkCompatRequest {
+    site: String,
+    host: String,
+    payload: String,
+}
+
+pub async fn test_checkmk_compat(
+    Extension(user): Extension<User>,
+    Json(req): Json<CheckmkCompatRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Operator)?;
+    let site = req.site.trim();
+    let host = req.host.trim();
+    if !valid_id(site) || !valid_id(host) || req.payload.is_empty() || req.payload.len() > 262_144 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let sections_detected = extract_checkmk_sections(&req.payload);
+    let snap =
+        crate::compat::parse_checkmk_agent(site, host, &req.payload).ok_or(Code::BAD_REQUEST)?;
+    let discovered_services: Vec<Value> = snap
+        .metrics
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "service": m.id,
+                "value": m.value,
+                "unit": format!("{:?}", m.unit)
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({
+        "compatible": true,
+        "site": site,
+        "host": host,
+        "sections_detected": sections_detected,
+        "discovered_services": discovered_services,
+        "report": snap
+    })))
 }

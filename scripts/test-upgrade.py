@@ -13,6 +13,7 @@ BASELINES = (
     ("v1.8.0", "a80d0e0e020cef0aae1be8d44215cf51072ddfd5504f87fae3055444020a4228", 13),
     ("v2.1.0", "d18d001c774c9e48340b0a5f287555d16241d8b6e6f88ce8a6df566d38b63ca4", 15),
     ("v3.0.0", "f1b2e20ce9236e1ae215aff53ca3e7bd4b5708c639d53b2356443647ced1ea6e", 16),
+    ("v4.0.0", "973c7a15438a690392a8f5a798c80dc92f2161f76056d7947a6db996dda6be31", 17),
 )
 
 
@@ -59,6 +60,8 @@ def seed(sql, commit, revision):
         """
     if revision >= 16:
         extra += sp.check_output(["git", "show", commit + ":src/migration_16.sql"], text=True) + "\nINSERT INTO rustmon_migrations VALUES (16) ON CONFLICT DO NOTHING;\n"
+    if revision >= 17:
+        extra += sp.check_output(["git", "show", commit + ":src/migration_17.sql"], text=True) + "\nINSERT INTO rustmon_migrations VALUES (17) ON CONFLICT DO NOTHING;\n"
     sql("BEGIN; CREATE TABLE rustmon_migrations(revision integer PRIMARY KEY);"
         f"INSERT INTO rustmon_migrations VALUES ({revision}) ON CONFLICT DO NOTHING;" + schema + extra + """
         INSERT INTO monitored_hosts(site,host,alias) VALUES ('lab','legacy','Before upgrade');
@@ -90,8 +93,8 @@ def verify(port, token, admin, sql, server, revision):
     expected = "2" if revision == 9 else "1"
     if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (9,13)") != expected:
         raise RuntimeError("missing migrations")
-    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision=17") != "1":
-        raise RuntimeError("missing migration 17")
+    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (17, 18)") != "2":
+        raise RuntimeError("missing migration 17 or 18")
     if revision >= 15 and sql("SELECT device_type FROM noc_contacts WHERE host_name='legacy'") != "INFRA":
         raise RuntimeError("NOC contact changed")
     if sql("SELECT count(*) FROM webhook_queue") != "0":

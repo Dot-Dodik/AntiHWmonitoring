@@ -1,5 +1,12 @@
 # Changelog
 
+## v5.0.0 · Setup, Aturan SNMP, Service Discovery, Pending Changes, dan Kompatibilitas Checkmk Raw
+
+- **Skema revisi 18 (`src/migration_18.sql`)**: menambahkan tabel `snmp_rules` (aturan profil OID SNMPv2c/v3 per site dan pola host) serta `pending_changes` (antrean aktivasi dan pembatalan perubahan Setup yang diaudit).
+- **API Setup, Discovery, dan Kompatibilitas (`src/ultimate.rs`, `src/bin/server.rs`)**: endpoint `GET /api/ultimate/changes`, `POST /api/ultimate/changes/activate` (aktivasi atomik disertai pencatatan `access_audit`), `POST /api/ultimate/changes/discard`, CRUD aturan SNMP (`/api/ultimate/snmp-rules`), discovery layanan per host (`POST /api/ultimate/hosts/{id}/discover` dengan klasifikasi `Monitored`, `Undecided`, dan `Vanished`), serta uji parsing keluaran mentah Checkmk Raw (`POST /api/ultimate/checkmk/test`) tanpa menulis ke database.
+- **Antarmuka Setup di `web/index.html`**: tombol sidebar **Pending changes** (lengkap dengan badge jumlah tertunda serta aksi Aktifkan/Batalkan), **SNMP rules**, **Checkmk compat**, serta tombol **Service Discovery** langsung di tampilan `Services of Host`.
+- **Validasi upgrade & paket rilis `5.0.0`**: perluasan Tahap 6 pada `scripts/smoke.py`, baseline upgrade `v4.0.0` ke skema revisi 18 di `scripts/test-upgrade.py`, serta penyelarasan versi `5.0.0` pada `.msi`, `.deb`, `.rpm`, dan `.apk` signed.
+
 ## v4.0.0 · GHCR Auto-Update, Rollup Multi-Tier, Rollout Gelombang, Adaptor Checkmk/Prometheus/OTel, dan Pengukur Biaya Modul
 
 - **Publish Container GHCR & Auto-Update Server Tanpa Kompilasi (`.github/workflows/ghcr.yml`, `compose.ghcr.yaml`, `scripts/auto-update.sh`, `scripts/restore-backup.sh`)**: pipeline otomatis mem-build dan menerbitkan image Docker `ghcr.io/dot-dodik/antihwmonitoring` non-root (`UID 10001`), dilengkapi overlay `compose.ghcr.yaml`, pencadangan `pg_dump` otomatis pra-upgrade, cron 30 menit (`--install-cron`), verifikasi `/healthz`, dan rollback otomatis.

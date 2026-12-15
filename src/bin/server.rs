@@ -85,6 +85,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     ),
     (16, include_str!("../migration_16.sql")),
     (17, include_str!("../migration_17.sql")),
+    (18, include_str!("../migration_18.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -716,6 +717,31 @@ async fn main() {
         )
         .route("/api/ultimate/storage", get(ultimate::storage))
         .route("/api/ultimate/compliance", get(ultimate::compliance))
+        .route("/api/ultimate/changes", get(ultimate::list_changes))
+        .route(
+            "/api/ultimate/changes/activate",
+            post(ultimate::activate_changes),
+        )
+        .route(
+            "/api/ultimate/changes/discard",
+            post(ultimate::discard_changes),
+        )
+        .route(
+            "/api/ultimate/snmp-rules",
+            get(ultimate::list_snmp_rules).post(ultimate::save_snmp_rule),
+        )
+        .route(
+            "/api/ultimate/snmp-rules/{id}",
+            delete(ultimate::delete_snmp_rule),
+        )
+        .route(
+            "/api/ultimate/hosts/{id}/discover",
+            post(ultimate::discover_host_services),
+        )
+        .route(
+            "/api/ultimate/checkmk/test",
+            post(ultimate::test_checkmk_compat),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

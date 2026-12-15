@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>AntiHWmonitoring · Checkmk Ultimate Console v3.0</title>
+  /><title>AntiHWmonitoring · Checkmk Ultimate Console v5.0</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -290,7 +290,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v4.0</small>
+        <small style="color:#082018">v5.0</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -308,6 +308,9 @@
 
       <div class="sideGroup">Setup</div>
       <button type="button" class="sideBtn" id="navSetupHosts" onclick="showHosts(true)"><span>Host discovery</span></button>
+      <button type="button" class="sideBtn" id="navChanges" onclick="showPendingChanges()"><span>Pending changes</span><small id="pendingBadge"></small></button>
+      <button type="button" class="sideBtn" id="navSnmpRules" onclick="showSnmpRules()"><span>SNMP rules</span></button>
+      <button type="button" class="sideBtn operator-only" id="navCheckmkCompat" onclick="showCheckmkCompat()"><span>Checkmk compat</span></button>
       <button type="button" class="sideBtn" id="navRollouts" onclick="showRollouts()"><span>Rollout waves</span></button>
       <button type="button" class="sideBtn" id="navAgents" onclick="showAgentPackages()"><span>Agent packages</span></button>
       <button type="button" class="sideBtn" id="navWorkers" onclick="showWorkers()"><span>Poll workers</span></button>
@@ -322,7 +325,7 @@
 
     <main id="appBody">
       <article id="login">
-        <h3>AntiHWmonitoring v4.0 · Login</h3>
+        <h3>AntiHWmonitoring v5.0 · Login</h3>
         <form class="pad" id="signin">
           <p>Masukkan token Viewer, Operator, atau Admin.</p>
           <div class="row">
@@ -460,6 +463,7 @@
                   <option value="ACK">ACK</option>
                 </select>
                 <input id="hsQ" placeholder="Filter nama service..." aria-label="Cari layanan host" />
+                <button type="button" id="hsDiscoverBtn" class="operator-only" onclick="runHostDiscovery()">Service Discovery</button>
                 <button class="end" onclick="loadHostServices(selectedHostId)">Refresh</button>
               </div>
               <article id="hsHeaderCard"></article>
@@ -717,6 +721,7 @@
           try { if (token) sessionStorage.setItem("rustmon_token", token); } catch {}
           inbox();
           loadSavedViews();
+          refreshPendingBadge();
           updateTactical();
           $("key").value = "";
           $("error").textContent = "";
@@ -1019,20 +1024,157 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v4.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v5.0.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-4.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-4.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-5.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-5.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-4.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-5.0.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-4.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
-          <h3>4. Auto-Update Server OMV/Ubuntu (GHCR Zero-Compile)</h3>
-          <pre class="cmd">sh scripts/auto-update.sh --install-cron</pre>`;
+          <p>Unduh <code>hwmonitoring-agent-5.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
+          <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
+cmk:192.168.55.10:6556
+
+# Auto-update server OMV/Ubuntu tanpa kompilasi:
+sh scripts/auto-update.sh --install-cron</pre>`;
         $("modal").showModal();
+      }
+      async function refreshPendingBadge() {
+        try {
+          const data = await api("ultimate/changes");
+          if ($("pendingBadge")) {
+            $("pendingBadge").textContent = data.pending_count ? String(data.pending_count) : "";
+          }
+        } catch {}
+      }
+      async function showPendingChanges() {
+        try {
+          const data = await api("ultimate/changes");
+          const items = data.items || [];
+          $("content").innerHTML = `<h2>Setup: Pending Changes (${fmt(data.pending_count || 0)} tertunda)</h2>
+            <p class="muted">Perubahan konfigurasi, aturan SNMP, dan service discovery ditahan sampai diaktifkan atau dibatalkan.</p>
+            <div class="row admin-only" style="margin-top:0">
+              <button type="button" class="green" id="activateChangesBtn" onclick="activatePendingChanges()">Aktifkan Perubahan</button>
+              <button type="button" id="discardChangesBtn" onclick="discardPendingChanges()">Batalkan Semua</button>
+            </div>
+            <div class="scroll"><table><thead><tr><th>Status</th><th>Jenis</th><th>Site / Target</th><th>Ringkasan</th><th>Aktor</th><th>Waktu</th></tr></thead>
+            <tbody>${items.length ? items.map((c) => `<tr><td>${badge(c.status === "activated" ? "OK" : c.status === "pending" ? "WARN" : "UNKNOWN")} <small>${esc(c.status)}</small></td><td><code>${esc(c.kind)}</code></td><td>${esc(c.site || "-")} / <strong>${esc(c.target)}</strong></td><td>${esc(c.summary)}</td><td>${esc(c.actor)}</td><td>${new Date(c.created_at).toLocaleString()}</td></tr>`).join("") : '<tr><td colspan="6" class="muted">Belum ada perubahan Setup.</td></tr>'}</tbody></table></div>`;
+          if ($("pendingBadge")) $("pendingBadge").textContent = data.pending_count ? String(data.pending_count) : "";
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function activatePendingChanges() {
+        try {
+          await api("ultimate/changes/activate", {});
+          await refreshPendingBadge();
+          await showPendingChanges();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function discardPendingChanges() {
+        try {
+          await api("ultimate/changes/discard", {});
+          await refreshPendingBadge();
+          await showPendingChanges();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function showSnmpRules() {
+        try {
+          const rules = await api("ultimate/snmp-rules");
+          $("content").innerHTML = `<h2>Setup: SNMP Rules &amp; OID Profiles</h2>
+            <p class="muted">Setiap aturan baru atau yang dihapus masuk ke antrean Pending Changes sebelum diaktifkan.</p>
+            <form id="snmpRuleForm" class="admin-only" style="margin-bottom:14px">
+              <div class="hostFields">
+                <label>Nama Aturan<input id="snmpName" required maxlength="100" placeholder="mis. core-switch-ifaces"></label>
+                <label>Site (opsional)<input id="snmpSite" maxlength="100" placeholder="dc-utama"></label>
+              </div>
+              <div class="hostFields">
+                <label>Pola Host<input id="snmpPattern" required maxlength="100" value="*"></label>
+                <label>Versi SNMP<select id="snmpVersion"><option value="v2c">SNMPv2c</option><option value="v3">SNMPv3</option></select></label>
+              </div>
+              <div class="hostFields">
+                <label>Profil OID<select id="snmpProfile"><option value="standard">standard</option><option value="ifaces">ifaces</option><option value="storage">storage</option><option value="ups">ups</option><option value="printer">printer</option></select></label>
+                <label>Interval (detik)<input id="snmpInterval" type="number" min="15" max="3600" value="60" required></label>
+              </div>
+              <button type="submit" class="green">Simpan Aturan SNMP</button>
+            </form>
+            <div class="scroll"><table><thead><tr><th>Nama</th><th>Site / Pola</th><th>Versi</th><th>Profil OID</th><th>Interval</th><th>Aksi</th></tr></thead>
+            <tbody>${rules.length ? rules.map((r) => `<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.site || "*")} / <code>${esc(r.host_pattern)}</code></td><td>${esc(r.snmp_version)}</td><td>${esc(r.oid_profile)}</td><td>${r.interval_seconds}s</td><td><button type="button" class="chip admin-only" onclick="deleteSnmpRule(${r.id})">Hapus</button></td></tr>`).join("") : '<tr><td colspan="6" class="muted">Belum ada aturan SNMP terdaftar.</td></tr>'}</tbody></table></div>`;
+          if ($("snmpRuleForm")) {
+            $("snmpRuleForm").onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                await api("ultimate/snmp-rules", {
+                  name: $("snmpName").value.trim(),
+                  site: $("snmpSite").value.trim(),
+                  host_pattern: $("snmpPattern").value.trim() || "*",
+                  snmp_version: $("snmpVersion").value,
+                  oid_profile: $("snmpProfile").value,
+                  interval_seconds: Number($("snmpInterval").value || 60),
+                });
+                await refreshPendingBadge();
+                await showSnmpRules();
+              } catch (err) { $("error").textContent = err.message; }
+            };
+          }
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function deleteSnmpRule(id) {
+        try {
+          await api("ultimate/snmp-rules/" + id, null, "DELETE");
+          await refreshPendingBadge();
+          await showSnmpRules();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function runHostDiscovery() {
+        if (!selectedHostId) return;
+        try {
+          const d = await api("ultimate/hosts/" + selectedHostId + "/discover", { stage: true });
+          await refreshPendingBadge();
+          $("content").innerHTML = `<h2>Service Discovery: ${esc(d.host.site)} / ${esc(d.host.host)}</h2>
+            <p class="muted">Hasil klasifikasi layanan saat ini (otomatis dicatat ke Pending Changes).</p>
+            <p><strong>Monitored:</strong> ${(d.monitored || []).length} · <strong>Undecided:</strong> ${(d.undecided || []).length} · <strong>Vanished:</strong> ${(d.vanished || []).length} · <strong>SNMP Rules cocok:</strong> ${(d.matched_snmp_rules || []).length}</p>
+            <h3>Monitored (${(d.monitored || []).length})</h3>
+            <div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th>Nilai</th><th>Sumber</th></tr></thead>
+            <tbody>${(d.monitored || []).slice(0, 30).map((s) => `<tr><td>${esc(s.service)}</td><td>${badge(s.state)}</td><td>${s.value == null ? "-" : Number(s.value).toFixed(1) + " " + esc(s.unit || "")}</td><td>${esc(s.source || "agent")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">Kosong</td></tr>'}</tbody></table></div>
+            <h3>Undecided (${(d.undecided || []).length}) &amp; Vanished (${(d.vanished || []).length})</h3>
+            <p class="muted">${(d.undecided || []).map((u) => esc(u.service)).join(", ") || "Tidak ada layanan undecided baru."}</p>`;
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      function showCheckmkCompat() {
+        const sample = "<<<check_mk>>>\nVersion: 2.3.0p14\nAgentOS: linux\n<<<uptime>>>\n86400 12.34\n<<<df>>>\n/dev/sda1 ext4 102400 43008 59392 42% /\n<<<mem>>>\nMemTotal: 8000000 kB\nMemAvailable: 2000000 kB\n<<<cpu>>>\n1.0 0.8 0.5 2/250 4";
+        $("content").innerHTML = `<h2>Setup: Uji Kompatibilitas Agen Checkmk Raw (Port 6556)</h2>
+          <p class="muted">Tempel keluaran mentah agen Checkmk untuk memvalidasi parsing metrik CPU, Memory, Filesystem /, dan Uptime sebelum mengaitkan host.</p>
+          <form id="cmkTestForm">
+            <div class="hostFields">
+              <label>Site<input id="cmkSite" value="dc-utama" required></label>
+              <label>Host<input id="cmkHost" value="srv-cmk-test" required></label>
+            </div>
+            <label>Output Mentah Agen Checkmk<textarea id="cmkPayload" rows="8" style="width:100%;font-family:monospace">${esc(sample)}</textarea></label>
+            <div class="row" style="margin-top:8px"><button type="submit" class="green">Uji Parsing Checkmk</button></div>
+          </form>
+          <div id="cmkTestOut" style="margin-top:10px"></div>`;
+        $("cmkTestForm").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const res = await api("ultimate/checkmk/test", {
+              site: $("cmkSite").value.trim(),
+              host: $("cmkHost").value.trim(),
+              payload: $("cmkPayload").value,
+            });
+            $("cmkTestOut").innerHTML = `<p><strong>Kompatibel:</strong> ${res.compatible ? "Ya" : "Tidak"} · Section: <code>${(res.sections_detected || []).join(", ")}</code></p>
+              <div class="scroll"><table><thead><tr><th>Service Terdeteksi</th><th>Nilai</th><th>Unit</th></tr></thead>
+              <tbody>${(res.discovered_services || []).map((s) => `<tr><td>${esc(s.service)}</td><td>${s.value}</td><td>${esc(s.unit)}</td></tr>`).join("")}</tbody></table></div>`;
+          } catch (err) {
+            $("cmkTestOut").innerHTML = `<p class="err">${esc(err.message)}</p>`;
+          }
+        };
+        if (!$("modal").open) $("modal").showModal();
       }
       async function showCompliance() {
         try {
@@ -1254,6 +1396,9 @@ sudo systemctl enable --now hwmonitoring-agent</pre>
                   else if (t === "problems") openMode("problems");
                   else if (t === "downtimes") showDowntimes();
                   else if (t === "setup-hosts") showHosts(true);
+                  else if (t === "pending-changes") showPendingChanges();
+                  else if (t === "snmp-rules") showSnmpRules();
+                  else if (t === "checkmk-compat") showCheckmkCompat();
                   else if (t === "agents") showAgentPackages();
                   else if (t === "workers") showWorkers();
                   else if (t === "audit") $("audit").click();
