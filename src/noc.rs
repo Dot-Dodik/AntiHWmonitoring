@@ -945,7 +945,7 @@ async fn build_snapshot(db: &Client, pull: &management::Pull) -> Result<Dashboar
                         host_address: site.clone(),
                         folder: format!("/{site}"),
                         service_description: None,
-                        output: format!("Tidak ada laporan agen dalam {} detik", age_s),
+                        output: format!("Tidak ada laporan agen dalam {age_s} detik"),
                         duration_seconds: age_s,
                         acknowledged: all_acked && !raw_list.is_empty(),
                         in_downtime: false,
