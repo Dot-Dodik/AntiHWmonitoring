@@ -121,7 +121,7 @@ pub async fn hosts(
         "services" => "services",
         _ => "severity",
     };
-    let state_filter: i16 = match f.host_state.as_str() {
+    let state_filter: i32 = match f.host_state.as_str() {
         "UP" => 0,
         "DOWN" => 1,
         "UNREACHABLE" => 2,
@@ -160,7 +160,7 @@ pub async fn hosts(
                ) cnt ON true
                WHERE h.status = 'enabled'
                  AND ($1 = '' OR h.site = $1)
-                 AND ($2 = -1 OR ($2 = -2 AND (h.host_state > 0 OR coalesce(cnt.crit_n,0) > 0 OR coalesce(cnt.warn_n,0) > 0)) OR h.host_state = $2)
+                 AND ($2::int = -1 OR ($2::int = -2 AND (h.host_state > 0 OR coalesce(cnt.crit_n,0) > 0 OR coalesce(cnt.warn_n,0) > 0)) OR h.host_state::int = $2::int)
                  AND ($3 = '' OR strpos(lower(h.host || ' ' || h.alias || ' ' || h.site), lower($3)) > 0)
              ),
              total_matches AS (SELECT count(*)::bigint AS n FROM base),
@@ -173,7 +173,7 @@ pub async fn hosts(
                  CASE WHEN $4 = 'age' THEN age_s END DESC,
                  CASE WHEN $4 = 'services' THEN services_total END DESC,
                  site ASC, host ASC
-               LIMIT $5 OFFSET $6
+               LIMIT $5::bigint OFFSET $6::bigint
              )
              SELECT (SELECT n FROM total_matches),
                     coalesce(jsonb_agg(jsonb_build_object(
@@ -236,13 +236,17 @@ pub async fn host_services(
         .db()
         .query_opt(
             "SELECT h.id, h.site, h.host, h.alias, h.mode, h.status, h.parent_host,
-                    h.host_state, h.last_seen, h.hw_sw_inventory, h.inventory_updated_at,
+                    h.host_state,
+                    extract(epoch from h.last_seen)::bigint AS last_seen_s,
+                    h.hw_sw_inventory,
+                    extract(epoch from h.inventory_updated_at)::bigint AS inv_updated_s,
                     coalesce(floor(extract(epoch from now() - h.last_seen))::bigint, -1) AS age_s,
                     EXISTS (
                       SELECT 1 FROM downtimes d
                       WHERE d.site = h.site AND d.host = h.host AND d.service = ''
                         AND now() BETWEEN d.starts_at AND d.ends_at
-                    ) AS in_downtime
+                    ) AS in_downtime,
+                    (h.inventory_updated_at IS NULL OR h.inventory_updated_at < now() - interval '600 seconds') AS inv_stale
              FROM monitored_hosts h WHERE h.id = $1",
             &[&id],
         )
@@ -253,24 +257,14 @@ pub async fn host_services(
     let site: String = row.get(1);
     let host: String = row.get(2);
     let host_state: i16 = row.get(7);
-    let last_seen: Option<Value> = row.get::<_, Option<std::time::SystemTime>>(8).map(|t| {
-        let secs = t
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        Value::String(rustmon::format_utc_rfc3339(secs))
-    });
+    let last_seen: Option<Value> = row
+        .get::<_, Option<i64>>(8)
+        .map(|secs| Value::String(rustmon::format_utc_rfc3339(secs)));
     let inv_tree: Value = row.get(9);
-    let inv_updated: Option<String> = row.get::<_, Option<std::time::SystemTime>>(10).map(|t| {
-        let secs = t
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        rustmon::format_utc_rfc3339(secs)
-    });
-    let inv_stale = row
-        .get::<_, Option<std::time::SystemTime>>(10)
-        .is_none_or(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 600));
+    let inv_updated: Option<String> = row
+        .get::<_, Option<i64>>(10)
+        .map(|secs| rustmon::format_utc_rfc3339(secs));
+    let inv_stale: bool = row.get(13);
 
     let svc_row = a
         .db()

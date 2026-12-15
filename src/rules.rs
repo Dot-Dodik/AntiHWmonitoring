@@ -43,9 +43,9 @@ pub async fn save(
                rule_warn=$1,
                rule_crit=$2,
                rule_unit=CASE WHEN $1::float8 IS NULL THEN NULL ELSE unit END,
-               max_attempts=coalesce($6,max_attempts),
-               attempt=least(attempt,coalesce($6,max_attempts)),
-               state_type=CASE WHEN state='OK' OR least(attempt,coalesce($6,max_attempts))>=coalesce($6,max_attempts) THEN 'HARD' ELSE 'SOFT' END,
+               max_attempts=coalesce($6::int,max_attempts),
+               attempt=least(attempt,coalesce($6::int,max_attempts)),
+               state_type=CASE WHEN state='OK' OR least(attempt,coalesce($6::int,max_attempts))>=coalesce($6::int,max_attempts) THEN 'HARD' ELSE 'SOFT' END,
                rule_revision=rule_revision+1
              WHERE id=$3 AND unit=$4 AND rule_revision=$5",
             &[&r.warn, &r.crit, &id, &r.unit, &r.revision, &r.max_attempts],

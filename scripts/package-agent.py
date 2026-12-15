@@ -95,11 +95,15 @@ def build_rpm(folder: Path, unit_text: str):
     (sources / 'agent.env').write_text(DEFAULT_ENV)
 
     spec = rpm_top / 'SPECS/hwmonitoring-agent.spec'
-    spec.write_text(f"""Name:           hwmonitoring-agent
+    spec.write_text(f"""%global debug_package %{{nil}}
+%define _build_id_links none
+
+Name:           hwmonitoring-agent
 Version:        {VERSION}
-Release:        1%{{?dist}}
+Release:        1
 Summary:        Native Rust infrastructure monitoring agent for AntiHWmonitoring
 License:        MIT
+BuildArch:      x86_64
 Requires:       coreutils, systemd
 
 %description
