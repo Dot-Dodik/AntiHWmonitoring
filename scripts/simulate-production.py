@@ -321,13 +321,53 @@ def run_external_lab(args):
                 time.sleep(sleep_for)
 
 
+def verify_operator_1000(port, agent_token, admin_token, sql, _server):
+    base_url = f"http://{LOCAL}:{port}"
+    plan = []
+    for h in range(1000):
+        site = SITES[h % len(SITES)]
+        host_name = f"op-node-{h + 1:04d}"
+        metrics = [
+            {"id": "CPU", "unit": "percent", "value": float((h * 3) % 97), "limits": {"warn": 80.0, "crit": 95.0}},
+            {"id": "Memory", "unit": "percent", "value": float((h * 5) % 90), "limits": {"warn": 80.0, "crit": 95.0}},
+            {"id": "Filesystem /", "unit": "percent", "value": 40.0, "limits": {"warn": 80.0, "crit": 95.0}},
+        ] + [
+            {"id": f"Svc.{n:02d}", "unit": "percent", "value": float((h + n) % 96), "limits": {"warn": 80.0, "crit": 95.0}}
+            for n in range(1, 20)
+        ]
+        plan.append({
+            "version": 2,
+            "site": site,
+            "host": host_name,
+            "complete": True,
+            "metrics": metrics,
+        })
+
+    t0 = time.perf_counter()
+    for i in range(0, len(plan), 50):
+        code, res, _ = http_json(base_url, "/api/ingest/batch", agent_token, plan[i:i + 50])
+        assert code == 200 and res["accepted"] == 50, (code, res)
+    sql("UPDATE checks SET decision = 'active' WHERE decision = 'new'")
+    sql("ANALYZE")
+
+    _, page0, lat0 = http_json(base_url, "/api/ultimate/hosts?limit=100&page=0", admin_token)
+    assert page0["matches"] == 1000 and len(page0["rows"]) == 100
+    assert lat0 < 500.0
+    print("PASS operator-1000 (1,000 hosts / 22,000 services via batch):", json.dumps({
+        "hosts": page0["matches"],
+        "services": page0["summary"]["services_total"],
+        "api_hosts_ms": round(lat0, 2),
+        "elapsed_s": round(time.perf_counter() - t0, 3),
+    }))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--url", help="External lab server URL (never production)")
     parser.add_argument("--agent-token", default="")
     parser.add_argument("--admin-token", default="")
-    parser.add_argument("--preset", choices=("production-replica", "custom"), default="production-replica")
+    parser.add_argument("--preset", choices=("production-replica", "operator-1000", "custom"), default="production-replica")
     parser.add_argument("--profile", choices=tuple(PROFILES), default="balanced")
     parser.add_argument("--hosts", type=int, default=68)
     parser.add_argument("--services-per-host", type=int, default=25)
@@ -337,8 +377,9 @@ def main():
     args = parser.parse_args()
 
     if args.self_test:
+        runner = verify_operator_1000 if args.preset == "operator-1000" else verify_self_test
         with tempfile.TemporaryDirectory() as directory:
-            run_isolated_pg(Path(directory), verify_self_test)
+            run_isolated_pg(Path(directory), runner)
         return
     if not args.url or not args.agent_token:
         parser.error("--url and --agent-token are required unless --self-test is used")

@@ -290,7 +290,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v3.0</small>
+        <small style="color:#082018">v4.0</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -302,11 +302,13 @@
       <button type="button" class="sideBtn" id="navAllHosts" onclick="openMode('allHosts')"><span>All Hosts</span><small id="sideHostsBadge"></small></button>
       <button type="button" class="sideBtn" id="navProblems" onclick="openMode('problems')"><span>Service problems</span><small id="sideProbBadge"></small></button>
       <button type="button" class="sideBtn" id="navDowntimes" onclick="showDowntimes()"><span>Downtimes</span></button>
+      <button type="button" class="sideBtn" id="navCompliance" onclick="showCompliance()"><span>Storage &amp; Compliance</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/noc'"><span>NOC Command</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/export'"><span>Excel Exporter</span></button>
 
       <div class="sideGroup">Setup</div>
       <button type="button" class="sideBtn" id="navSetupHosts" onclick="showHosts(true)"><span>Host discovery</span></button>
+      <button type="button" class="sideBtn" id="navRollouts" onclick="showRollouts()"><span>Rollout waves</span></button>
       <button type="button" class="sideBtn" id="navAgents" onclick="showAgentPackages()"><span>Agent packages</span></button>
       <button type="button" class="sideBtn" id="navWorkers" onclick="showWorkers()"><span>Poll workers</span></button>
       <button type="button" class="sideBtn admin-only" id="navAudit" onclick="$('audit').click()"><span>Access audit</span></button>
@@ -320,7 +322,7 @@
 
     <main id="appBody">
       <article id="login">
-        <h3>AntiHWmonitoring v3.0 · Login</h3>
+        <h3>AntiHWmonitoring v4.0 · Login</h3>
         <form class="pad" id="signin">
           <p>Masukkan token Viewer, Operator, atau Admin.</p>
           <div class="row">
@@ -1017,18 +1019,45 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen Native (v3.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v4.0.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
-          <h3>1. Windows x64 (.msi Installer + Windows Service)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-3.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-3.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
+          <p>Klik dua kali file <code>hwmonitoring-agent-4.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-4.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-3.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-4.0.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-3.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>`;
+          <p>Unduh <code>hwmonitoring-agent-4.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <h3>4. Auto-Update Server OMV/Ubuntu (GHCR Zero-Compile)</h3>
+          <pre class="cmd">sh scripts/auto-update.sh --install-cron</pre>`;
         $("modal").showModal();
+      }
+      async function showCompliance() {
+        try {
+          const [st, comp] = await Promise.all([api("ultimate/storage"), api("ultimate/compliance")]);
+          const mb = (b) => (Number(b || 0) / (1024 * 1024)).toFixed(2) + " MiB";
+          $("content").innerHTML = `<h2>Storage &amp; Compliance Summary</h2>
+            <p>Total DB PostgreSQL: <strong>${mb(st.database_bytes)}</strong> · Kepatuhan cek aktif OK: <strong>${comp.sla_summary.ok_checks_pct}%</strong> · Rollouts: ${comp.sla_summary.rollout_campaigns}</p>
+            <h3>Kapasitas &amp; Rollup Time-Series</h3>
+            <div class="scroll"><table><thead><tr><th>Tabel</th><th>Baris</th><th>Ukuran</th></tr></thead>
+            <tbody>${(st.tables || []).map((t) => `<tr><td>${esc(t.table)}</td><td>${fmt(t.rows)}</td><td>${mb(t.bytes)}</td></tr>`).join("")}</tbody></table></div>
+            <h3>Jejak Audit Terbaru</h3>
+            <div class="scroll"><table><thead><tr><th>Waktu</th><th>Aktor</th><th>Role</th><th>Aksi</th><th>HTTP</th></tr></thead>
+            <tbody>${(comp.audit_events || []).slice(0, 15).map((e) => `<tr><td>${new Date(e.ts).toLocaleString()}</td><td>${esc(e.actor)}</td><td>${esc(e.role)}</td><td>${esc(e.action)}</td><td>${e.status ?? "—"}</td></tr>`).join("")}</tbody></table></div>`;
+          $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function showRollouts() {
+        try {
+          const rows = await api("ultimate/rollouts");
+          $("content").innerHTML = `<h2>Agent &amp; Config Rollout Waves</h2>
+            <p class="muted">Pembaruan bertahap per gelombang dengan penghentian &amp; rollback otomatis bila tingkat gagal melewati batas.</p>
+            <div class="scroll"><table><thead><tr><th>Nama</th><th>Target</th><th>Batch</th><th>Maks Gagal</th><th>Progres</th><th>Status</th></tr></thead>
+            <tbody>${rows.length ? rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.target_version)}</td><td>${r.batch_size}</td><td>${r.max_failure_pct}%</td><td>${r.applied_hosts}/${r.total_hosts} (gagal ${r.failed_hosts})</td><td>${esc(r.status)}</td></tr>`).join("") : '<tr><td colspan="6" class="muted">Belum ada kampanye rollout. Gunakan POST /api/ultimate/rollouts untuk memulai.</td></tr>'}</tbody></table></div>`;
+          $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
       }
 
       function chart(points, unit) {

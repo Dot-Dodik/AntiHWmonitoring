@@ -15,6 +15,8 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{Client, NoTls};
 type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
+#[path = "../compat.rs"]
+mod compat;
 #[path = "../ingestion.rs"]
 mod ingestion;
 #[path = "../management.rs"]
@@ -82,6 +84,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
         CREATE INDEX IF NOT EXISTS noc_logs_recent ON noc_logs(id DESC);",
     ),
     (16, include_str!("../migration_16.sql")),
+    (17, include_str!("../migration_17.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -214,6 +217,107 @@ async fn store_push(a: &App, h: HeaderMap, r: WireReport, replay: bool) -> Resul
         return Err(Code::UNAUTHORIZED);
     }
     management::store(a, snapshot, None, stamp, replay).await
+}
+fn extract_push_token<'a>(a: &App, h: &'a HeaderMap) -> Result<&'a str> {
+    let token = h
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or(Code::UNAUTHORIZED)?;
+    if !push_token_known(token, &a.agent, &a.host_tokens) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    Ok(token)
+}
+async fn ingest_batch(
+    State(a): Shared,
+    h: HeaderMap,
+    Json(items): Json<Vec<WireReport>>,
+) -> Result<Json<Value>> {
+    let token = extract_push_token(&a, &h)?;
+    if items.is_empty() || items.len() > 100 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let mut accepted = 0usize;
+    let mut rejected = 0usize;
+    for r in items {
+        let Some(snapshot) = r.normalize() else {
+            rejected += 1;
+            continue;
+        };
+        if !push_token_scoped(
+            token,
+            &snapshot.site,
+            &snapshot.host,
+            &a.agent,
+            &a.host_tokens,
+        ) {
+            rejected += 1;
+            continue;
+        }
+        if management::store(&a, snapshot, None, None, false)
+            .await
+            .is_ok()
+        {
+            accepted += 1;
+        } else {
+            rejected += 1;
+        }
+    }
+    Ok(Json(
+        serde_json::json!({"accepted": accepted, "rejected": rejected}),
+    ))
+}
+#[derive(Deserialize)]
+struct CompatTarget {
+    site: String,
+    host: String,
+}
+async fn ingest_checkmk(
+    State(a): Shared,
+    h: HeaderMap,
+    Query(q): Query<CompatTarget>,
+    body: String,
+) -> Result<Code> {
+    let token = extract_push_token(&a, &h)?;
+    if !push_token_scoped(token, &q.site, &q.host, &a.agent, &a.host_tokens) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let snap = compat::parse_checkmk_agent(&q.site, &q.host, &body).ok_or(Code::BAD_REQUEST)?;
+    management::store(&a, snap, None, None, false).await
+}
+async fn ingest_prometheus(
+    State(a): Shared,
+    h: HeaderMap,
+    Query(q): Query<CompatTarget>,
+    body: String,
+) -> Result<Code> {
+    let token = extract_push_token(&a, &h)?;
+    if !push_token_scoped(token, &q.site, &q.host, &a.agent, &a.host_tokens) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let snap = compat::parse_prometheus_text(&q.site, &q.host, &body).ok_or(Code::BAD_REQUEST)?;
+    management::store(&a, snap, None, None, false).await
+}
+async fn ingest_otel(
+    State(a): Shared,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let token = extract_push_token(&a, &h)?;
+    let snaps = compat::parse_otlp_json(&body);
+    if snaps.is_empty() {
+        return Err(Code::BAD_REQUEST);
+    }
+    let mut accepted = 0usize;
+    for snap in snaps {
+        if !push_token_scoped(token, &snap.site, &snap.host, &a.agent, &a.host_tokens) {
+            return Err(Code::UNAUTHORIZED);
+        }
+        management::store(&a, snap, None, None, false).await?;
+        accepted += 1;
+    }
+    Ok(Json(serde_json::json!({"accepted": accepted})))
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -425,7 +529,10 @@ async fn main() {
         "expected 1 to 1465 SAMPLES_RETENTION_DAYS"
     );
     delivery::start(a.clone()).await;
-    noc::start(a.clone());
+    if std::env::var("ENABLE_NOC_WORKER").as_deref() != Ok("0") {
+        noc::start(a.clone());
+    }
+    let enable_rollups = std::env::var("ENABLE_ROLLUPS").as_deref() != Ok("0");
     if role == "embedded" {
         tokio::spawn(management::schedule(a.clone(), name));
     }
@@ -445,11 +552,15 @@ async fn main() {
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+        let daily_keep = retention_days.max(365).min(1465);
+        let m5_keep = retention_days.min(14);
         let purge_sql = format!(
             "DELETE FROM directory_sessions WHERE expires<=now();
              DELETE FROM access_audit WHERE ts<now()-interval '90 days';
              DELETE FROM samples WHERE ts<now()-interval '{retention_days} days';
+             DELETE FROM samples_5m WHERE bucket<now()-interval '{m5_keep} days';
              DELETE FROM samples_hourly WHERE bucket<now()-interval '{retention_days} days';
+             DELETE FROM samples_daily WHERE bucket<now()-interval '{daily_keep} days';
              DELETE FROM downtimes WHERE ends_at<now()-interval '30 days';
              DELETE FROM bulk_operations WHERE created_at<now()-interval '7 days';
              DELETE FROM events WHERE ts<now()-interval '{retention_days} days';
@@ -457,6 +568,43 @@ async fn main() {
              DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
              DELETE FROM noc_logs WHERE id NOT IN (SELECT id FROM noc_logs ORDER BY id DESC LIMIT 200)"
         );
+        let rollup_sql = "
+            INSERT INTO samples_5m(check_id,bucket,min_val,avg_val,max_val,count_n,ok_n,warn_n,crit_n)
+            SELECT check_id,
+                   to_timestamp(floor(extract(epoch from ts)/300.0)*300.0) AS b,
+                   min(value),avg(value),max(value),count(*)::int,
+                   count(*) FILTER(WHERE state='OK')::int,
+                   count(*) FILTER(WHERE state='WARN')::int,
+                   count(*) FILTER(WHERE state='CRIT')::int
+            FROM samples
+            WHERE ts>=now()-interval '15 minutes'
+            GROUP BY check_id,b
+            ON CONFLICT(check_id,bucket) DO UPDATE SET
+              min_val=excluded.min_val,avg_val=excluded.avg_val,max_val=excluded.max_val,
+              count_n=excluded.count_n,ok_n=excluded.ok_n,warn_n=excluded.warn_n,crit_n=excluded.crit_n;
+            INSERT INTO samples_hourly(check_id,bucket,min_val,avg_val,max_val,count_n,ok_n,warn_n,crit_n)
+            SELECT check_id,date_trunc('hour',ts) AS b,min(value),avg(value),max(value),count(*)::int,
+                   count(*) FILTER(WHERE state='OK')::int,
+                   count(*) FILTER(WHERE state='WARN')::int,
+                   count(*) FILTER(WHERE state='CRIT')::int
+            FROM samples
+            WHERE ts>=date_trunc('hour',now()-interval '2 hours')
+            GROUP BY check_id,b
+            ON CONFLICT(check_id,bucket) DO UPDATE SET
+              min_val=excluded.min_val,avg_val=excluded.avg_val,max_val=excluded.max_val,
+              count_n=excluded.count_n,ok_n=excluded.ok_n,warn_n=excluded.warn_n,crit_n=excluded.crit_n;
+            INSERT INTO samples_daily(check_id,bucket,min_val,avg_val,max_val,count_n,ok_n,warn_n,crit_n)
+            SELECT check_id,date_trunc('day',ts) AS b,min(value),avg(value),max(value),count(*)::int,
+                   count(*) FILTER(WHERE state='OK')::int,
+                   count(*) FILTER(WHERE state='WARN')::int,
+                   count(*) FILTER(WHERE state='CRIT')::int
+            FROM samples
+            WHERE ts>=date_trunc('day',now()-interval '1 day')
+            GROUP BY check_id,b
+            ON CONFLICT(check_id,bucket) DO UPDATE SET
+              min_val=excluded.min_val,avg_val=excluded.avg_val,max_val=excluded.max_val,
+              count_n=excluded.count_n,ok_n=excluded.ok_n,warn_n=excluded.warn_n,crit_n=excluded.crit_n;
+        ";
         let tick_sql = "
             UPDATE checks SET state='UNKNOWN',state_code=3,state_type='HARD',attempt=max_attempts,changed=now(),ack='',ack_expires_at=NULL,ack_actor=''
             WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled')
@@ -482,22 +630,16 @@ async fn main() {
             END;
             UPDATE checks SET ack='',ack_expires_at=NULL,ack_actor=''
             WHERE ack<>'' AND ack_expires_at IS NOT NULL AND ack_expires_at<=now();
-            INSERT INTO samples_hourly(check_id,bucket,min_val,avg_val,max_val,count_n,ok_n,warn_n,crit_n)
-            SELECT check_id,date_trunc('hour',ts) AS b,min(value),avg(value),max(value),count(*)::int,
-                   count(*) FILTER(WHERE state='OK')::int,
-                   count(*) FILTER(WHERE state='WARN')::int,
-                   count(*) FILTER(WHERE state='CRIT')::int
-            FROM samples
-            WHERE ts>=date_trunc('hour',now()-interval '2 hours')
-            GROUP BY check_id,b
-            ON CONFLICT(check_id,bucket) DO UPDATE SET
-              min_val=excluded.min_val,avg_val=excluded.avg_val,max_val=excluded.max_val,
-              count_n=excluded.count_n,ok_n=excluded.ok_n,warn_n=excluded.warn_n,crit_n=excluded.crit_n;
         ";
         let mut ticks = 0;
         loop {
             if let Err(e) = maintenance.batch_execute(tick_sql).await {
                 db_err(e);
+            }
+            if enable_rollups {
+                if let Err(e) = maintenance.batch_execute(rollup_sql).await {
+                    db_err(e);
+                }
             }
             if ticks == 0 {
                 if let Err(e) = maintenance.batch_execute(&purge_sql).await {
@@ -564,6 +706,16 @@ async fn main() {
         )
         .route("/api/ultimate/views/{id}", delete(ultimate::delete_view))
         .route("/api/ultimate/engine", get(ultimate::engine))
+        .route(
+            "/api/ultimate/rollouts",
+            get(ultimate::list_rollouts).post(ultimate::create_rollout),
+        )
+        .route(
+            "/api/ultimate/rollouts/{id}/report",
+            post(ultimate::report_rollout),
+        )
+        .route("/api/ultimate/storage", get(ultimate::storage))
+        .route("/api/ultimate/compliance", get(ultimate::compliance))
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,
@@ -589,6 +741,14 @@ async fn main() {
         .route("/api/ingest", post(ingest))
         .route("/api/replay", post(replay))
         .layer(DefaultBodyLimit::max(16384))
+        .merge(
+            Router::new()
+                .route("/api/ingest/batch", post(ingest_batch))
+                .route("/api/ingest/checkmk", post(ingest_checkmk))
+                .route("/api/ingest/prometheus", post(ingest_prometheus))
+                .route("/api/ingest/otel", post(ingest_otel))
+                .layer(DefaultBodyLimit::max(262_144)),
+        )
         .with_state(a);
     let addr = std::env::var("BIND_ADDR").unwrap_or("127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();

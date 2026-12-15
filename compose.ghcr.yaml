@@ -1,0 +1,18 @@
+# Overlay untuk memakai prebuilt image dari GitHub Container Registry (GHCR)
+# agar server seperti OpenMediaVault atau Ubuntu hemat CPU tidak perlu compile Rust.
+# Penggunaan:
+#   docker compose -f compose.yaml -f compose.ghcr.yaml pull
+#   docker compose -f compose.yaml -f compose.ghcr.yaml up -d --wait
+services:
+  server:
+    image: ${GHCR_IMAGE:-ghcr.io/dot-dodik/antihwmonitoring:latest}
+    pull_policy: always
+  poller:
+    image: ${GHCR_IMAGE:-ghcr.io/dot-dodik/antihwmonitoring:latest}
+    pull_policy: always
+  collector:
+    image: ${GHCR_IMAGE:-ghcr.io/dot-dodik/antihwmonitoring:latest}
+    pull_policy: always
+  pull-demo:
+    image: ${GHCR_IMAGE:-ghcr.io/dot-dodik/antihwmonitoring:latest}
+    pull_policy: always

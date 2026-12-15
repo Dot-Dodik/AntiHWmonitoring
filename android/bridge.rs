@@ -47,6 +47,10 @@ fn snapshot(
                 }),
             },
         ],
+        inventory: Some(serde_json::json!({
+            "hardware": { "arch": "arm64" },
+            "software": { "os": "Android", "agent_version": env!("CARGO_PKG_VERSION"), "protocol": 2 }
+        })),
     };
     if !s.valid() {
         return None;

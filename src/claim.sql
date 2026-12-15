@@ -5,5 +5,5 @@ WITH due AS (
  AND site||'/'||host=ANY($1::text[])
  ORDER BY next_poll,id LIMIT 32 FOR UPDATE SKIP LOCKED
 )
-UPDATE monitored_hosts h SET next_poll=now()+interval '60 seconds'
+UPDATE monitored_hosts h SET next_poll=now()+make_interval(secs => (55 + (h.id % 11))::double precision)
 FROM due WHERE h.id=due.id RETURNING h.site,h.host,h.revision

@@ -338,16 +338,16 @@ pub struct SeriesQuery {
     range: String,
 }
 
-fn range_spec(range: &str) -> (&'static str, i64, bool) {
+fn range_spec(range: &str) -> (&'static str, i64, &'static str) {
     match range {
-        "1h" => ("1h", 3600, false),
-        "6h" => ("6h", 21_600, false),
-        "24h" => ("24h", 86_400, false),
-        "7d" => ("7d", 7 * 86_400, true),
-        "30d" => ("30d", 30 * 86_400, true),
-        "90d" => ("90d", 90 * 86_400, true),
-        "365d" => ("365d", 365 * 86_400, true),
-        _ => ("24h", 86_400, false),
+        "1h" => ("1h", 3600, "raw"),
+        "6h" => ("6h", 21_600, "5m"),
+        "24h" => ("24h", 86_400, "5m"),
+        "7d" => ("7d", 7 * 86_400, "hourly"),
+        "30d" => ("30d", 30 * 86_400, "hourly"),
+        "90d" => ("90d", 90 * 86_400, "daily"),
+        "365d" => ("365d", 365 * 86_400, "daily"),
+        _ => ("24h", 86_400, "5m"),
     }
 }
 
@@ -358,7 +358,7 @@ pub async fn check_series(
     Query(q): Query<SeriesQuery>,
 ) -> Result<Json<Value>> {
     user.require(Role::Viewer)?;
-    let (label, span_s, use_hourly) = range_spec(&q.range);
+    let (label, span_s, tier) = range_spec(&q.range);
     let check = a
         .db()
         .query_opt(
@@ -371,31 +371,61 @@ pub async fn check_series(
     let unit: String = check.get(3);
 
     let bucket_s: i64 = (span_s / 200).max(1);
-    let rows = if use_hourly {
-        a.db()
-            .query(
-                "WITH rollup AS (
-                   SELECT extract(epoch from bucket)::bigint AS ts, avg_val AS v, min_val AS lo, max_val AS hi
-                   FROM samples_hourly
-                   WHERE check_id = $1 AND bucket >= now() - make_interval(secs => $2::double precision)
-                 ), live_hour AS (
-                   SELECT extract(epoch from date_trunc('hour', ts))::bigint AS ts,
-                          avg(value) AS v, min(value) AS lo, max(value) AS hi
-                   FROM samples
-                   WHERE check_id = $1 AND unit = $3 AND ts >= date_trunc('hour', now())
-                   GROUP BY date_trunc('hour', ts)
-                 )
-                 SELECT ts, v, lo, hi FROM (
-                   SELECT * FROM rollup
-                   UNION ALL
-                   SELECT l.* FROM live_hour l WHERE NOT EXISTS (SELECT 1 FROM rollup r WHERE r.ts = l.ts)
-                 ) merged ORDER BY ts ASC",
-                &[&id, &(span_s as f64), &unit],
-            )
-            .await
-            .map_err(db_err)?
-    } else {
-        a.db()
+    let mut rows = match tier {
+        "daily" => {
+            a.db()
+                .query(
+                    "WITH rollup AS (
+                       SELECT extract(epoch from bucket)::bigint AS ts, avg_val AS v, min_val AS lo, max_val AS hi
+                       FROM samples_daily
+                       WHERE check_id = $1 AND bucket >= now() - make_interval(secs => $2::double precision)
+                     ), live_day AS (
+                       SELECT extract(epoch from date_trunc('day', ts))::bigint AS ts,
+                              avg(value) AS v, min(value) AS lo, max(value) AS hi
+                       FROM samples
+                       WHERE check_id = $1 AND unit = $3 AND ts >= date_trunc('day', now())
+                       GROUP BY date_trunc('day', ts)
+                     )
+                     SELECT ts, v, lo, hi FROM (
+                       SELECT * FROM rollup
+                       UNION ALL
+                       SELECT l.* FROM live_day l WHERE NOT EXISTS (SELECT 1 FROM rollup r WHERE r.ts = l.ts)
+                     ) merged ORDER BY ts ASC",
+                    &[&id, &(span_s as f64), &unit],
+                )
+                .await
+                .map_err(db_err)?
+        }
+        "hourly" => {
+            a.db()
+                .query(
+                    "WITH rollup AS (
+                       SELECT extract(epoch from bucket)::bigint AS ts, avg_val AS v, min_val AS lo, max_val AS hi
+                       FROM samples_hourly
+                       WHERE check_id = $1 AND bucket >= now() - make_interval(secs => $2::double precision)
+                     ), live_hour AS (
+                       SELECT extract(epoch from date_trunc('hour', ts))::bigint AS ts,
+                              avg(value) AS v, min(value) AS lo, max(value) AS hi
+                       FROM samples
+                       WHERE check_id = $1 AND unit = $3 AND ts >= date_trunc('hour', now())
+                       GROUP BY date_trunc('hour', ts)
+                     )
+                     SELECT ts, v, lo, hi FROM (
+                       SELECT * FROM rollup
+                       UNION ALL
+                       SELECT l.* FROM live_hour l WHERE NOT EXISTS (SELECT 1 FROM rollup r WHERE r.ts = l.ts)
+                     ) merged ORDER BY ts ASC",
+                    &[&id, &(span_s as f64), &unit],
+                )
+                .await
+                .map_err(db_err)?
+        }
+        _ => Vec::new(),
+    };
+
+    if rows.is_empty() {
+        rows = a
+            .db()
             .query(
                 "SELECT ((extract(epoch from ts)::bigint / $3::bigint) * $3::bigint) AS bts,
                         avg(value) AS v, min(value) AS lo, max(value) AS hi
@@ -407,8 +437,8 @@ pub async fn check_series(
                 &[&id, &(span_s as f64), &bucket_s, &unit],
             )
             .await
-            .map_err(db_err)?
-    };
+            .map_err(db_err)?;
+    }
 
     let mut points = Vec::with_capacity(rows.len());
     let mut sum = 0.0f64;
@@ -1080,7 +1110,8 @@ pub async fn engine(State(a): Shared, Extension(user): Extension<User>) -> Resul
         .db()
         .query_one(
             "SELECT (SELECT count(*) FROM downtimes WHERE now() BETWEEN starts_at AND ends_at),
-                    (SELECT count(*) FROM samples_hourly)",
+                    (SELECT count(*) FROM samples_hourly),
+                    (SELECT count(*) FROM samples_daily)",
             &[],
         )
         .await
@@ -1093,8 +1124,369 @@ pub async fn engine(State(a): Shared, Extension(user): Extension<User>) -> Resul
         "cache_hits": a.ultimate.cache_hits.load(Ordering::Relaxed),
         "active_downtimes": row.get::<_, i64>(0),
         "hourly_rollup_rows": row.get::<_, i64>(1),
+        "daily_rollup_rows": row.get::<_, i64>(2),
         "profile": profile
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRolloutRequest {
+    name: String,
+    target_version: String,
+    #[serde(default)]
+    site: String,
+    #[serde(default)]
+    host_ids: Vec<i64>,
+    #[serde(default = "default_batch_size")]
+    batch_size: i32,
+    #[serde(default = "default_failure_pct")]
+    max_failure_pct: i32,
+    #[serde(default)]
+    profile: Value,
+}
+
+fn default_batch_size() -> i32 {
+    10
+}
+fn default_failure_pct() -> i32 {
+    20
+}
+
+pub async fn list_rollouts(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(jsonb_build_object(
+               'id', c.id,
+               'name', c.name,
+               'target_version', c.target_version,
+               'batch_size', c.batch_size,
+               'max_failure_pct', c.max_failure_pct,
+               'status', c.status,
+               'total_hosts', c.total_hosts,
+               'applied_hosts', c.applied_hosts,
+               'failed_hosts', c.failed_hosts,
+               'created_by', c.created_by,
+               'created_at', c.created_at,
+               'hosts', coalesce((
+                 SELECT jsonb_agg(jsonb_build_object(
+                   'host_id', rh.host_id,
+                   'host', h.host,
+                   'site', h.site,
+                   'wave', rh.wave,
+                   'status', rh.status,
+                   'message', rh.message
+                 ) ORDER BY rh.wave, rh.host_id)
+                 FROM rollout_hosts rh
+                 JOIN monitored_hosts h ON h.id = rh.host_id
+                 WHERE rh.campaign_id = c.id
+               ), '[]'::jsonb)
+             ) ORDER BY c.id DESC), '[]'::jsonb)
+             FROM (SELECT * FROM rollout_campaigns ORDER BY id DESC LIMIT 20) c",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn create_rollout(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<CreateRolloutRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let name = req.name.trim();
+    let target = req.target_version.trim();
+    if name.is_empty()
+        || name.len() > 100
+        || target.is_empty()
+        || target.len() > 40
+        || !(1..=500).contains(&req.batch_size)
+        || !(1..=100).contains(&req.max_failure_pct)
+        || req.host_ids.len() > 500
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+    let profile_json = if req.profile.is_object() {
+        req.profile
+    } else {
+        serde_json::json!({})
+    };
+
+    let targets = if !req.host_ids.is_empty() {
+        a.db()
+            .query(
+                "SELECT id, revision, alias FROM monitored_hosts
+                 WHERE status = 'enabled' AND id = ANY($1::bigint[])
+                 ORDER BY site, host LIMIT 500",
+                &[&req.host_ids],
+            )
+            .await
+            .map_err(db_err)?
+    } else {
+        a.db()
+            .query(
+                "SELECT id, revision, alias FROM monitored_hosts
+                 WHERE status = 'enabled' AND ($1 = '' OR site = $1)
+                 ORDER BY site, host LIMIT 500",
+                &[&req.site],
+            )
+            .await
+            .map_err(db_err)?
+    };
+    if targets.is_empty() {
+        return Err(Code::BAD_REQUEST);
+    }
+
+    let total_hosts = targets.len() as i32;
+    let camp = a
+        .db()
+        .query_one(
+            "INSERT INTO rollout_campaigns(name, target_version, profile, batch_size, max_failure_pct, total_hosts, created_by)
+             VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7)
+             RETURNING id",
+            &[
+                &name,
+                &target,
+                &tokio_postgres::types::Json(&profile_json),
+                &req.batch_size,
+                &req.max_failure_pct,
+                &total_hosts,
+                &user.actor,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    let camp_id: i64 = camp.get(0);
+
+    for (idx, row) in targets.iter().enumerate() {
+        let host_id: i64 = row.get(0);
+        let prev_rev: i64 = row.get(1);
+        let prev_alias: String = row.get(2);
+        let wave = ((idx as i32) / req.batch_size) + 1;
+        a.db()
+            .execute(
+                "INSERT INTO rollout_hosts(campaign_id, host_id, wave, previous_revision, previous_alias)
+                 VALUES ($1, $2, $3, $4, $5)",
+                &[&camp_id, &host_id, &wave, &prev_rev, &prev_alias],
+            )
+            .await
+            .map_err(db_err)?;
+    }
+
+    Ok(Json(serde_json::json!({
+        "id": camp_id,
+        "status": "running",
+        "total_hosts": total_hosts,
+        "batch_size": req.batch_size,
+        "max_failure_pct": req.max_failure_pct
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportRolloutRequest {
+    host_id: i64,
+    status: String,
+    #[serde(default)]
+    message: String,
+}
+
+pub async fn report_rollout(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Json(req): Json<ReportRolloutRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    if !matches!(req.status.as_str(), "applied" | "failed") || req.message.len() > 240 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let camp = a
+        .db()
+        .query_opt(
+            "SELECT status, total_hosts, max_failure_pct FROM rollout_campaigns WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let cur_status: String = camp.get(0);
+    if cur_status != "running" {
+        return Err(Code::CONFLICT);
+    }
+    let total_hosts: i32 = camp.get(1);
+    let max_failure_pct: i32 = camp.get(2);
+
+    let updated = a
+        .db()
+        .execute(
+            "UPDATE rollout_hosts SET status = $3, message = $4, updated_at = now()
+             WHERE campaign_id = $1 AND host_id = $2 AND status = 'pending'",
+            &[&id, &req.host_id, &req.status, &req.message.trim()],
+        )
+        .await
+        .map_err(db_err)?;
+    if updated == 0 {
+        return Err(Code::CONFLICT);
+    }
+    if req.status == "applied" {
+        let _ = a
+            .db()
+            .execute(
+                "UPDATE monitored_hosts SET revision = revision + 1 WHERE id = $1",
+                &[&req.host_id],
+            )
+            .await;
+    }
+
+    let counts = a
+        .db()
+        .query_one(
+            "SELECT count(*) FILTER (WHERE status = 'applied')::int,
+                    count(*) FILTER (WHERE status = 'failed')::int
+             FROM rollout_hosts WHERE campaign_id = $1",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?;
+    let applied_hosts: i32 = counts.get(0);
+    let failed_hosts: i32 = counts.get(1);
+
+    let failure_pct = if total_hosts > 0 {
+        (failed_hosts * 100) / total_hosts
+    } else {
+        0
+    };
+
+    let (next_status, rolled_back) = if failure_pct >= max_failure_pct {
+        a.db()
+            .execute(
+                "UPDATE monitored_hosts h
+                 SET alias = rh.previous_alias, revision = h.revision + 1
+                 FROM rollout_hosts rh
+                 WHERE rh.campaign_id = $1 AND rh.host_id = h.id AND rh.status IN ('applied', 'pending')",
+                &[&id],
+            )
+            .await
+            .map_err(db_err)?;
+        let rb = a
+            .db()
+            .execute(
+                "UPDATE rollout_hosts SET status = 'rolled_back', updated_at = now()
+                 WHERE campaign_id = $1 AND status IN ('applied', 'pending')",
+                &[&id],
+            )
+            .await
+            .map_err(db_err)? as i32;
+        ("halted", rb)
+    } else if applied_hosts + failed_hosts >= total_hosts {
+        ("completed", 0)
+    } else {
+        ("running", 0)
+    };
+
+    a.db()
+        .execute(
+            "UPDATE rollout_campaigns
+             SET status = $2, applied_hosts = $3, failed_hosts = $4, updated_at = now()
+             WHERE id = $1",
+            &[&id, &next_status, &applied_hosts, &failed_hosts],
+        )
+        .await
+        .map_err(db_err)?;
+    a.ultimate.invalidate_cache();
+
+    Ok(Json(serde_json::json!({
+        "campaign_id": id,
+        "status": next_status,
+        "total_hosts": total_hosts,
+        "applied_hosts": applied_hosts,
+        "failed_hosts": failed_hosts,
+        "rolled_back": rolled_back
+    })))
+}
+
+pub async fn storage(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT jsonb_build_object(
+               'database_bytes', pg_database_size(current_database()),
+               'tables', jsonb_build_array(
+                 jsonb_build_object('table', 'monitored_hosts', 'rows', (SELECT count(*) FROM monitored_hosts), 'bytes', pg_total_relation_size('monitored_hosts')),
+                 jsonb_build_object('table', 'checks', 'rows', (SELECT count(*) FROM checks), 'bytes', pg_total_relation_size('checks')),
+                 jsonb_build_object('table', 'samples', 'rows', (SELECT count(*) FROM samples), 'bytes', pg_total_relation_size('samples')),
+                 jsonb_build_object('table', 'samples_5m', 'rows', (SELECT count(*) FROM samples_5m), 'bytes', pg_total_relation_size('samples_5m')),
+                 jsonb_build_object('table', 'samples_hourly', 'rows', (SELECT count(*) FROM samples_hourly), 'bytes', pg_total_relation_size('samples_hourly')),
+                 jsonb_build_object('table', 'samples_daily', 'rows', (SELECT count(*) FROM samples_daily), 'bytes', pg_total_relation_size('samples_daily'))
+               )
+             )",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct ComplianceQuery {
+    actor: String,
+    action: String,
+    since_hours: u32,
+}
+
+pub async fn compliance(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Query(q): Query<ComplianceQuery>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let since_h = i32::try_from(if q.since_hours == 0 {
+        24
+    } else {
+        q.since_hours.clamp(1, 2160)
+    })
+    .unwrap_or(24);
+    let actor_filter = if user.role >= Role::Admin {
+        q.actor.clone()
+    } else {
+        user.actor.clone()
+    };
+    let row = a
+        .db()
+        .query_one(
+            "SELECT jsonb_build_object(
+               'audit_events', coalesce((
+                 SELECT jsonb_agg(x) FROM (
+                   SELECT id, ts, actor, role, action, status
+                   FROM access_audit
+                   WHERE ts >= now() - make_interval(hours => $3::int)
+                     AND ($1 = '' OR strpos(lower(actor), lower($1)) > 0)
+                     AND ($2 = '' OR strpos(lower(action), lower($2)) > 0)
+                   ORDER BY id DESC LIMIT 100
+                 ) x
+               ), '[]'::jsonb),
+               'sla_summary', jsonb_build_object(
+                 'hosts_total', (SELECT count(*) FROM monitored_hosts WHERE status='enabled'),
+                 'ok_checks_pct', coalesce((SELECT round(100.0 * count(*) FILTER (WHERE state='OK') / nullif(count(*),0), 2) FROM checks WHERE decision='active'), 100.0),
+                 'downtimes_active', (SELECT count(*) FROM downtimes WHERE now() BETWEEN starts_at AND ends_at),
+                 'rollout_campaigns', (SELECT count(*) FROM rollout_campaigns)
+               )
+             )",
+            &[&actor_filter, &q.action, &since_h],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
 }
 
 #[cfg(test)]
@@ -1109,8 +1501,8 @@ mod tests {
         assert_eq!(host_state_label(0), "UP");
         assert_eq!(host_state_label(1), "DOWN");
         assert_eq!(host_state_label(2), "UNREACHABLE");
-        assert_eq!(range_spec("1h"), ("1h", 3600, false));
-        assert_eq!(range_spec("7d"), ("7d", 7 * 86_400, true));
-        assert_eq!(range_spec("365d"), ("365d", 365 * 86_400, true));
+        assert_eq!(range_spec("1h"), ("1h", 3600, "raw"));
+        assert_eq!(range_spec("7d"), ("7d", 7 * 86_400, "hourly"));
+        assert_eq!(range_spec("365d"), ("365d", 365 * 86_400, "daily"));
     }
 }

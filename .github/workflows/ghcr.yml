@@ -1,0 +1,59 @@
+name: Publish Container Image (GHCR)
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - name: Build, verify UID 10001 runtime, and push image tags
+        run: |
+          set -eu
+          REPO_LC=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/$REPO_LC"
+          CARGO_VER=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text())['package']['version'])")
+          SHORT_SHA=$(git rev-parse --short=12 HEAD)
+
+          docker build --pull -t "$IMAGE:build" .
+          test "$(docker run --rm --entrypoint id "$IMAGE:build" -u)" = "10001"
+          docker run --rm --entrypoint /bin/sh "$IMAGE:build" -c "test -x /usr/local/bin/server && test -x /usr/local/bin/agent"
+
+          docker tag "$IMAGE:build" "$IMAGE:sha-$SHORT_SHA"
+          docker tag "$IMAGE:build" "$IMAGE:$CARGO_VER"
+          docker push "$IMAGE:sha-$SHORT_SHA"
+          docker push "$IMAGE:$CARGO_VER"
+
+          if [ "${GITHUB_REF_TYPE:-}" = "branch" ] && [ "${GITHUB_REF_NAME:-}" = "main" ]; then
+            docker tag "$IMAGE:build" "$IMAGE:main"
+            docker tag "$IMAGE:build" "$IMAGE:latest"
+            docker push "$IMAGE:main"
+            docker push "$IMAGE:latest"
+          fi
+
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            docker tag "$IMAGE:build" "$IMAGE:$GITHUB_REF_NAME"
+            docker tag "$IMAGE:build" "$IMAGE:latest"
+            docker push "$IMAGE:$GITHUB_REF_NAME"
+            docker push "$IMAGE:latest"
+          fi

@@ -24,7 +24,10 @@ impl Pull {
                 .split_once('=')
                 .expect("expected site/host=address:port");
             let (site, host) = name.split_once('/').expect("expected site/host");
-            if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
+            if let Some(endpoint) = addr
+                .strip_prefix("snmpv3:")
+                .or_else(|| addr.strip_prefix("cmk:"))
+            {
                 assert!(
                     valid_id(site)
                         && valid_id(host)
@@ -52,7 +55,10 @@ impl Pull {
                 "duplicate pull target"
             );
         }
-        let token = if targets.values().all(|v: &String| v.starts_with("snmpv3:")) {
+        let token = if targets
+            .values()
+            .all(|v: &String| v.starts_with("snmpv3:") || v.starts_with("cmk:"))
+        {
             String::new()
         } else {
             secret("PULL_TOKEN")
@@ -161,6 +167,8 @@ async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code>
     let report = timeout(Duration::from_secs(8), async {
         if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
             snmp::snapshot(site, host, endpoint).await
+        } else if let Some(endpoint) = addr.strip_prefix("cmk:") {
+            compat::pull_checkmk(site, host, endpoint).await
         } else {
             fetch(addr, &a.pull.token).await
         }
@@ -210,6 +218,13 @@ pub async fn schedule(a: Arc<App>, name: String) {
                 let host: String = row.get(1);
                 if let Err(e) = collect(&a, &site, &host, row.get(2)).await {
                     rustmon::log_event("WARN", "pull", &format!("pull {site}/{host}: {e}"));
+                    let _ = a
+                        .db()
+                        .execute(
+                            "UPDATE monitored_hosts SET next_poll = least(next_poll, now() + interval '15 seconds') WHERE site=$1 AND host=$2",
+                            &[&site, &host],
+                        )
+                        .await;
                     return false;
                 }
                 true

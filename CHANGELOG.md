@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.0.0 · GHCR Auto-Update, Rollup Multi-Tier, Rollout Gelombang, Adaptor Checkmk/Prometheus/OTel, dan Pengukur Biaya Modul
+
+- **Publish Container GHCR & Auto-Update Server Tanpa Kompilasi (`.github/workflows/ghcr.yml`, `compose.ghcr.yaml`, `scripts/auto-update.sh`, `scripts/restore-backup.sh`)**: pipeline otomatis mem-build dan menerbitkan image Docker `ghcr.io/dot-dodik/antihwmonitoring` non-root (`UID 10001`), dilengkapi overlay `compose.ghcr.yaml`, pencadangan `pg_dump` otomatis pra-upgrade, cron 30 menit (`--install-cron`), verifikasi `/healthz`, dan rollback otomatis.
+- **Skema revisi 17 (`src/migration_17.sql`)**: penambahan tabel agregasi bertingkat `samples_5m` (retensi 14 hari) dan `samples_daily` (retensi hingga 1465 hari) bersama `samples_hourly`, serta kampanye distribusi bertahap `rollout_campaigns` dan `rollout_hosts` dengan penghentian otomatis (`max_failure_pct`) dan pemulihan revisi host (`POST /api/ultimate/rollouts/{id}/report`).
+- **Batch ingest & adaptor lintas protokol (`src/compat.rs`)**: endpoint `POST /api/ingest/batch` (hingga 100 laporan dalam batas 256 KiB), adaptor teks agen Checkmk Raw (`POST /api/ingest/checkmk` dan pull target `cmk:IP:PORT`), Prometheus text exposition (`POST /api/ingest/prometheus`), serta OTLP/HTTP JSON (`POST /api/ingest/otel`) dengan korelasi inventaris idempoten agar sinkronisasi cloud/aplikasi tidak menggandakan host.
+- **Penjadwal pull acak & cepat pulih (`src/claim.sql`, `src/management.rs`)**: sebaran jitter penjadwalan (`55 + (h.id % 11)` detik) untuk mencegah lonjakan serentak serta percepatan retry 15 detik saat target gagal merespons.
+- **Telemetri penyimpanan, kepatuhan, dan skrip validasi (`src/ultimate.rs`, `scripts/verify-addon-parity.py`, `scripts/benchmark-modules.py`)**: endpoint `GET /api/ultimate/storage`, `GET /api/ultimate/compliance`, fitur toggle `ENABLE_ROLLUPS`/`ENABLE_NOC_WORKER`, skrip verifikasi paritas `AddOn-cmk-Rust` otomatis di CI, simulator `operator-1000` (1.000 host / 22.000 layanan via batch), perbaikan inisialisasi `Snapshot.inventory` pada `src/snmp.rs`, `src/bin/plugins.rs`, dan `android/bridge.rs`, serta baseline upgrade `v3.0.0` di `scripts/test-upgrade.py`.
+
 ## v3.0.0 · Antarmuka Checkmk Ultimate, State Machine Host/Service, dan Installer Agen Native
 
 - **Skema revisi 16 (`src/migration_16.sql`) dan state machine Nagios-compatible**: memisahkan status host (`0` `UP`, `1` `DOWN`, `2` `UNREACHABLE` berdasar `parent_host`) dari status layanan (`0` `OK`, `1` `WARN`, `2` `CRIT`, `3` `UNKNOWN`), menambahkan transisi `SOFT` ke `HARD` (`max_attempts` `1..10`) pada `src/report.sql`, peredaman notifikasi selama jendela `downtimes`, masa berlaku ACK (`ack_expires_at`), serta tabel agregasi per jam `samples_hourly`.

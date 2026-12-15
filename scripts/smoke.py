@@ -313,3 +313,48 @@ dt_id = next(d['id'] for d in dt_list if d['comment'] == 'smoke dt')
 api('ultimate/downtimes/' + str(dt_id), admin, None, 204, None, 'DELETE')
 
 print('PASS Checkmk Ultimate API, SOFT/HARD alerts, HW/SW inventory, multi-range series, saved views & idempotent bulk actions')
+
+# Stage 5. Batch ingest, Checkmk/Prometheus/OTLP adapters, rollout waves (auto-halt + rollback), storage & compliance.
+batch_res = api('ingest/batch', agent, [
+    dict(site='compat', host='batch-01', cpu=15, memory=22, disk=33),
+    dict(site='compat', host='batch-02', cpu=82, memory=40, disk=44),
+])
+assert batch_res == dict(accepted=2, rejected=0), batch_res
+
+cmk_raw = "<<<check_mk>>>\nVersion: 2.3.0\nAgentOS: linux\n<<<uptime>>>\n3600.0 100.0\n<<<df>>>\n/dev/sda1 ext4 100 50 50 50% /\n<<<mem>>>\nMemTotal: 1000 kB\nMemAvailable: 500 kB\n<<<cpu>>>\n1.00 0.50 0.25 1/50 1 2\n"
+with u.urlopen(u.Request(url + '/api/ingest/checkmk?site=compat&host=cmk-01', data=cmk_raw.encode(), method='POST', headers={'Authorization': 'Bearer ' + agent}), timeout=10) as resp:
+    assert resp.status == 204
+assert api('dashboard?site=compat&q=cmk-01')['matches'] == 3
+
+prom_raw = '# TYPE node_cpu_usage_percent gauge\nnode_cpu_usage_percent{app="web",cloud="aws",region="ap-southeast-1"} 42.5\n'
+with u.urlopen(u.Request(url + '/api/ingest/prometheus?site=compat&host=prom-01', data=prom_raw.encode(), method='POST', headers={'Authorization': 'Bearer ' + agent}), timeout=10) as resp:
+    assert resp.status == 204
+
+otlp_payload = {
+    'resourceMetrics': [{
+        'resource': {'attributes': [
+            {'key': 'service.name', 'value': {'stringValue': 'api-gw'}},
+            {'key': 'host.name', 'value': {'stringValue': 'otel-01'}},
+            {'key': 'cloud.provider', 'value': {'stringValue': 'gcp'}},
+        ]},
+        'scopeMetrics': [{'metrics': [{'name': 'system.cpu.utilization', 'unit': '%', 'gauge': {'dataPoints': [{'asDouble': 28.0}]}}]}]
+    }]
+}
+for _ in range(2):
+    assert api('ingest/otel', agent, otlp_payload)['accepted'] == 1
+assert api('hosts?site=otel&q=otel-01')[0]['host'] == 'otel-01'
+
+r_hosts = api('hosts?site=compat')
+h_ids = [h['id'] for h in r_hosts][:2]
+camp = api('ultimate/rollouts', admin, dict(name='Stage5 Rollout', target_version='4.0.0', host_ids=h_ids, batch_size=1, max_failure_pct=40))
+assert camp['status'] == 'running' and camp['total_hosts'] == 2
+rep1 = api('ultimate/rollouts/' + str(camp['id']) + '/report', admin, dict(host_id=h_ids[0], status='applied', message='ok'))
+assert rep1['status'] == 'running'
+rep2 = api('ultimate/rollouts/' + str(camp['id']) + '/report', admin, dict(host_id=h_ids[1], status='failed', message='simulated fail'))
+assert rep2['status'] == 'halted' and rep2['rolled_back'] >= 1
+
+st_info = api('ultimate/storage')
+assert st_info['database_bytes'] > 0 and len(st_info['tables']) == 6
+comp_info = api('ultimate/compliance?since_hours=24')
+assert len(comp_info['audit_events']) >= 1 and comp_info['sla_summary']['rollout_campaigns'] >= 1
+print('PASS batch ingest, Checkmk/Prometheus/OTLP adapters, rollout auto-rollback, storage & compliance APIs')

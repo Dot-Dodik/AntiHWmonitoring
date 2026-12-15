@@ -91,6 +91,7 @@ fn isolate_bad_plugin() {
         host: "web".into(),
         complete: true,
         metrics: vec![Metric::usage("Memory", 20.)],
+        inventory: None,
     };
     append(&mut s, &["queue".into(), "absent".into()], &path);
     assert!(s.valid() && !s.complete);

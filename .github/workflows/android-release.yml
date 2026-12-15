@@ -57,9 +57,9 @@ jobs:
           [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]]
           test "${actual^^}" = "${expected^^}"
           mkdir -p ../target/packages
-          cp "$apk" ../target/packages/hwmonitoring-agent-3.0.0-android-arm64-signed.apk
+          cp "$apk" ../target/packages/hwmonitoring-agent-4.0.0-android-arm64-signed.apk
           cd ../target/packages
-          sha256sum hwmonitoring-agent-3.0.0-android-arm64-signed.apk > hwmonitoring-agent-3.0.0-android-arm64-signed.apk.sha256
+          sha256sum hwmonitoring-agent-4.0.0-android-arm64-signed.apk > hwmonitoring-agent-4.0.0-android-arm64-signed.apk.sha256
       - name: Remove temporary keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.keystore"

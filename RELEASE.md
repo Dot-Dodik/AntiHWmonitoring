@@ -1,17 +1,15 @@
-# AntiHWmonitoring 3.0.0
+# AntiHWmonitoring 4.0.0
 
-Versi `3.0.0` menghadirkan konsol operasional bergaya Checkmk Ultimate, pemisahan state Host (`UP`/`DOWN`/`UNREACHABLE`) dan Service (`OK`/`WARN`/`CRIT`/`UNKNOWN`) dengan transisi `SOFT`/`HARD`, pohon inventaris HW/SW, aksi massal idempoten dengan pratinjau sasaran, agregasi sampel per jam (`samples_hourly`), simulator replika produksi (`68 host` / `1.515 layanan`), dan installer agen native Windows `.msi` (GUI & silent CLI + Windows Service SCM + static CRT), Linux `.deb`/`.rpm` dengan `postinst`, serta Android signed `.apk`.
+Versi `4.0.0` melengkapi fondasi `v3.0.0` dengan pipeline kontainer GHCR untuk auto-update OMV/Ubuntu tanpa kompilasi lokal (`compose.ghcr.yaml`, `scripts/auto-update.sh`, `scripts/restore-backup.sh`), skema migrasi revisi 17 (`samples_5m`, `samples_daily`, `rollout_campaigns`, `rollout_hosts`), batch ingest (`POST /api/ingest/batch`), adaptor protokol Checkmk Raw (`cmk:` & `/api/ingest/checkmk`), Prometheus (`/api/ingest/prometheus`), serta OTLP (`/api/ingest/otel`), endpoint `/api/ultimate/storage` dan `/api/ultimate/compliance`, perbaikan `Snapshot.inventory` untuk `snmp.rs`, `plugins.rs`, dan `android/bridge.rs`, serta skrip verifikasi `scripts/verify-addon-parity.py` dan `scripts/benchmark-modules.py`.
 
-Kompatibilitas protokol agen JSON v1/v2, modul native `/noc` dan `/export` `.xlsx`, serta alur migrasi database mulai dari skema v1.0, v1.8, hingga v2.1 (revisi 9, 13, 15 ke revisi 16) tetap dipertahankan.
+## Gerbang rilis yang teruji pada v4.0.0
 
-## Gerbang rilis yang teruji pada v3.0.0
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, dan `cargo test --locked` di Linux, Windows, dan Android JNI.
+- Validasi konfigurasi Compose (`compose.yaml`, `compose.ha.yaml`, `compose.db-ha.yaml`, dan `compose.ghcr.yaml`).
+- Uji integrasi Compose (`tests/sla.sh`, `scripts/smoke.py` Tahap 1 sampai 5, `tests/dashboard.cjs`), failover HAProxy, replika produksi 68 host / 1.515 layanan (`scripts/simulate-production.py --self-test`), verifikasi paritas AddOn (`scripts/verify-addon-parity.py`), benchmark burst 10.000 host (`scripts/benchmark.py`), serta upgrade multi-baseline (`v1.0.0`, `v1.8.0`, `v2.1.0`, `v3.0.0` ke skema revisi 17).
+- Pemeriksaan identitas rilis (`scripts/release-check.py 4.0.0`), static CRT Windows, `.msi` WiX, `.deb`, `.rpm`, dan `.apk` signed.
 
-- Unit test Rust (`cargo test --locked`), formatter (`cargo fmt --check`), dan lint (`cargo clippy --locked --all-targets -- -D warnings`) bebas peringatan.
-- Uji integrasi Compose (`tests/sla.sh`, `scripts/smoke.py` tahap 1 sampai 4 termasuk `SOFT -> HARD`, inventaris, serial multi-rentang, dan aksi massal idempoten), `tests/dashboard.cjs` (`jsdom` pada alur klasik dan alur Ultimate), serta failover HAProxy (`compose.ha.yaml`).
-- Uji terisolasi PostgreSQL lokal: failover database, LDAP, webhook delivery, SNMPv3, recovery antrean agen, worker terdistribusi, benchmark burst 10.000 host (`scripts/benchmark.py`), simulator replika produksi 68 host / 1.515 layanan (`scripts/simulate-production.py --self-test`), uji smoke ketahanan (`scripts/endurance.py smoke`), dan uji upgrade berulang dari `v1.0.0`, `v1.8.0`, dan `v2.1.0` (`scripts/test-upgrade.py`).
-- Pemeriksaan identitas rilis (`scripts/release-check.py 3.0.0`) memastikan kesesuaian versi, container non-root `UID 10001`, verifikasi PE static CRT pada binary Windows, dan tidak adanya berkas kunci privat di dalam repositori.
+## Gerbang operasional yang tetap terpisah dari CI
 
-## Gerbang lanjutan yang tetap berada di luar CI otomatis
-
-- Uji ketahanan fisik 24 jam penuh untuk 10.000 host (`v9.0`) pada mesin lab khusus tetap menjadi tahapan terpisah (`scripts/verify-endurance.py`).
-- Pemindahan beban produksi Checkmk ke server OMV (`v10.0`) tetap memerlukan jadwal, pencadangan pra-upgrade, dan persetujuan terpisah dari pemilik server.
+- Uji ketahanan fisik 24 jam penuh untuk 10.000 host (`v9.0`) di mesin lab khusus (`scripts/verify-endurance.py`).
+- Pemindahan bertahap beban Checkmk produksi ke server OMV (`v10.0`) sesuai persetujuan pemilik server.
