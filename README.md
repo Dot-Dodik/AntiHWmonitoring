@@ -1,15 +1,15 @@
-# AntiHWmonitoring · RustMon 2.0.0
+# AntiHWmonitoring · RustMon 2.1.0
 
-![RustMon](https://img.shields.io/badge/RustMon-v2.0.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
+![RustMon](https://img.shields.io/badge/RustMon-v2.1.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%20HA%20Ready-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20amd64-FCC624?style=for-the-badge&logo=linux&logoColor=black)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%7C%20Server%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Android](https://img.shields.io/badge/Android%20ARM64-JNI%20Agent%20v2.0.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
+![Android](https://img.shields.io/badge/Android%20ARM64-JNI%20Agent%20v2.1.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-Compose%20%26%20HAProxy-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
-Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan antarmuka HTML/SVG tunggal untuk jaringan lab privat dengan agen Linux, Windows, dan Android. Implementasi independen ini bukan pengganti Checkmk Enterprise.
+Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan satu biner `server` yang menyatukan dashboard operasional, NOC Command Center (`/noc`), serta Historical Excel Exporter (`/export`) beserta agen Linux, Windows, dan Android. Implementasi independen ini berdiri sendiri di atas PostgreSQL 16 tanpa memerlukan container Checkmk terpisah.
 
-Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md), dan untuk gerbang rilis versi `2.0.0`, lihat [RELEASE.md](RELEASE.md).
+Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat perubahan tiap versi, lihat [CHANGELOG.md](CHANGELOG.md), dan untuk gerbang rilis versi `2.1.0`, lihat [RELEASE.md](RELEASE.md).
 
 ## Bahasa pemrograman dan stack teknologi
 
@@ -20,7 +20,7 @@ Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Untuk riwayat 
 | Agen Windows (`x64`) | Rust | Win32 API via `windows-sys` (`GetSystemTimes`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetSystemPowerStatus`) |
 | Agen Android (`ARM64`) | Java + Rust (JNI) | Android SDK 35 (`ActivityManager`, `StatFs`, `BatteryManager`, `HttpsURLConnection`) dan crate `rustmon` |
 | Database dan Query | SQL (PostgreSQL 16) | Query terparameter, `FOR UPDATE SKIP LOCKED`, advisory lock, trigger outbox, partisi dan indeks parsial |
-| Dashboard Web | HTML, CSS, JavaScript | Satu berkas tertanam (`web/index.html`) dengan grafik `<svg>` inline tanpa library eksternal |
+| Dashboard Web | HTML, CSS, JavaScript | Tiga halaman tertanam (`web/index.html`, `web/noc.html`, `web/export.html`) dengan grafik `<svg>`/`<canvas>` dan OOXML `.xlsx` native tanpa dependensi tambahan |
 | Pengujian dan Otomasi | Python, Shell, Node.js | `scripts/*.py`, `scripts/*.sh`, `tests/dashboard.cjs` (`jsdom`), Docker Compose, HAProxy, GitHub Actions |
 
 ```mermaid
@@ -69,7 +69,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-Buka `http://127.0.0.1:8080`, ambil nilai `ADMIN_TOKEN` dari `.env` lokal, lalu masukkan ke form login. Laporan pertama dari container `collector` muncul dalam sekitar 15 detik. Klik salah satu service untuk melihat grafik, laporan SLA 24 jam, aturan ambang, dan catatan acknowledgement (`ACK`).
+Buka `http://127.0.0.1:8080`, ambil nilai `ADMIN_TOKEN` dari `.env` lokal, lalu masukkan ke form login. Laporan pertama dari container `collector` muncul dalam sekitar 15 detik. Klik salah satu service untuk melihat grafik, laporan SLA 24 jam, aturan ambang, dan catatan acknowledgement (`ACK`). Dari bilah atas, tekan **NOC** (`/noc`) untuk NOC Command Center dan Cardbook PIC, atau **Excel** (`/export`) untuk mengunduh laporan historis `.xlsx` beserta grafik garis native.
 
 Skrip `scripts/init.sh` membuat `.env` berizin `0600` berisi token acak dan tidak menimpa berkas yang sudah ada. Jangan memasukkan `.env`, dump database, sertifikat privat, atau token ke Git. Jika database sudah terinisialisasi, mengubah `DB_PASSWORD` di `.env` saja tidak mengganti kata sandi di volume PostgreSQL.
 
@@ -85,7 +85,15 @@ Port dashboard hanya terikat ke `127.0.0.1` (`PORT`, bawaan `8080`). Pada server
 
 Kolektor di dalam container membaca `/proc/stat`, `/proc/meminfo`, serta statistik filesystem `/` yang terlihat dari lingkungan container. Untuk memantau sistem host dan unit systemd secara langsung, jalankan biner agen di mesin tujuan.
 
-CPU, memori, dan disk memakai ambang bawaan 80% `WARN` dan 95% `CRIT`. Jika tidak ada laporan selama 180 detik, pemeriksaan berkala setiap 15 detik mengubah status menjadi `UNKNOWN` sambil mempertahankan nilai observasi terakhir. Retensi sampel adalah 24 jam, notifikasi dan event 30 hari, serta log audit 90 hari, dibersihkan otomatis per jam.
+CPU, memori, dan disk memakai ambang bawaan 80% `WARN` dan 95% `CRIT`. Jika tidak ada laporan selama 180 detik, pemeriksaan berkala setiap 15 detik mengubah status menjadi `UNKNOWN` sambil mempertahankan nilai observasi terakhir. Retensi sampel dan event diatur lewat `SAMPLES_RETENTION_DAYS` (1 sampai 1465 hari, bawaan 30 hari), notifikasi 30 hari, serta log audit 90 hari, dibersihkan otomatis per jam.
+
+## NOC Command Center dan Excel Exporter native (`/noc` dan `/export`)
+
+Seluruh komponen operasional `AddOn-cmk-Rust` berjalan langsung di dalam proses biner `server` yang sama pada port `8080` dan memakai database PostgreSQL 16 sebagai sumber data tunggal:
+
+- **NOC Command Center (`/noc`)**: membedakan perangkat jaringan 24x7 (`INFRA` seperti MikroTik, Ruijie, UniFi, switch, firewall, server, dan target SNMPv3) dari perangkat pengguna (`ENDPOINT` seperti PC, laptop, dan Android PDA). Kartu host 5 kolom menampilkan CPU, RAM, kesehatan SMART/disk, dan RTT, dilengkapi **Cardbook kontak** (PIC, IT Ops, Atasan) di PostgreSQL serta tema Standar, Dark, dan Wallboard.
+- **Worker eskalasi & jadwal harian multi-kanal**: task latar belakang memakai PostgreSQL advisory lock (`pg_try_advisory_lock(78462003)`) agar bebas duplikasi di mode HA, lalu mengirim ringkasan harian terpisah (`WIB`, `WITA`, `WIT`) atau cooldown real-time ke **SMTP Email**, **Telegram Bot**, dan **WhatsApp Webhook** memakai `curl` TLS tanpa crate eksternal baru.
+- **Historical Excel Exporter (`/export`)**: menghasilkan workbook OOXML `.xlsx` murni dari `std` Rust (`src/xlsx.rs`) hingga 8 sheet data ditambah sheet **Grafik Metrik** (hingga 8 `LineChart` Excel native), menyediakan 14 preset rentang waktu (5 menit sampai 4 tahun sesuai `SAMPLES_RETENTION_DAYS`), ekspor CSV aman injeksi formula, dan grafik `<canvas>` perbandingan multi-target.
 
 ## Model keamanan dan hak akses
 
@@ -203,7 +211,7 @@ cargo test --locked --no-default-features
 cargo test --locked
 cargo build --release --locked --no-default-features --features agent --bin agent
 cargo build --release --locked --bin server
-python3 scripts/release-check.py 2.0.0
+python3 scripts/release-check.py 2.1.0
 ```
 
 Uji integrasi Compose, API, dan DOM (`jsdom`) pada instance uji lokal bersih:
@@ -239,12 +247,16 @@ Uji terisolasi tambahan di lingkungan Linux non-root dengan PostgreSQL 16, OpenS
 | `GET` | `/api/workers`, `/api/reports`, `/api/notifications` | `VIEWER_TOKEN` atau lebih tinggi |
 | `POST` | `/api/notifications/{id}/read` | `OPERATOR_TOKEN` atau lebih tinggi |
 | `GET` | `/api/delivery`, `/api/audit` | `ADMIN_TOKEN` |
+| `GET` | `/noc`, `/export` | Shell HTML publik dengan autentikasi sisi klien |
+| `GET` | `/api/noc/overview`, `/api/noc/export`, `/api/noc/settings`, `/api/export/*` | `VIEWER_TOKEN` atau lebih tinggi |
+| `POST`, `DELETE` | `/api/noc/acknowledge`, `/api/noc/contacts`, `/api/noc/send-host` | `OPERATOR_TOKEN` atau lebih tinggi |
+| `POST` | `/api/noc/settings`, `/api/noc/test` | `ADMIN_TOKEN` |
 
 ## Peta kode
 
-- `src/lib.rs`, `src/protocol.rs`, dan `src/bakery.rs` berisi tipe bersama, validasi, perbandingan token constant-time, dan logger terstruktur.
-- `src/bin/server.rs`, `src/identity.rs`, `src/ingestion.rs`, `src/management.rs`, `src/rules.rs`, `src/delivery.rs`, dan `src/snmp.rs` menangani API HTTP, LDAPS, rate limiter, pool baca/tulis PostgreSQL, webhook, dan penjadwalan pull.
+- `src/lib.rs`, `src/protocol.rs`, dan `src/bakery.rs` berisi tipe bersama, validasi, utilitas kalender/CSV, perbandingan token constant-time, dan logger terstruktur.
+- `src/bin/server.rs`, `src/identity.rs`, `src/ingestion.rs`, `src/management.rs`, `src/rules.rs`, `src/delivery.rs`, `src/snmp.rs`, `src/noc.rs`, `src/exporter.rs`, dan `src/xlsx.rs` menangani API HTTP, LDAPS, rate limiter, pool baca/tulis PostgreSQL, NOC Command Center, eskalasi alert HA, dan generator OOXML `.xlsx` native.
 - `src/bin/agent.rs`, `src/bin/agent_linux.rs`, `src/bin/agent_windows.rs`, `src/bin/buffer.rs`, dan `src/bin/plugins.rs` menangani pengumpulan metrik dan antrean offline.
 - `src/schema.sql` dan `src/*.sql` memuat skema dan query terparameter.
-- `web/index.html` menyajikan antarmuka operasional tunggal.
+- `web/index.html`, `web/noc.html`, dan `web/export.html` menyajikan antarmuka operasional utama, NOC Command Center, dan Historical Excel Exporter.
 - Empat dokumen di `docs/` merangkum desain target jangka panjang skala 10.000 host, terpisah dari skema migrasi aplikasi ini.

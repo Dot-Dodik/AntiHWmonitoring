@@ -84,6 +84,99 @@ pub fn log_event(level: &str, component: &str, message: &str) {
         eprintln!("{line}");
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    pub year: i64,
+    pub month: u64,
+    pub day: u64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+    /// Monday = 0, Tuesday = 1, ..., Sunday = 6.
+    pub weekday_mon0: u8,
+}
+
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn civil_from_unix(ts: i64, offset_hours: i32) -> LocalTime {
+    let clamped_off = i64::from(offset_hours.clamp(-12, 14));
+    let local = ts.saturating_add(clamped_off * 3_600);
+    let days = local.div_euclid(86_400);
+    let secs_of_day = local.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // 1970-01-01 was Thursday (index 3 when Monday = 0).
+    let weekday_mon0 = (days + 3).rem_euclid(7) as u8;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    LocalTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        weekday_mon0,
+    }
+}
+
+pub fn format_ts_hm(ts: i64, offset_hours: i32) -> String {
+    let t = civil_from_unix(ts, offset_hours);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute
+    )
+}
+
+pub fn format_ts_hms(ts: i64, offset_hours: i32) -> String {
+    let t = civil_from_unix(ts, offset_hours);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute, t.second
+    )
+}
+
+pub fn format_utc_rfc3339(ts: i64) -> String {
+    let t = civil_from_unix(ts, 0);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        t.year, t.month, t.day, t.hour, t.minute, t.second
+    )
+}
+
+pub fn csv_cell(value: &str, sep: char) -> String {
+    let clean = value.replace(['\r', '\n'], " ");
+    let trimmed = clean.trim_start();
+    let formula_risk = trimmed.starts_with(['=', '+', '-', '@']);
+    let safe = if formula_risk {
+        format!("'{clean}")
+    } else {
+        clean
+    };
+    if safe.contains(sep) || safe.contains('"') {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +209,28 @@ mod tests {
         assert!(!secret_eq("abc123def4567", "abc123def456"));
         assert!(!secret_eq("", ""));
         assert!(!secret_eq(&"a".repeat(513), "a"));
+    }
+    #[test]
+    fn civil_calendar_and_csv_safety() {
+        let epoch = civil_from_unix(0, 0);
+        assert_eq!(
+            (epoch.year, epoch.month, epoch.day, epoch.weekday_mon0),
+            (1970, 1, 1, 3)
+        );
+        let leap = civil_from_unix(1_709_164_800, 0);
+        assert_eq!(
+            (leap.year, leap.month, leap.day, leap.weekday_mon0),
+            (2024, 2, 29, 3)
+        );
+        // 2026-12-15 11:30 WIB (+7) == 2026-12-15 04:30 UTC (1797309000)
+        let wib = civil_from_unix(1_797_309_000, 7);
+        assert_eq!(
+            (wib.year, wib.month, wib.day, wib.hour, wib.minute),
+            (2026, 12, 15, 11, 30)
+        );
+        assert_eq!(wib.weekday_mon0, 1);
+        assert_eq!(format_utc_rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(csv_cell("=CMD()", ','), "'=CMD()");
+        assert_eq!(csv_cell("a,b", ','), "\"a,b\"");
     }
 }

@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RustMon Historical Excel &amp; Analytics Exporter</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --inset: #0f172a; --border: #334155;
+      --text: #f8fafc; --sub: #cbd5e1; --muted: #94a3b8;
+      --ok: #10b981; --ok-glow: rgba(16, 185, 129, 0.25); --accent: #3b82f6; --crit: #ef4444; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
+    body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 24px; line-height: 1.45; }
+    .wrap { max-width: 1180px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; box-shadow: 0 12px 36px rgba(0,0,0,0.35); }
+    .login-card { max-width: 440px; margin: 12vh auto; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+    .login-card h2 { font-size: 17px; margin-bottom: 6px; }
+    .login-card p { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+    .hdr h1 { font-size: 19px; font-weight: 700; }
+    .nav-links { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .nav-pill { padding: 6px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--inset); color: var(--sub); font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; }
+    .nav-pill.active { background: rgba(16,185,129,0.16); color: #34d399; border-color: var(--ok); }
+    .badge { padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(16,185,129,0.14); color: var(--ok); border: 1px solid rgba(16,185,129,0.4); }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+    .tab-btn {
+      padding: 8px 15px; border-radius: 9px; border: 1px solid var(--border); background: var(--inset);
+      color: var(--sub); font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
+    }
+    .tab-btn.active { background: rgba(16,185,129,0.16); color: #34d399; border-color: var(--ok); box-shadow: 0 0 12px var(--ok-glow); }
+    .panel-box { background: rgba(15,23,42,0.55); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 12px; }
+    .lbl { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
+    input[type="text"], input[type="password"], input[type="datetime-local"], select {
+      width: 100%; background: var(--inset); border: 1px solid var(--border); color: var(--text);
+      padding: 9px 12px; border-radius: 8px; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--ok); }
+    .presets { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 16px; }
+    .preset-btn {
+      padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--inset);
+      color: var(--sub); font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
+    }
+    .preset-btn:hover { border-color: #64748b; color: #fff; }
+    .preset-btn.active { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border-color: #10b981; box-shadow: 0 0 12px rgba(16, 185, 129, 0.45); }
+    .actions { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; margin-top: 14px; }
+    .btn-dl {
+      padding: 11px 16px; border-radius: 9px; border: 1px solid var(--border); background: var(--inset);
+      color: var(--text); font-size: 13.5px; font-weight: 700; cursor: pointer; text-align: center;
+    }
+    .btn-dl.primary { background: var(--ok); border-color: var(--ok); color: #052e16; }
+    .btn-dl.primary:hover { filter: brightness(1.08); }
+    .btn-dl:disabled { opacity: 0.45; cursor: default; }
+    .chk-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-height: 180px; overflow-y: auto; padding: 8px; background: var(--inset); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; }
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 8px; padding: 8px 10px; background: var(--inset); border: 1px solid var(--border); border-radius: 8px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--sub); background: rgba(30, 41, 59, 0.75); border: 1px solid rgba(51, 65, 85, 0.8); padding: 3px 9px; border-radius: 6px; max-width: 100%; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+    .legend-stat { color: var(--muted); font-family: Consolas, monospace; font-size: 11px; }
+    canvas { width: 100%; height: 270px; background: var(--inset); border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; }
+    table.loss-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 12px; }
+    table.loss-tbl th, table.loss-tbl td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    table.loss-tbl th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .status-msg { margin-top: 10px; font-size: 12.5px; min-height: 18px; }
+    @media (max-width: 780px) { .grid-2, .actions, .chk-list { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <section id="loginBox" class="login-card">
+    <h2>RustMon Historical Excel Exporter</h2>
+    <p>Masukkan token Viewer, Operator, atau Admin untuk mengakses katalog dan unduh laporan.</p>
+    <form id="tokenForm">
+      <div class="lbl"><span>Token Akses</span></div>
+      <input id="loginToken" type="password" autocomplete="off" required placeholder="Bearer token" style="margin-bottom:10px" />
+      <div style="display:flex;gap:8px">
+        <button class="btn-dl primary" type="submit" style="flex:1">Masuk</button>
+        <a class="nav-pill" href="/" style="display:flex;align-items:center">Dashboard</a>
+      </div>
+    </form>
+    <details id="ldapBox" hidden style="margin-top:14px">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--sub)">Masuk dengan LDAP</summary>
+      <form id="ldapForm" style="margin-top:10px">
+        <input id="ldapUid" type="text" placeholder="UID" autocomplete="username" required style="margin-bottom:8px" />
+        <input id="ldapPass" type="password" placeholder="Kata sandi" autocomplete="current-password" required style="margin-bottom:10px" />
+        <button class="btn-dl primary" type="submit" style="width:100%">Masuk LDAP</button>
+      </form>
+    </details>
+    <div id="loginErr" class="status-msg" style="color:var(--crit)"></div>
+  </section>
+
+  <div id="appWrap" class="wrap" hidden>
+    <div class="hdr">
+      <div>
+        <h1>RustMon Historical Excel &amp; Analytics Exporter</h1>
+        <span class="badge" style="display:inline-block;margin-top:4px">PURE RUST OOXML &bull; POSTGRESQL NATIVE</span>
+      </div>
+      <div class="nav-links">
+        <a class="nav-pill" href="/">Dashboard Utama</a>
+        <a class="nav-pill" href="/noc">NOC Command Center</a>
+        <span class="nav-pill active">Excel Exporter</span>
+        <button class="nav-pill" onclick="doLogout()">Keluar</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="tabExportBtn" onclick="switchTab('export')">Export Excel &amp; SLA (.xlsx / .csv)</button>
+      <button class="tab-btn" id="tabCompareBtn" onclick="switchTab('compare')">Grafik Time-Series &amp; Perbandingan Gangguan</button>
+    </div>
+
+    <div class="panel-box">
+      <div class="grid-2">
+        <div>
+          <div class="lbl"><span>Cari Host / Site / Status</span><span id="hostCntLbl" style="color:var(--ok)">0 HOST</span></div>
+          <input type="text" id="hostSearch" placeholder="Ketik nama host, site, UP/DOWN..." oninput="filterHostDropdown()" />
+        </div>
+        <div>
+          <div class="lbl"><span>Pilih Target Host</span></div>
+          <select id="hostSelect" onchange="onHostChange()">
+            <option value="">-- SEMUA HOST --</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <div class="lbl"><span>Cari / Filter Nama Service</span><span id="svcCntLbl" style="color:var(--ok)">SEMUA SERVICE</span></div>
+          <input type="text" id="svcSearch" placeholder="Contoh: CPU, Memory, Disk, Battery, WiFi..." oninput="filterSvcDropdown()" />
+        </div>
+        <div>
+          <div class="lbl"><span>Pilih Target Service</span></div>
+          <select id="svcSelect">
+            <option value="">-- SEMUA SERVICE --</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <div class="lbl"><span>Atau Filter Substring Banyak Host (jika pilih Semua Host)</span></div>
+        <input type="text" id="hostRegex" placeholder="Contoh: jkt-db (kosongkan jika sudah memilih 1 host)" />
+      </div>
+    </div>
+
+    <div>
+      <div class="lbl"><span>Preset Rentang Histori (5 Menit s/d 4 Tahun)</span></div>
+      <div class="presets" id="presetBar">
+        <button class="preset-btn" data-sec="300" onclick="applyPreset(300, this)">5 Menit</button>
+        <button class="preset-btn" data-sec="900" onclick="applyPreset(900, this)">15 Menit</button>
+        <button class="preset-btn" data-sec="1800" onclick="applyPreset(1800, this)">30 Menit</button>
+        <button class="preset-btn" data-sec="3600" onclick="applyPreset(3600, this)">1 Jam</button>
+        <button class="preset-btn" data-sec="18000" onclick="applyPreset(18000, this)">5 Jam</button>
+        <button class="preset-btn" data-sec="43200" onclick="applyPreset(43200, this)">12 Jam</button>
+        <button class="preset-btn" data-sec="86400" onclick="applyPreset(86400, this)">24 Jam</button>
+        <button class="preset-btn" data-sec="604800" onclick="applyPreset(604800, this)">7 Hari</button>
+        <button class="preset-btn active" data-sec="2592000" onclick="applyPreset(2592000, this)">1 Bulan (30 Hari)</button>
+        <button class="preset-btn" data-sec="7776000" onclick="applyPreset(7776000, this)">3 Bulan</button>
+        <button class="preset-btn" data-sec="15552000" onclick="applyPreset(15552000, this)">6 Bulan</button>
+        <button class="preset-btn" data-sec="31536000" onclick="applyPreset(31536000, this)">1 Tahun</button>
+        <button class="preset-btn" data-sec="63072000" onclick="applyPreset(63072000, this)">2 Tahun</button>
+        <button class="preset-btn" data-sec="126144000" onclick="applyPreset(126144000, this)">4 Tahun</button>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <div class="lbl"><span>Dari Waktu</span></div>
+          <input type="datetime-local" id="startDt" onchange="clearActivePreset()" />
+        </div>
+        <div>
+          <div class="lbl"><span>Sampai Waktu</span></div>
+          <input type="datetime-local" id="endDt" onchange="clearActivePreset()" />
+        </div>
+      </div>
+    </div>
+
+    <div id="tabExport">
+      <div class="grid-2" style="margin-top:8px">
+        <div>
+          <div class="lbl"><span>Cakupan Data Laporan</span></div>
+          <select id="scopeSelect">
+            <option value="full">Workbook Lengkap (Ringkasan + Service Live + SLA + Alert + Time-Series + Grafik Excel)</option>
+            <option value="rrd_matrix">Matriks Time-Series &amp; Grafik Excel</option>
+            <option value="live">Status Service Live</option>
+            <option value="host_sla">Availability / SLA Host</option>
+            <option value="service_sla">Availability / SLA Service</option>
+            <option value="alerts">Log Historis Alert</option>
+            <option value="rrd_stats">Statistik Metrik (Min / Avg / P95 / Max)</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:end">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:10px 0;cursor:pointer">
+            <input type="checkbox" id="includeRrdChk" checked />
+            Sertakan Sheet <strong>Data Time-Series</strong> &amp; <strong>Grafik Metrik (Native Excel Chart)</strong>
+          </label>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn-dl primary" id="btnDlXlsx" onclick="triggerDownload('xlsx', this)">Download Excel (.xlsx)</button>
+        <button class="btn-dl" id="btnDlCsv" onclick="triggerDownload('csv', this)">Download CSV (,)</button>
+      </div>
+      <div id="exportStatus" class="status-msg"></div>
+    </div>
+
+    <div id="tabCompare" style="display:none">
+      <div class="panel-box">
+        <div class="lbl"><span>Pilih Service yang Ingin Dibandingkan</span></div>
+        <div id="pingCheckboxes" class="chk-list"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn-dl primary" style="padding:8px 16px" onclick="loadComparisonChart()">Tampilkan Grafik Perbandingan</button>
+            <button class="btn-dl" style="padding:8px 16px" onclick="downloadCompareExcel(this)">Download Grafik &amp; Log ke Excel (.xlsx)</button>
+          </div>
+          <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--sub);cursor:pointer">
+            <input type="checkbox" id="primaryOnlyChk" checked onchange="loadComparisonChart()" />
+            Fokus metrik utama (sembunyikan rtmin/rtmax)
+          </label>
+        </div>
+        <h3 style="font-size:14px;margin-top:16px">Kurva Perbandingan Metrik / Latency</h3>
+        <div id="latencyLegend" class="chart-legend" style="display:none"></div>
+        <canvas id="latencyCanvas" width="1080" height="270"></canvas>
+        <h3 style="font-size:14px;margin-top:16px">Kurva Tingkat Gangguan / Outage (%)</h3>
+        <div id="lossLegend" class="chart-legend" style="display:none"></div>
+        <canvas id="lossCanvas" width="1080" height="250"></canvas>
+        <h3 style="font-size:14px;margin-top:18px">Daftar Waktu Terjadinya Gangguan (&gt; 0%)</h3>
+        <div id="lossEventsWrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let CATALOG = { hosts: [], services: [] };
+
+    function getToken() {
+      try { return sessionStorage.getItem('rustmon_token') || ''; } catch { return ''; }
+    }
+    function setToken(tok) {
+      try {
+        if (tok) sessionStorage.setItem('rustmon_token', tok);
+        else sessionStorage.removeItem('rustmon_token');
+      } catch {}
+    }
+    function showLogin(msg) {
+      document.getElementById('loginBox').hidden = false;
+      document.getElementById('appWrap').hidden = true;
+      if (msg) document.getElementById('loginErr').textContent = msg;
+    }
+    function escHtml(str) {
+      return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+    async function apiFetch(url, opts = {}) {
+      const headers = new Headers(opts.headers || {});
+      const tok = getToken();
+      if (tok && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + tok);
+      const res = await fetch(url, { ...opts, headers, cache: 'no-store' });
+      if (res.status === 401) {
+        setToken('');
+        showLogin('Sesi tidak valid atau berakhir. Silakan masuk kembali.');
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+    async function doLogout() {
+      const tok = getToken();
+      try {
+        if (tok.startsWith('s.')) await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
+      } catch {}
+      setToken('');
+      location.reload();
+    }
+
+    function toLocalInput(dt) {
+      const pad = n => String(n).padStart(2, '0');
+      return dt.getFullYear() + '-' + pad(dt.getMonth()+1) + '-' + pad(dt.getDate()) + 'T' + pad(dt.getHours()) + ':' + pad(dt.getMinutes());
+    }
+
+    function applyPreset(seconds, btnEl) {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      if (btnEl) btnEl.classList.add('active');
+      const end = new Date();
+      const start = new Date(end.getTime() - seconds * 1000);
+      document.getElementById('startDt').value = toLocalInput(start);
+      document.getElementById('endDt').value = toLocalInput(end);
+    }
+
+    function clearActivePreset() {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+    }
+
+    function switchTab(t) {
+      document.getElementById('tabExport').style.display = t === 'export' ? 'block' : 'none';
+      document.getElementById('tabCompare').style.display = t === 'compare' ? 'block' : 'none';
+      document.getElementById('tabExportBtn').classList.toggle('active', t === 'export');
+      document.getElementById('tabCompareBtn').classList.toggle('active', t === 'compare');
+      if (t === 'compare') renderPingCheckboxes();
+    }
+
+    async function loadCatalog() {
+      if (!getToken()) { showLogin(); return; }
+      try {
+        const r = await apiFetch('/api/export/catalog');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        CATALOG = await r.json();
+        document.getElementById('loginBox').hidden = true;
+        document.getElementById('appWrap').hidden = false;
+        filterHostDropdown();
+        filterSvcDropdown();
+      } catch (e) {
+        if (e.message !== 'Unauthorized') {
+          document.getElementById('exportStatus').style.color = 'var(--crit)';
+          document.getElementById('exportStatus').textContent = 'Gagal memuat katalog: ' + e.message;
+        }
+      }
+    }
+
+    function filterHostDropdown() {
+      const q = document.getElementById('hostSearch').value.trim().toLowerCase();
+      const sel = document.getElementById('hostSelect');
+      const cur = sel.value;
+      const matched = (CATALOG.hosts || []).filter(h =>
+        !q || h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q) || h.state.toLowerCase().includes(q)
+      );
+      document.getElementById('hostCntLbl').textContent = matched.length + ' HOST';
+      sel.innerHTML = '<option value="">-- SEMUA HOST (' + matched.length + ') --</option>' +
+        matched.map(h => `<option value="${escHtml(h.name)}">[${escHtml(h.state)}] ${escHtml(h.name)} (${escHtml(h.address)} | OK:${h.ok} W:${h.warn} C:${h.crit})</option>`).join('');
+      if (matched.some(h => h.name === cur)) sel.value = cur;
+    }
+
+    function onHostChange() {
+      filterSvcDropdown();
+      renderPingCheckboxes();
+    }
+
+    function filterSvcDropdown() {
+      const host = document.getElementById('hostSelect').value;
+      const q = document.getElementById('svcSearch').value.trim().toLowerCase();
+      const sel = document.getElementById('svcSelect');
+      const set = new Set();
+      (CATALOG.services || []).forEach(s => {
+        if ((!host || s.host === host) && (!q || s.desc.toLowerCase().includes(q))) set.add(s.desc);
+      });
+      const list = Array.from(set).sort();
+      document.getElementById('svcCntLbl').textContent = list.length + ' SERVICE COCOK';
+      sel.innerHTML = `<option value="">-- SEMUA SERVICE${q ? ' MENGANDUNG "' + escHtml(q) + '"' : ''} (${list.length}) --</option>` +
+        list.map(d => `<option value="${escHtml(d)}">${escHtml(d)}</option>`).join('');
+    }
+
+    function renderPingCheckboxes() {
+      const host = document.getElementById('hostSelect').value;
+      const box = document.getElementById('pingCheckboxes');
+      const allSet = new Set();
+      const netSet = new Set();
+      (CATALOG.services || []).forEach(s => {
+        if (!host || s.host === host) {
+          allSet.add(s.desc);
+          const dl = s.desc.toLowerCase();
+          if (dl.includes('ping') || dl.includes('rta') || dl.includes('rtt') || dl.includes('wifi') || dl.includes('latency')) {
+            netSet.add(s.desc);
+          }
+        }
+      });
+      const arr = Array.from(allSet).sort();
+      const preselect = netSet.size > 0 ? netSet : new Set(arr.slice(0, 6));
+      box.innerHTML = arr.length
+        ? arr.map(d => `<label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" class="ping-chk" value="${escHtml(d)}" ${preselect.has(d) ? 'checked' : ''} /> ${escHtml(d)}</label>`).join('')
+        : '<div style="font-size:12px;color:var(--muted)">Belum ada service aktif yang tersedia.</div>';
+    }
+
+    function getTimestamps() {
+      const s = Math.floor(new Date(document.getElementById('startDt').value).getTime() / 1000);
+      const e = Math.floor(new Date(document.getElementById('endDt').value).getTime() / 1000);
+      return { start: s || (Math.floor(Date.now()/1000) - 86400), end: e || Math.floor(Date.now()/1000) };
+    }
+
+    async function fetchAndSaveBlob(url, fallbackName, btn) {
+      const st = document.getElementById('exportStatus');
+      if (btn) btn.disabled = true;
+      st.style.color = 'var(--sub)';
+      st.textContent = 'Menyiapkan dokumen laporan dari PostgreSQL...';
+      try {
+        const res = await apiFetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const cd = res.headers.get('content-disposition') || '';
+        const match = cd.match(/filename="([^"]+)"/);
+        const fname = match ? match[1] : fallbackName;
+        const blob = await res.blob();
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = fname;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(href), 10000);
+        st.style.color = 'var(--ok)';
+        st.textContent = 'Laporan ' + fname + ' berhasil diunduh.';
+      } catch (e) {
+        if (e.message !== 'Unauthorized') {
+          st.style.color = 'var(--crit)';
+          st.textContent = 'Gagal mengunduh laporan: ' + e.message;
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function triggerDownload(fmt, btn) {
+      const { start, end } = getTimestamps();
+      const host = document.getElementById('hostSelect').value;
+      const hostRegex = document.getElementById('hostRegex').value.trim();
+      const exactSvc = document.getElementById('svcSelect').value;
+      const svcFilter = document.getElementById('svcSearch').value.trim();
+      const scope = document.getElementById('scopeSelect').value;
+      const rrd = document.getElementById('includeRrdChk').checked ? '1' : '0';
+      const url = `/api/export/download?format=${encodeURIComponent(fmt)}&host=${encodeURIComponent(host)}&host_regex=${encodeURIComponent(hostRegex)}&exact_service=${encodeURIComponent(exactSvc)}&service_filter=${encodeURIComponent(svcFilter)}&scope=${encodeURIComponent(scope)}&rrd=${rrd}&start=${start}&end=${end}`;
+      fetchAndSaveBlob(url, fmt === 'csv' ? 'rustmon_report.csv' : 'rustmon_report.xlsx', btn);
+    }
+
+    function downloadCompareExcel(btn) {
+      const { start, end } = getTimestamps();
+      const host = document.getElementById('hostSelect').value;
+      const selected = Array.from(document.querySelectorAll('.ping-chk:checked')).map(c => c.value).join('||');
+      const url = `/api/export/download?format=xlsx&scope=rrd_matrix&rrd=1&host=${encodeURIComponent(host)}&services=${encodeURIComponent(selected)}&start=${start}&end=${end}`;
+      fetchAndSaveBlob(url, 'rustmon_compare.xlsx', btn);
+    }
+
+    async function loadComparisonChart() {
+      const { start, end } = getTimestamps();
+      const host = document.getElementById('hostSelect').value;
+      const selected = Array.from(document.querySelectorAll('.ping-chk:checked')).map(c => c.value);
+      const primary = document.getElementById('primaryOnlyChk').checked ? '1' : '0';
+      const servicesParam = selected.join('||');
+      const r = await apiFetch(`/api/export/compare?host=${encodeURIComponent(host)}&services=${encodeURIComponent(servicesParam)}&primary=${primary}&start=${start}&end=${end}`);
+      const data = await r.json();
+      const singleHost = !!host;
+      drawMultiSeries('latencyCanvas', 'latencyLegend', data.timestamps || [], (data.series || []).filter(s => s.kind === 'latency'), singleHost);
+      drawMultiSeries('lossCanvas', 'lossLegend', data.timestamps || [], (data.series || []).filter(s => s.kind === 'loss'), singleHost);
+
+      const ev = data.lossEvents || [];
+      const wrap = document.getElementById('lossEventsWrap');
+      if (!ev.length) {
+        wrap.innerHTML = '<p style="font-size:12.5px;color:var(--ok);margin-top:8px">Tidak ditemukan kejadian gangguan (&gt;0%) pada rentang waktu ini.</p>';
+      } else {
+        wrap.innerHTML = `<table class="loss-tbl"><thead><tr><th>Waktu</th><th>Host</th><th>Service</th><th>Rata-rata Gangguan</th><th>Peak</th><th>Kategori</th></tr></thead><tbody>` +
+          ev.slice(0, 200).map(x => `<tr><td>${escHtml(x.time)}</td><td>${escHtml(x.host)}</td><td>${escHtml(x.series)}</td><td>${escHtml(x.avg)}%</td><td>${escHtml(x.peak)}%</td><td>${escHtml(x.severity)}</td></tr>`).join('') +
+          `</tbody></table>`;
+      }
+    }
+
+    function drawMultiSeries(canvasId, legendId, timestamps, seriesList, singleHost) {
+      const cv = document.getElementById(canvasId);
+      const leg = document.getElementById(legendId);
+      const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height;
+      ctx.clearRect(0, 0, W, H);
+      if (!timestamps.length || !seriesList.length) {
+        leg.style.display = 'none';
+        leg.innerHTML = '';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '13px sans-serif';
+        ctx.fillText('Tidak ada data sampel pada rentang yang dipilih.', 24, H / 2);
+        return;
+      }
+      const colors = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6'];
+      let maxVal = 1;
+      seriesList.forEach(s => s.values.forEach(v => { if (v != null && v > maxVal) maxVal = v; }));
+      maxVal *= 1.12;
+
+      leg.style.display = 'flex';
+      leg.innerHTML = seriesList.map((s, idx) => {
+        const col = colors[idx % colors.length];
+        const cleanName = singleHost ? s.name.replace(/^[^-]+-\s*/, '') : s.name;
+        const u = s.unit || '';
+        const statTxt = (s.avg != null && s.max != null) ? `Avg:${Number(s.avg).toFixed(1)}${u} Peak:${Number(s.max).toFixed(1)}${u}` : '';
+        return `<span class="legend-item">
+          <span class="legend-dot" style="background:${col}"></span>
+          <strong>${escHtml(cleanName)}</strong>
+          ${statTxt ? `<span class="legend-stat">(${escHtml(statTxt)})</span>` : ''}
+        </span>`;
+      }).join('');
+
+      const padL = 62, padR = 20, padT = 16, padB = 34;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (plotH * i) / 4;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.fillStyle = '#94a3b8'; ctx.font = '11px Consolas, monospace';
+        ctx.fillText(((maxVal * (4 - i)) / 4).toFixed(1), 6, y + 4);
+      }
+
+      const tickCount = Math.min(6, timestamps.length);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10.5px Consolas, monospace';
+      for (let t = 0; t < tickCount; t++) {
+        const idx = Math.floor((t * (timestamps.length - 1)) / Math.max(1, tickCount - 1));
+        const x = padL + (plotW * idx) / Math.max(1, timestamps.length - 1);
+        const rawTs = String(timestamps[idx] || '');
+        const shortTs = rawTs.length >= 16 ? rawTs.slice(5, 16) : rawTs;
+        ctx.fillText(shortTs, Math.max(padL, Math.min(W - padR - 74, x - 35)), H - 10);
+      }
+
+      seriesList.forEach((s, idx) => {
+        const col = colors[idx % colors.length];
+        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+        let started = false;
+        s.values.forEach((v, i) => {
+          if (v == null) return;
+          const x = padL + (plotW * i) / Math.max(1, timestamps.length - 1);
+          const y = padT + plotH - (v / maxVal) * plotH;
+          if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+        });
+        ctx.stroke();
+      });
+    }
+
+    document.getElementById('ldapBox').hidden = !(location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname));
+    document.getElementById('tokenForm').onsubmit = async (e) => {
+      e.preventDefault();
+      document.getElementById('loginErr').textContent = '';
+      setToken(document.getElementById('loginToken').value.trim());
+      await loadCatalog();
+    };
+    document.getElementById('ldapForm').onsubmit = async (e) => {
+      e.preventDefault();
+      document.getElementById('loginErr').textContent = '';
+      const password = document.getElementById('ldapPass').value;
+      document.getElementById('ldapPass').value = '';
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: document.getElementById('ldapUid').value.trim(), password })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        setToken(data.token);
+        await loadCatalog();
+      } catch {
+        document.getElementById('loginErr').textContent = 'Login LDAP gagal.';
+      }
+    };
+
+    applyPreset(2592000, document.querySelector('[data-sec="2592000"]'));
+    if (getToken()) {
+      loadCatalog();
+    } else {
+      showLogin();
+    }
+  </script>
+</body>
+</html>

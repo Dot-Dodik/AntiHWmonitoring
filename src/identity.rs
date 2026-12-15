@@ -233,7 +233,10 @@ pub async fn logout(State(a): Shared, h: HeaderMap) -> Result<Code> {
 
 pub async fn guard(State(a): Shared, mut req: Request, next: Next) -> Result<Response> {
     let user = identify(&a, req.headers()).await?;
-    let ticket = if req.method() == axum::http::Method::POST {
+    let ticket = if matches!(
+        req.method(),
+        &axum::http::Method::POST | &axum::http::Method::DELETE
+    ) {
         let path = req.uri().path();
         if path.len() > 256 {
             return Err(Code::URI_TOO_LONG);

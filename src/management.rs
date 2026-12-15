@@ -69,7 +69,7 @@ impl Pull {
             "use a separate pull token"
         );
     }
-    fn target(&self, site: &str, host: &str) -> Option<&String> {
+    pub fn target(&self, site: &str, host: &str) -> Option<&String> {
         self.targets.get(&format!("{site}/{host}"))
     }
 }

@@ -1,10 +1,11 @@
 """Run on a disposable RustMon instance."""
-import json,os,time,urllib.request as u,urllib.error,uuid
+import io,json,os,time,urllib.request as u,urllib.error,uuid,zipfile
 url=os.getenv('URL','http://127.0.0.1:8080')
 admin=os.environ['ADMIN_TOKEN']
 agent=os.environ['AGENT_TOKEN']
-def api(path,key=admin,payload=None,expect=200,headers=None):
-    req=u.Request(url+'/api/'+path,data=json.dumps(payload).encode() if payload is not None else None,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json',**(headers or {})})
+def api(path,key=admin,payload=None,expect=200,headers=None,method=None):
+    m=method or ('POST' if payload is not None else 'GET')
+    req=u.Request(url+'/api/'+path,data=json.dumps(payload).encode() if payload is not None else None,method=m,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json',**(headers or {})})
     try:
         with u.urlopen(req,timeout=10) as response:
             code=response.status
@@ -200,3 +201,63 @@ assert r['active']==3 and r['samples']==12 and r['ok_pct']==83.33 and r['last_pr
 assert not api('reports?site=backfill&page=1')['rows']
 assert api('reports?site=mobile')['sites'][0]['unknown']==1
 print('PASS site rollup, inventory pagination and evaluated sample report')
+
+# Stage 3. Native NOC Command Center and pure-Rust XLSX historical exporter.
+for page_path in ('/noc', '/export'):
+    with u.urlopen(u.Request(url + page_path), timeout=10) as resp:
+        assert resp.status == 200 and len(resp.read()) > 1000
+        assert resp.headers.get('x-frame-options') == 'DENY'
+        assert resp.headers.get('x-content-type-options') == 'nosniff'
+
+api('noc/overview', agent, expect=401)
+if os.getenv('VIEWER_TOKEN') and os.getenv('OPERATOR_TOKEN'):
+    assert api('noc/overview', os.environ['VIEWER_TOKEN'])['role'] == 'viewer'
+    api('noc/contacts', os.environ['VIEWER_TOKEN'], dict(hostName=phone, deviceType='INFRA'), 403)
+    api('noc/settings', os.environ['VIEWER_TOKEN'], dict(alertRules=dict(timezoneOffsetHours=7)), 403)
+    api('noc/settings', os.environ['OPERATOR_TOKEN'], dict(alertRules=dict(timezoneOffsetHours=7)), 403)
+    api('noc/acknowledge', os.environ['VIEWER_TOKEN'], dict(id='0', kind='SERVICE', hostName=phone, comment='denied'), 403)
+
+ov = api('noc/overview')
+assert ov['summary']['hostsTotal'] >= 1 and ov['connection']['engine'] == 'rustmon-native'
+
+api('noc/contacts', admin, dict(
+    hostName=phone,
+    deviceType='INFRA',
+    pic=dict(name='Budi', email='budi@example.invalid', telegramChatId='', whatsappNumber='62811111111'),
+    itOps=dict(name='', email='', telegramChatId='', whatsappNumber=''),
+    supervisor=dict(name='', email='', telegramChatId='', whatsappNumber=''),
+))
+ov2 = api('noc/overview')
+assert any(h['name'] == phone and h['deviceCategory'] == 'INFRA' for h in ov2['hosts'])
+api('noc/contacts?hostName=' + phone, admin, None, 200, None, 'DELETE')
+
+saved = api('noc/settings', admin, dict(
+    smtp=dict(enabled=False, password='SmokeSecretPassword123'),
+    alertRules=dict(timezoneOffsetHours=7, nocScheduleTimes=['08:00']),
+))
+assert saved['ok'] is True
+cfg_raw = api('noc/settings')
+assert cfg_raw['smtp']['hasPassword'] is True
+assert 'SmokeSecretPassword123' not in json.dumps(cfg_raw)
+
+api('ingest', agent, dict(live, cpu=97), 204)
+cpu_chk = next(x for x in api('dashboard?site=backfill&q=' + phone)['rows'] if x['service'] == 'CPU')
+assert cpu_chk['state'] == 'CRIT'
+api('noc/acknowledge', admin, dict(id='svc:' + str(cpu_chk['id']), kind='SERVICE', hostName=phone, serviceDescription='CPU', comment='noc smoke ack'))
+assert api('checks/' + str(cpu_chk['id']))['check']['ack'] == 'noc smoke ack'
+
+cat = api('export/catalog')
+assert len(cat['hosts']) >= 1 and len(cat['services']) >= 1
+cmp_data = api('export/compare?host=' + phone + '&start=' + str(int(time.time()) - 3600) + '&end=' + str(int(time.time()) + 60))
+assert len(cmp_data['timestamps']) >= 1 and len(cmp_data['series']) >= 1
+
+dl_req = u.Request(url + '/api/export/download?format=xlsx&scope=full&rrd=1&host=' + phone, headers={'Authorization': 'Bearer ' + admin})
+with u.urlopen(dl_req, timeout=15) as resp:
+    assert resp.status == 200
+    xlsx_bytes = resp.read()
+with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+    assert zf.testzip() is None
+    names = zf.namelist()
+    assert 'xl/workbook.xml' in names and 'xl/charts/chart1.xml' in names
+
+print('PASS native NOC Command Center, Cardbook RBAC, settings masking, ACK, and XLSX charts')

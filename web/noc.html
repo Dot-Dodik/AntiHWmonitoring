@@ -1,0 +1,1437 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RustMon NOC Command Center</title>
+  <style>
+    :root, [data-theme="dark"] {
+      --bg-app: #0f172a;
+      --bg-header: rgba(15, 23, 42, 0.92);
+      --bg-surface: #1e293b;
+      --bg-surface-alt: #162033;
+      --bg-inset: #0f172a;
+      --border: #334155;
+      --border-soft: rgba(51, 65, 85, 0.7);
+      --text-main: #f8fafc;
+      --text-sub: #cbd5e1;
+      --text-muted: #94a3b8;
+      --shadow-card: 0 4px 14px rgba(2, 6, 23, 0.28);
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --crit: #ef4444;
+      --crit-soft: rgba(239, 68, 68, 0.15);
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+    }
+    [data-theme="standard"] {
+      --bg-app: #f1f5f9;
+      --bg-header: rgba(255, 255, 255, 0.95);
+      --bg-surface: #ffffff;
+      --bg-surface-alt: #f8fafc;
+      --bg-inset: #f1f5f9;
+      --border: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --text-main: #0f172a;
+      --text-sub: #334155;
+      --text-muted: #64748b;
+      --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.06);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --crit: #dc2626;
+      --crit-soft: rgba(220, 38, 38, 0.11);
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.11);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg-app);
+      color: var(--text-main);
+      line-height: 1.45;
+      transition: background 0.2s ease, color 0.2s ease;
+      min-height: 100vh;
+    }
+    .mono { font-family: "JetBrains Mono", Consolas, monospace; }
+    [hidden] { display: none !important; }
+    header.topbar {
+      position: sticky; top: 0; z-index: 30;
+      background: var(--bg-header);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-logo {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: var(--ok-soft); border: 1px solid var(--ok);
+      color: var(--ok); display: grid; place-items: center; font-weight: 800; font-size: 14px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand p { font-size: 12px; color: var(--text-muted); }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .badge-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(16,185,129,0.35); }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(245,158,11,0.35); }
+    .badge-crit { background: var(--crit-soft); color: var(--crit); border-color: rgba(239,68,68,0.35); }
+    .badge-info { background: var(--accent-soft); color: var(--accent); border-color: rgba(59,130,246,0.35); }
+    .badge-muted { background: rgba(148,163,184,0.14); color: var(--text-muted); border-color: rgba(148,163,184,0.3); }
+
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .seg-group {
+      display: inline-flex; background: var(--bg-inset); border: 1px solid var(--border);
+      border-radius: 9px; padding: 2px; gap: 2px;
+    }
+    .seg-btn, .btn {
+      border: 1px solid transparent; background: transparent; color: var(--text-sub);
+      font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 7px;
+      cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 6px;
+      text-decoration: none;
+    }
+    .seg-btn.active {
+      background: var(--bg-surface); color: var(--text-main);
+      border-color: var(--border); box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+    }
+    .btn { background: var(--bg-surface); border-color: var(--border); }
+    .btn:hover { border-color: var(--accent); color: var(--text-main); }
+    .btn-primary { background: var(--ok-soft); color: var(--ok); border-color: rgba(16,185,129,0.45); }
+    .btn-primary:hover { background: var(--ok); color: #fff; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+
+    .login-card {
+      max-width: 440px; margin: 12vh auto; background: var(--bg-surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 22px; box-shadow: var(--shadow-card);
+    }
+    .login-card h2 { font-size: 17px; margin-bottom: 6px; }
+    .login-card p { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; }
+    .login-row { display: flex; gap: 8px; }
+
+    .container { max-width: 1920px; margin: 0 auto; padding: 14px 16px 32px; }
+    .global-banner {
+      background: var(--bg-surface); border: 1px solid var(--border); border-left: 5px solid var(--ok);
+      border-radius: 14px; padding: 16px 20px; box-shadow: var(--shadow-card);
+      display: grid; grid-template-columns: 1.5fr 1fr; gap: 18px; align-items: center; margin-bottom: 16px;
+    }
+    .global-banner.warn { border-left-color: var(--warn); }
+    .global-banner.crit { border-left-color: var(--crit); }
+    .global-left { display: flex; align-items: center; gap: 16px; }
+    .score-circle {
+      min-width: 72px; height: 72px; border-radius: 14px; background: var(--bg-inset);
+      border: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+    .score-circle .num { font-size: 22px; font-weight: 800; line-height: 1.1; }
+    .score-circle .lbl { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .global-desc h2 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+    .global-desc p { font-size: 13px; color: var(--text-sub); }
+    .global-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat-chip { background: var(--bg-inset); border: 1px solid var(--border-soft); border-radius: 10px; padding: 9px 12px; }
+    .stat-chip .k { font-size: 11px; color: var(--text-muted); font-weight: 500; }
+    .stat-chip .v { font-size: 16px; font-weight: 700; margin-top: 2px; }
+
+    .err-box {
+      background: var(--crit-soft); border: 1px solid rgba(239,68,68,0.4);
+      color: var(--crit); padding: 10px 14px; border-radius: 10px; font-size: 12.5px; margin-bottom: 14px;
+      display: none;
+    }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .search-input {
+      flex: 1; min-width: 240px; max-width: 420px; background: var(--bg-surface); border: 1px solid var(--border);
+      color: var(--text-main); padding: 8px 13px; border-radius: 9px; font-size: 13px; outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 315px; gap: 14px; align-items: start; }
+    body.wallboard .workspace { grid-template-columns: minmax(0, 1fr) 300px; }
+    body.wallboard .hide-wall { display: none !important; }
+    .section-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 6px 0 9px; padding: 4px 2px; }
+    .section-hdr h3 { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-sub); }
+    .host-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }
+    body.wallboard .host-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+    .host-card {
+      background: var(--bg-surface); border: 1px solid var(--border); border-left: 4px solid var(--ok);
+      border-radius: 10px; padding: 10px 11px; box-shadow: var(--shadow-card); cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease; min-width: 0;
+    }
+    .host-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .host-card.st-warn { border-left-color: var(--warn); }
+    .host-card.st-crit, .host-card.st-down { border-left-color: var(--crit); }
+    .host-card.st-offline { border-left-color: var(--text-muted); opacity: 0.86; }
+    .hc-top { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 3px; }
+    .hc-name { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+    .hc-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 10.5px; color: var(--text-muted); margin-bottom: 8px; }
+    .hc-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 8px; }
+    .m-box { background: var(--bg-inset); border: 1px solid var(--border-soft); border-radius: 6px; padding: 5px 6px; min-width: 0; }
+    .m-lbl { display: block; color: var(--text-muted); font-size: 9px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; line-height: 1.15; margin-bottom: 2px; }
+    .m-val { display: block; font-weight: 700; font-size: 11px; line-height: 1.2; margin-bottom: 4px; white-space: nowrap; }
+    .m-bar { height: 4px; border-radius: 99px; background: rgba(148,163,184,0.2); overflow: hidden; }
+    .m-fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
+    .hc-foot { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-top: 7px; border-top: 1px solid var(--border-soft); font-size: 10.5px; }
+    .hc-folder { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+    .svc-pills { display: flex; gap: 4px; flex-shrink: 0; }
+    .pill { padding: 1px 5px; border-radius: 5px; font-size: 10px; font-weight: 700; }
+
+    .alert-panel {
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      box-shadow: var(--shadow-card); position: sticky; top: 74px; max-height: calc(100vh - 92px); display: flex; flex-direction: column;
+    }
+    .alert-list { overflow-y: auto; display: flex; flex-direction: column; gap: 9px; margin-top: 10px; padding-right: 2px; }
+    .alert-card { background: var(--bg-surface-alt); border: 1px solid var(--border-soft); border-left: 3px solid var(--crit); border-radius: 10px; padding: 10px 12px; }
+    .alert-card.warn { border-left-color: var(--warn); }
+    .ac-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11.5px; }
+    .ac-title { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+    .ac-svc { font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 4px; }
+    .ac-out { font-size: 11.5px; color: var(--text-sub); word-break: break-word; margin-bottom: 8px; }
+    .ac-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-muted); }
+
+    .svc-table-wrap { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    table.tbl th, table.tbl td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border-soft); }
+    table.tbl th { background: var(--bg-inset); color: var(--text-muted); font-size: 11px; text-transform: uppercase; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.65); backdrop-filter: blur(4px);
+      z-index: 60; display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: 16px;
+      width: 100%; max-width: 780px; max-height: 90vh; overflow-y: auto; padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.4);
+    }
+    .modal-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border-soft); }
+    .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 12px; }
+    .form-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-sub); margin-bottom: 4px; }
+    .field input:not([type="checkbox"]), .field select {
+      width: 100%; background: var(--bg-inset); border: 1px solid var(--border); color: var(--text-main);
+      padding: 8px 10px; border-radius: 8px; font-size: 12.5px;
+    }
+    input[type="checkbox"] { width: auto; accent-color: var(--ok); cursor: pointer; }
+    .chk-row { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text-main); cursor: pointer; }
+    .contact-panel { background: var(--bg-inset); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+    .contact-panel h4 { font-size: 12.5px; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .contact-panel .field input { padding: 6px 8px; font-size: 12px; background: var(--bg-surface); }
+    .contact-panel .field label { font-size: 11px; margin-bottom: 3px; }
+    .log-box { max-height: 150px; overflow-y: auto; background: var(--bg-inset); border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; font-size: 11.5px; margin-top: 8px; }
+    .log-item { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); }
+    .log-item:last-child { border-bottom: none; }
+    .sched-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 10px 0 12px; }
+    .sched-card { background: var(--bg-inset); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+    .sched-card .st-title { font-size: 11.5px; font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; }
+    .time-chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 26px; margin-bottom: 8px; }
+    .time-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--ok-soft); color: var(--ok); border: 1px solid rgba(16,185,129,0.35); }
+    .time-chip button { background: none; border: none; color: inherit; cursor: pointer; font-weight: 800; font-size: 12px; line-height: 1; padding: 0; }
+    .time-add-row { display: flex; gap: 5px; align-items: center; }
+    .time-add-row input[type="time"] { flex: 1; min-width: 0; background: var(--bg-surface); border: 1px solid var(--border); color: var(--text-main); padding: 5px 7px; border-radius: 7px; font-size: 12px; }
+
+    body[data-role="viewer"] .op-only { display: none !important; }
+    body:not([data-role="admin"]) .admin-only { display: none !important; }
+
+    @media (max-width: 1420px) { .global-banner { grid-template-columns: 1fr; } }
+    @media (max-width: 1150px) {
+      .workspace { grid-template-columns: 1fr; }
+      .host-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .alert-panel { position: static; max-height: 520px; }
+    }
+    @media (max-width: 760px) {
+      .host-grid, .global-chips, .form-grid, .form-grid-4, .sched-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <section id="loginBox" class="login-card">
+    <h2>RustMon NOC Command Center</h2>
+    <p>Masukkan token Viewer, Operator, atau Admin, atau masuk melalui LDAP jika diaktifkan server.</p>
+    <form id="tokenForm">
+      <div class="field" style="margin-bottom:10px">
+        <label>Token Akses</label>
+        <input id="loginToken" type="password" autocomplete="off" required placeholder="Bearer token" />
+      </div>
+      <div class="login-row">
+        <button class="btn btn-primary" type="submit">Masuk NOC</button>
+        <a class="btn" href="/">Dashboard Utama</a>
+      </div>
+    </form>
+    <details id="ldapBox" hidden style="margin-top:14px">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-sub)">Masuk dengan LDAP</summary>
+      <form id="ldapForm" style="margin-top:10px">
+        <div class="field" style="margin-bottom:8px">
+          <label>UID</label>
+          <input id="ldapUid" type="text" autocomplete="username" required />
+        </div>
+        <div class="field" style="margin-bottom:10px">
+          <label>Kata Sandi</label>
+          <input id="ldapPass" type="password" autocomplete="current-password" required />
+        </div>
+        <button class="btn btn-primary" type="submit">Masuk LDAP</button>
+      </form>
+    </details>
+    <div id="loginErr" style="color:var(--crit);font-size:12px;margin-top:10px"></div>
+  </section>
+
+  <div id="appWrap" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">NOC</div>
+        <div>
+          <h1>
+            RUSTMON NOC COMMAND CENTER
+            <span class="badge badge-info mono">NATIVE POSTGRES</span>
+            <span id="connBadge" class="badge badge-ok">MEMUAT...</span>
+            <span id="roleBadge" class="badge badge-muted mono">-</span>
+          </h1>
+          <p>Telemetri Fleet Real-Time, Cardbook PIC, dan Eskalasi Multi-Kanal</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="seg-group hide-wall" title="Navigasi Portal">
+          <a class="seg-btn" href="/">Dashboard Utama</a>
+          <span class="seg-btn active">NOC</span>
+          <a class="seg-btn" href="/export">Excel Exporter</a>
+        </div>
+
+        <span class="mono" style="font-size:12px;color:var(--text-muted)" id="clockLabel">--:--:--</span>
+
+        <div class="seg-group" title="Pilih Tema Tampilan">
+          <button class="seg-btn" id="themeStandardBtn" onclick="setTheme('standard')">Standar</button>
+          <button class="seg-btn active" id="themeDarkBtn" onclick="setTheme('dark')">Dark</button>
+        </div>
+
+        <div class="seg-group hide-wall">
+          <button class="seg-btn" data-int="5" onclick="setPoll(5)">5d</button>
+          <button class="seg-btn active" data-int="10" onclick="setPoll(10)">10d</button>
+          <button class="seg-btn" data-int="30" onclick="setPoll(30)">30d</button>
+          <button class="seg-btn" data-int="0" onclick="setPoll(0)">Off</button>
+        </div>
+
+        <button class="btn" onclick="fetchOverview()">Sync</button>
+        <button class="btn hide-wall" onclick="downloadNocExport('xlsx', this)">Export .xlsx</button>
+        <button class="btn hide-wall" onclick="downloadNocExport('csv', this)">CSV</button>
+        <button class="btn" onclick="toggleWallboard()">Wallboard</button>
+        <button class="btn hide-wall admin-only" onclick="openSettingsModal()">Pengaturan Alert</button>
+        <button class="btn hide-wall" onclick="doLogout()">Keluar</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="errBox" class="err-box"></div>
+
+      <section id="globalBanner" class="global-banner">
+        <div class="global-left">
+          <div class="score-circle">
+            <div id="globalScoreNum" class="num mono">--%</div>
+            <div class="lbl">Health</div>
+          </div>
+          <div class="global-desc">
+            <h2>
+              Kesehatan Global Seluruh Device
+              <span id="globalStatusBadge" class="badge badge-ok">MEMUAT</span>
+            </h2>
+            <p id="globalNarrative">Mengambil telemetri perangkat dari PostgreSQL...</p>
+          </div>
+        </div>
+        <div class="global-chips">
+          <div class="stat-chip">
+            <div class="k">Device Aktif Normal</div>
+            <div id="chipNormal" class="v mono">- / -</div>
+          </div>
+          <div class="stat-chip">
+            <div class="k">Rata-rata CPU (UP)</div>
+            <div id="chipAvgCpu" class="v mono">-</div>
+          </div>
+          <div class="stat-chip">
+            <div class="k">Rata-rata RAM (UP)</div>
+            <div id="chipAvgRam" class="v mono">-</div>
+          </div>
+          <div class="stat-chip">
+            <div class="k">Health Disk Global</div>
+            <div id="chipAvgDisk" class="v mono">-</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="toolbar">
+        <input id="searchInput" class="search-input" type="text" placeholder="Cari host, alias, atau site..." oninput="renderAll()" />
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <div class="seg-group">
+            <button class="seg-btn active" data-flt="all" onclick="setFilter('all')">Semua</button>
+            <button class="seg-btn" data-flt="up" onclick="setFilter('up')">Device UP</button>
+            <button class="seg-btn" data-flt="down" onclick="setFilter('down')">Device DOWN</button>
+            <button class="seg-btn" data-flt="crit" onclick="setFilter('crit')">Critical (UP)</button>
+            <button class="seg-btn" data-flt="warn" onclick="setFilter('warn')">Warning (UP)</button>
+          </div>
+          <div class="seg-group">
+            <button class="seg-btn active" id="viewHostsBtn" onclick="setView('hosts')">Host (<span id="cntHosts">0</span>)</button>
+            <button class="seg-btn" id="viewSvcsBtn" onclick="setView('services')">Service (<span id="cntSvcs">0</span>)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <div id="mainContent"></div>
+
+        <aside class="alert-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong style="font-size:13px">LIVE PROBLEM &amp; ALERT FEED</strong>
+            <span id="alertCountBadge" class="badge badge-crit mono">0</span>
+          </div>
+          <div class="seg-group" style="margin-top:8px;width:100%">
+            <button class="seg-btn active" style="flex:1;justify-content:center;padding:5px 6px;font-size:11px" data-aflt="active" onclick="setAlertFilter('active')">Aktif</button>
+            <button class="seg-btn" style="flex:1;justify-content:center;padding:5px 6px;font-size:11px" data-aflt="infra" onclick="setAlertFilter('infra')">Jaringan</button>
+            <button class="seg-btn" style="flex:1;justify-content:center;padding:5px 6px;font-size:11px" data-aflt="crit" onclick="setAlertFilter('crit')">Critical</button>
+            <button class="seg-btn" style="flex:1;justify-content:center;padding:5px 6px;font-size:11px" data-aflt="all" onclick="setAlertFilter('all')">Semua</button>
+          </div>
+          <div id="alertList" class="alert-list"></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- HOST DETAIL MODAL -->
+  <div id="hostModal" class="modal-backdrop" onclick="if(event.target===this)closeModal('hostModal')">
+    <div class="modal" style="max-width:860px">
+      <div class="modal-hdr">
+        <div>
+          <h3 id="hmTitle" style="font-size:16px">Detail Host</h3>
+          <p id="hmSub" class="mono" style="font-size:12px;color:var(--text-muted)"></p>
+        </div>
+        <button class="btn" onclick="closeModal('hostModal')">Tutup</button>
+      </div>
+      <div id="hmSummaryStrip" class="global-chips" style="margin-bottom:14px"></div>
+      <div id="hmContactBox" class="contact-panel"></div>
+      <div id="hmServices"></div>
+    </div>
+  </div>
+
+  <!-- NOTIFICATION SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this)closeModal('settingsModal')">
+    <div class="modal" style="max-width:820px">
+      <div class="modal-hdr">
+        <h3>Pengaturan Pengirim &amp; Eskalasi Alert (SMTP / Telegram / WhatsApp)</h3>
+        <button class="btn" onclick="closeModal('settingsModal')">Tutup</button>
+      </div>
+
+      <div class="form-grid" style="align-items:start">
+        <div>
+          <label class="chk-row" style="margin-bottom:8px">
+            <input id="stAutoDispatch" type="checkbox" /> Aktifkan Pengiriman Alert Otomatis
+          </label>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px">
+            <label class="chk-row" style="font-size:11.5px;font-weight:500"><input id="stNotifyCrit" type="checkbox" checked /> UP Critical</label>
+            <label class="chk-row" style="font-size:11.5px;font-weight:500"><input id="stNotifyWarn" type="checkbox" /> UP Warning</label>
+            <label class="chk-row" style="font-size:11.5px;font-weight:500"><input id="stNotifyDown" type="checkbox" checked /> Jaringan Down</label>
+          </div>
+          <label class="chk-row" style="font-size:11.5px;font-weight:500;margin-top:8px">
+            <input id="stWeekdaysOnly" type="checkbox" /> Hanya Hari Kerja (Senin s/d Jumat)
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1.3fr 0.8fr 1.1fr;gap:8px">
+          <div class="field">
+            <label>Mode Waktu Pengiriman</label>
+            <select id="stSchedMode" onchange="toggleScheduleModeUI()">
+              <option value="daily_schedule">Jadwal Jam Harian (NOC / User / Atasan)</option>
+              <option value="interval">Real-Time Cooldown (Menit)</option>
+              <option value="both">Gabungan (Jadwal Jam + Real-Time)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Zona Waktu</label>
+            <select id="stTzOffset">
+              <option value="7">WIB (UTC+7)</option>
+              <option value="8">WITA (UTC+8)</option>
+              <option value="9">WIT (UTC+9)</option>
+              <option value="0">UTC (+0)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Footer / Nama Organisasi</label>
+            <input id="stSignature" type="text" placeholder="RustMon NOC Center" />
+          </div>
+        </div>
+      </div>
+
+      <div id="stDailyBox">
+        <div style="font-size:12px;font-weight:700;color:var(--text-sub);margin-top:4px">
+          Jadwal Jam Pengiriman Otomatis per Peran
+        </div>
+        <div class="sched-grid">
+          <div class="sched-card">
+            <div class="st-title"><span>1. Jam Kirim ke NOC / IT Ops</span><span class="badge badge-info" style="font-size:9.5px;padding:1px 6px">NOC</span></div>
+            <div id="chipsNoc" class="time-chips mono"></div>
+            <div class="time-add-row">
+              <input id="pickNocTime" type="time" value="08:00" />
+              <button class="btn" style="padding:5px 8px;font-size:11px" onclick="addScheduleTime('noc')">+ Tambah</button>
+            </div>
+          </div>
+          <div class="sched-card">
+            <div class="st-title"><span>2. Jam Kirim ke User / PIC</span><span class="badge badge-ok" style="font-size:9.5px;padding:1px 6px">USER</span></div>
+            <div id="chipsUser" class="time-chips mono"></div>
+            <div class="time-add-row">
+              <input id="pickUserTime" type="time" value="09:00" />
+              <button class="btn" style="padding:5px 8px;font-size:11px" onclick="addScheduleTime('user')">+ Tambah</button>
+            </div>
+          </div>
+          <div class="sched-card">
+            <div class="st-title"><span>3. Jam Kirim ke Atasan</span><span class="badge badge-warn" style="font-size:9.5px;padding:1px 6px">ATASAN</span></div>
+            <div id="chipsSup" class="time-chips mono"></div>
+            <div class="time-add-row">
+              <input id="pickSupTime" type="time" value="16:00" />
+              <button class="btn" style="padding:5px 8px;font-size:11px" onclick="addScheduleTime('sup')">+ Tambah</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="stIntervalBox" class="form-grid" style="margin-bottom:8px">
+        <div class="field">
+          <label>Cooldown Notifikasi Real-Time (Menit)</label>
+          <input id="stCooldown" type="number" min="1" value="15" />
+        </div>
+        <div class="field">
+          <label>Eskalasi Real-Time ke Atasan Setelah (Menit)</label>
+          <input id="stEscalate" type="number" min="0" value="15" />
+        </div>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border-soft);margin:12px 0" />
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">
+        <label class="chk-row"><input id="smtpEnabled" type="checkbox" /> SMTP Email Pengirim</label>
+        <label class="chk-row" style="font-size:11.5px;font-weight:500"><input id="smtpStarttls" type="checkbox" checked /> Gunakan STARTTLS (Port 587)</label>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>SMTP Host &amp; Port</label>
+          <div style="display:flex;gap:6px">
+            <input id="smtpHost" type="text" placeholder="mail.company.co.id" />
+            <input id="smtpPort" type="number" value="587" style="max-width:88px" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Email Pengirim (Username SMTP)</label>
+          <input id="smtpUser" type="email" placeholder="noc@company.co.id" />
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>Password / App Password SMTP</label>
+          <input id="smtpPass" type="password" placeholder="Masukkan Password / App Password" />
+        </div>
+        <div class="field">
+          <label>From Header</label>
+          <input id="smtpFrom" type="text" placeholder="RustMon NOC <noc@company.co.id>" />
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>Email Tujuan Default NOC / IT Ops</label>
+          <input id="smtpTo" type="email" placeholder="noc-team@company.id" />
+        </div>
+        <div class="field">
+          <label>Email Tujuan Default Atasan (opsional)</label>
+          <input id="smtpSupTo" type="email" placeholder="manager-it@company.id" />
+        </div>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border-soft);margin:12px 0" />
+
+      <div style="margin-bottom:8px">
+        <label class="chk-row"><input id="waEnabled" type="checkbox" /> WhatsApp Gateway Webhook (HTTPS)</label>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>Webhook URL</label>
+          <input id="waUrl" type="text" placeholder="https://api.wa-gateway.local/send" />
+        </div>
+        <div class="field">
+          <label>Bearer Token / API Key (opsional)</label>
+          <input id="waToken" type="password" placeholder="Token gateway WA" />
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>No. / Grup WA Default NOC (628...)</label>
+          <input id="waTarget" type="text" placeholder="628123456789" />
+        </div>
+        <div class="field">
+          <label>No. WA Default Atasan (opsional)</label>
+          <input id="waSupTarget" type="text" placeholder="628987654321" />
+        </div>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border-soft);margin:12px 0" />
+
+      <div style="margin-bottom:8px">
+        <label class="chk-row"><input id="tgEnabled" type="checkbox" /> Telegram Bot</label>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>Bot Token</label>
+          <input id="tgToken" type="password" placeholder="123456:ABC-DEF..." />
+        </div>
+        <div class="field">
+          <label>Chat ID Default NOC / Atasan</label>
+          <div style="display:flex;gap:6px">
+            <input id="tgChat" type="text" placeholder="Chat ID NOC" />
+            <input id="tgSupChat" type="text" placeholder="Chat ID Atasan" />
+          </div>
+        </div>
+      </div>
+
+      <div id="stFeedback" style="font-size:12.5px;margin:10px 0"></div>
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn" onclick="sendTestNotify('EMAIL')">Tes Email</button>
+          <button class="btn" onclick="sendTestNotify('WHATSAPP')">Tes WA</button>
+          <button class="btn" onclick="sendTestNotify('TELEGRAM')">Tes Telegram</button>
+        </div>
+        <button class="btn btn-primary" onclick="saveSettings()">Simpan Pengaturan</button>
+      </div>
+
+      <details>
+        <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--text-sub)">Riwayat Log Pengiriman Notifikasi (<span id="stLogCount">0</span>)</summary>
+        <div id="stLogBox" class="log-box"></div>
+      </details>
+    </div>
+  </div>
+
+  <script>
+    let SNAP = null;
+    let CONTACTS = {};
+    let SIGNATURE_TITLE = 'RustMon NOC Center';
+    let FILTER = 'all';
+    let ALERT_FILTER = 'active';
+    let VIEW = 'hosts';
+    let POLL_SEC = 10;
+    let pollTimer = null;
+    let SCHED_TIMES = { noc: ['08:00', '13:00'], user: ['09:00', '14:00'], sup: ['16:00'] };
+
+    function getToken() {
+      try { return sessionStorage.getItem('rustmon_token') || ''; } catch { return ''; }
+    }
+    function setToken(tok) {
+      try {
+        if (tok) sessionStorage.setItem('rustmon_token', tok);
+        else sessionStorage.removeItem('rustmon_token');
+      } catch {}
+    }
+
+    function showLogin(msg) {
+      document.getElementById('loginBox').hidden = false;
+      document.getElementById('appWrap').hidden = true;
+      if (msg) document.getElementById('loginErr').textContent = msg;
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = new Headers(opts.headers || {});
+      const tok = getToken();
+      if (tok && !headers.has('Authorization')) {
+        headers.set('Authorization', 'Bearer ' + tok);
+      }
+      const res = await fetch(url, { ...opts, headers, cache: 'no-store' });
+      if (res.status === 401) {
+        setToken('');
+        showLogin('Sesi tidak valid atau sudah berakhir. Silakan masuk kembali.');
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+
+    async function doLogout() {
+      const tok = getToken();
+      try {
+        if (tok.startsWith('s.')) await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
+      } catch {}
+      setToken('');
+      location.reload();
+    }
+
+    function normalizeWaPhone(raw) {
+      let digits = String(raw || '').replace(/[^0-9]/g, '');
+      if (digits.startsWith('0')) digits = '62' + digits.slice(1);
+      return digits;
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function fmtDur(sec) {
+      sec = Math.max(0, Number(sec || 0));
+      if (sec < 60) return sec + 'd';
+      const m = Math.floor(sec / 60);
+      if (m < 60) return m + 'm';
+      const h = Math.floor(m / 60);
+      if (h < 24) return h + 'j ' + (m % 60) + 'm';
+      return Math.floor(h / 24) + 'h ' + (h % 24) + 'j';
+    }
+
+    function setTheme(mode) {
+      const m = mode === 'standard' ? 'standard' : 'dark';
+      document.documentElement.setAttribute('data-theme', m);
+      try { localStorage.setItem('noc-rust-theme', m); } catch {}
+      document.getElementById('themeStandardBtn').classList.toggle('active', m === 'standard');
+      document.getElementById('themeDarkBtn').classList.toggle('active', m === 'dark');
+    }
+
+    function toggleWallboard() {
+      document.body.classList.toggle('wallboard');
+    }
+
+    function setPoll(sec) {
+      POLL_SEC = sec;
+      document.querySelectorAll('[data-int]').forEach(b => b.classList.toggle('active', Number(b.dataset.int) === sec));
+      if (pollTimer) clearInterval(pollTimer);
+      if (sec > 0) pollTimer = setInterval(() => { if (getToken()) fetchOverview(); }, sec * 1000);
+    }
+
+    function setFilter(f) {
+      FILTER = f;
+      document.querySelectorAll('[data-flt]').forEach(b => b.classList.toggle('active', b.dataset.flt === f));
+      renderAll();
+    }
+
+    function setAlertFilter(f) {
+      ALERT_FILTER = f;
+      document.querySelectorAll('[data-aflt]').forEach(b => b.classList.toggle('active', b.dataset.aflt === f));
+      renderAlerts();
+    }
+
+    function setView(v) {
+      VIEW = v;
+      document.getElementById('viewHostsBtn').classList.toggle('active', v === 'hosts');
+      document.getElementById('viewSvcsBtn').classList.toggle('active', v === 'services');
+      renderAll();
+    }
+
+    function barColorUsage(pct) {
+      if (pct == null) return 'var(--border)';
+      if (pct >= 90) return 'var(--crit)';
+      if (pct >= 75) return 'var(--warn)';
+      return 'var(--accent)';
+    }
+
+    function barColorHealth(pct) {
+      if (pct == null) return 'var(--border)';
+      if (pct <= 50) return 'var(--crit)';
+      if (pct <= 80) return 'var(--warn)';
+      return 'var(--ok)';
+    }
+
+    async function fetchContacts() {
+      try {
+        const r = await apiFetch('/api/noc/settings');
+        if (!r.ok) return;
+        const s = await r.json();
+        CONTACTS = s.contacts || {};
+        if (s.alertRules?.signatureTitle) SIGNATURE_TITLE = s.alertRules.signatureTitle;
+      } catch {}
+    }
+
+    async function fetchOverview() {
+      if (!getToken()) { showLogin(); return; }
+      try {
+        const res = await apiFetch('/api/noc/overview');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        SNAP = await res.json();
+        document.getElementById('loginBox').hidden = true;
+        document.getElementById('appWrap').hidden = false;
+        document.body.dataset.role = SNAP.role || 'viewer';
+        document.getElementById('roleBadge').textContent = (SNAP.role || 'viewer').toUpperCase();
+        renderHeaderAndGlobal();
+        renderAll();
+        renderAlerts();
+      } catch (e) {
+        if (e.message !== 'Unauthorized') {
+          const eb = document.getElementById('errBox');
+          eb.style.display = 'block';
+          eb.textContent = 'Gagal memuat overview dari server RustMon: ' + e.message;
+        }
+      }
+    }
+
+    async function downloadNocExport(fmt, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const r = await apiFetch('/api/noc/export?format=' + encodeURIComponent(fmt));
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fmt === 'csv' ? 'rustmon_noc.csv' : 'rustmon_noc.xlsx';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      } catch (e) {
+        const eb = document.getElementById('errBox');
+        eb.style.display = 'block';
+        eb.textContent = 'Gagal mengunduh laporan NOC: ' + e.message;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function renderHeaderAndGlobal() {
+      if (!SNAP) return;
+      const c = SNAP.connection;
+      const s = SNAP.summary;
+
+      const badge = document.getElementById('connBadge');
+      badge.className = 'badge badge-ok mono';
+      badge.textContent = 'LIVE POSTGRESQL (' + c.latencyMs + 'ms)';
+      document.getElementById('errBox').style.display = 'none';
+
+      document.getElementById('cntHosts').textContent = s.hostsTotal;
+      document.getElementById('cntSvcs').textContent = s.servicesTotal;
+
+      const banner = document.getElementById('globalBanner');
+      const gBadge = document.getElementById('globalStatusBadge');
+      document.getElementById('globalScoreNum').textContent = s.healthScore.toFixed(1) + '%';
+
+      const normalUp = SNAP.hosts.filter(h => h.state === 'UP' && h.servicesCrit === 0 && h.servicesWarn === 0).length;
+      const critUp = SNAP.hosts.filter(h => h.state === 'UP' && h.servicesCrit > 0).length;
+      const warnUp = SNAP.hosts.filter(h => h.state === 'UP' && h.servicesCrit === 0 && h.servicesWarn > 0).length;
+      const infraDown = s.infraDown || 0;
+      const infraCritUp = s.infraCritUp || 0;
+      const downHwCritHosts = s.downHwCritHosts || 0;
+
+      if (infraDown > 0 || infraCritUp > 0) {
+        banner.className = 'global-banner crit';
+        gBadge.className = 'badge badge-crit';
+        gBadge.textContent = infraDown > 0 ? ('KRITIS: JARINGAN DOWN (' + infraDown + ')') : 'KRITIS: GANGGUAN JARINGAN';
+      } else if (critUp > 0 || downHwCritHosts > 0 || warnUp > 0 || s.degradedDisksCount > 0 || s.healthScore < 92) {
+        banner.className = 'global-banner warn';
+        gBadge.className = 'badge badge-warn';
+        gBadge.textContent = (critUp > 0 || downHwCritHosts > 0) ? 'PERLU PEMANTAUAN SERVICE' : 'PERLU PERHATIAN';
+      } else {
+        banner.className = 'global-banner';
+        gBadge.className = 'badge badge-ok';
+        gBadge.textContent = 'SEHAT & OPTIMAL';
+      }
+
+      const diskNote = s.avgDiskHealthPercent != null
+        ? (' Kesehatan disk rata-rata ' + s.avgDiskHealthPercent.toFixed(1) + '%' + (s.degradedDisksCount > 0 ? ' (' + s.degradedDisksCount + ' host perlu cek).' : '.'))
+        : '';
+      const downNote = downHwCritHosts > 0
+        ? (' (' + downHwCritHosts + ' Critical pada Health_Battery / Storage_Health).')
+        : ' (tidak dihitung kritis).';
+
+      document.getElementById('globalNarrative').textContent =
+        'Jaringan/Infra 24x7: ' + s.infraUp + '/' + s.infraTotal + ' Online' +
+        (infraDown > 0 ? ' (' + infraDown + ' DOWN KRITIS)' : ' (Aman)') +
+        ' | Client (PC/Laptop/PDA): ' + s.endpointUp + ' Online (' + normalUp + ' Normal, ' + warnUp + ' Warning, ' + critUp + ' Critical), ' +
+        s.endpointDown + ' Offline' + downNote + diskNote;
+
+      document.getElementById('chipNormal').textContent = normalUp + ' / ' + s.hostsUp + ' UP';
+      document.getElementById('chipAvgCpu').textContent = s.avgCpuPercent != null ? s.avgCpuPercent.toFixed(1) + '%' : '-';
+      document.getElementById('chipAvgRam').textContent = s.avgRamPercent != null ? s.avgRamPercent.toFixed(1) + '%' : '-';
+      document.getElementById('chipAvgDisk').textContent = s.avgDiskHealthPercent != null ? s.avgDiskHealthPercent.toFixed(1) + '%' : '-';
+    }
+
+    function renderAll() {
+      if (!SNAP) return;
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const box = document.getElementById('mainContent');
+
+      if (VIEW === 'services') {
+        const svcs = SNAP.services.filter(s => {
+          if (!q) return true;
+          return s.hostName.toLowerCase().includes(q) || s.description.toLowerCase().includes(q) || s.output.toLowerCase().includes(q);
+        });
+        const rows = svcs.slice(0, 300).map(s => {
+          const bCls = s.state === 'OK' ? 'badge-ok' : (s.state === 'WARN' ? 'badge-warn' : 'badge-crit');
+          return `<tr>
+            <td class="mono" style="font-weight:600">${esc(s.hostName)}</td>
+            <td>${esc(s.description)}</td>
+            <td><span class="badge ${bCls}">${esc(s.state)}</span></td>
+            <td style="color:var(--text-sub)">${esc(s.output)}</td>
+            <td class="mono">${fmtDur(s.stateAgeSeconds)}</td>
+          </tr>`;
+        }).join('');
+        box.innerHTML = `<div class="svc-table-wrap"><table class="tbl">
+          <thead><tr><th>Host</th><th>Service</th><th>Status</th><th>Output</th><th>Durasi</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5">Tidak ada service cocok.</td></tr>'}</tbody>
+        </table></div>`;
+        return;
+      }
+
+      const filtered = SNAP.hosts.filter(h => {
+        if (q && !(h.name.toLowerCase().includes(q) || h.site.toLowerCase().includes(q) || h.alias.toLowerCase().includes(q))) {
+          return false;
+        }
+        if (FILTER === 'up') return h.state === 'UP';
+        if (FILTER === 'down') return h.state !== 'UP';
+        if (FILTER === 'crit') return (h.state === 'UP' && h.servicesCrit > 0) || (h.state !== 'UP' && (h.downHwCrit || 0) > 0);
+        if (FILTER === 'warn') return h.state === 'UP' && h.servicesCrit === 0 && h.servicesWarn > 0;
+        return true;
+      });
+
+      const downInfra = filtered.filter(h => h.state !== 'UP' && h.deviceCategory === 'INFRA').sort((a, b) => a.name.localeCompare(b.name));
+      const downClient = filtered.filter(h => h.state !== 'UP' && h.deviceCategory !== 'INFRA').sort((a, b) => ((b.downHwCrit || 0) - (a.downHwCrit || 0)) || a.name.localeCompare(b.name));
+      const upHosts = filtered.filter(h => h.state === 'UP').sort((a, b) => {
+        const tier = x => (x.servicesCrit > 0 ? 0 : (x.servicesWarn > 0 ? 1 : 2));
+        return (tier(a) - tier(b)) || (b.servicesCrit - a.servicesCrit) || (b.servicesWarn - a.servicesWarn) || a.name.localeCompare(b.name);
+      });
+
+      const upCritCnt = upHosts.filter(h => h.servicesCrit > 0).length;
+      const upWarnCnt = upHosts.filter(h => h.servicesCrit === 0 && h.servicesWarn > 0).length;
+      const upNormCnt = upHosts.filter(h => h.servicesCrit === 0 && h.servicesWarn === 0).length;
+
+      let html = '';
+      if (downInfra.length > 0 && (FILTER === 'all' || FILTER === 'down')) {
+        html += `<div class="section-hdr"><h3 style="color:var(--crit)">JARINGAN / INFRASTRUKTUR 24x7 DOWN (${downInfra.length})</h3></div>`;
+        html += `<div class="host-grid">${downInfra.map(renderHostCard).join('')}</div>`;
+      }
+      if (FILTER !== 'down') {
+        html += `<div class="section-hdr">
+          <h3 style="color:var(--ok)">DEVICE UP / ONLINE (${upHosts.length})</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="badge badge-crit mono">${upCritCnt} Critical</span>
+            <span class="badge badge-warn mono">${upWarnCnt} Warning</span>
+            <span class="badge badge-ok mono">${upNormCnt} Normal</span>
+          </div>
+        </div>`;
+        html += `<div class="host-grid">${upHosts.map(renderHostCard).join('') || '<div style="color:var(--text-muted);font-size:13px">Tidak ada perangkat UP yang cocok.</div>'}</div>`;
+      }
+      if (downClient.length > 0 && (FILTER === 'all' || FILTER === 'down')) {
+        html += `<div class="section-hdr"><h3 style="color:var(--text-muted)">CLIENT PC / LAPTOP / PDA OFFLINE (${downClient.length})</h3><span class="badge badge-muted mono">Non-Kritis</span></div>`;
+        html += `<div class="host-grid">${downClient.map(renderHostCard).join('')}</div>`;
+      }
+      box.innerHTML = html;
+    }
+
+    function fmtRtt(ms) {
+      if (ms == null || ms <= 0) return 'RTT -';
+      if (ms < 0.1) return 'RTT <0.1ms';
+      return 'RTT ' + ms.toFixed(1) + 'ms';
+    }
+
+    function renderHostCard(h) {
+      const isInfra = h.deviceCategory === 'INFRA';
+      const effCrit = (h.state === 'UP' || isInfra) ? h.servicesCrit : (h.downHwCrit || 0);
+      const effWarn = (h.state === 'UP' || isInfra) ? h.servicesWarn : (h.downHwWarn || 0);
+      const cardCls = h.state !== 'UP' ? (isInfra ? 'st-down' : (effCrit > 0 ? 'st-crit' : 'st-offline')) : (effCrit > 0 ? 'st-crit' : (effWarn > 0 ? 'st-warn' : ''));
+      const catPill = isInfra ? '<span class="pill badge-info mono">NET</span>' : '';
+      const stBadge = h.state === 'UP'
+        ? '<span class="badge badge-ok mono" style="padding:2px 7px;font-size:10px">UP</span>'
+        : (isInfra ? `<span class="badge badge-crit mono" style="padding:2px 7px;font-size:10px">${esc(h.state)}</span>` : '<span class="badge badge-muted mono" style="padding:2px 7px;font-size:10px">OFFLINE</span>');
+      const cpuTxt = h.cpuPercent != null ? h.cpuPercent.toFixed(1) + '%' : '-';
+      const ramTxt = h.ramPercent != null ? h.ramPercent.toFixed(1) + '%' : '-';
+      const rawDiskLbl = h.diskTypeLabel || 'DISK';
+      const diskTxt = h.diskHealthPercent != null ? h.diskHealthPercent.toFixed(0) + '%' : '-';
+      const cProf = CONTACTS[h.name];
+      const picLabel = cProf && (cProf.pic?.name || cProf.pic?.email || cProf.pic?.whatsappNumber) ? (cProf.pic.name || cProf.pic.email || cProf.pic.whatsappNumber) : '';
+
+      return `<article class="host-card ${cardCls}" onclick="openHostDetail('${esc(h.name)}')">
+        <div class="hc-top">
+          <div class="hc-name" title="${esc(h.name)} (${esc(h.alias)})">${esc(h.name)}</div>
+          <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">${catPill}${stBadge}</div>
+        </div>
+        <div class="hc-meta mono">
+          <span>${esc(h.address)}</span>
+          <span>${esc(fmtRtt(h.latencyMs))}</span>
+        </div>
+        <div class="hc-metrics">
+          <div class="m-box">
+            <span class="m-lbl">CPU</span>
+            <span class="m-val mono">${cpuTxt}</span>
+            <div class="m-bar"><div class="m-fill" style="width:${Math.min(100, h.cpuPercent || 0)}%;background:${barColorUsage(h.cpuPercent)}"></div></div>
+          </div>
+          <div class="m-box">
+            <span class="m-lbl">RAM</span>
+            <span class="m-val mono">${ramTxt}</span>
+            <div class="m-bar"><div class="m-fill" style="width:${Math.min(100, h.ramPercent || 0)}%;background:${barColorUsage(h.ramPercent)}"></div></div>
+          </div>
+          <div class="m-box">
+            <span class="m-lbl">${esc(rawDiskLbl)}</span>
+            <span class="m-val mono">${diskTxt}</span>
+            <div class="m-bar"><div class="m-fill" style="width:${Math.min(100, h.diskHealthPercent || 0)}%;background:${barColorHealth(h.diskHealthPercent)}"></div></div>
+          </div>
+        </div>
+        <div class="hc-foot">
+          <span class="hc-folder mono">${picLabel ? 'PIC: ' + esc(picLabel) : esc(h.folder)}</span>
+          <div class="svc-pills mono">
+            <span class="pill badge-ok">${h.servicesOk} OK</span>
+            ${effWarn > 0 ? `<span class="pill badge-warn">${effWarn} W</span>` : ''}
+            ${effCrit > 0 ? `<span class="pill badge-crit">${effCrit} C</span>` : ''}
+          </div>
+        </div>
+      </article>`;
+    }
+
+    function renderAlerts() {
+      if (!SNAP) return;
+      const list = SNAP.alerts.filter(a => {
+        if (ALERT_FILTER === 'infra') return a.deviceCategory === 'INFRA';
+        if (ALERT_FILTER === 'crit') return a.severity === 'CRITICAL' || a.severity === 'DOWN';
+        return true;
+      });
+      document.getElementById('alertCountBadge').textContent = SNAP.summary.unhandledProblems;
+      const el = document.getElementById('alertList');
+      if (!list.length) {
+        el.innerHTML = '<div style="font-size:12.5px;color:var(--text-muted);padding:12px 4px">Tidak ada insiden aktif.</div>';
+        return;
+      }
+      el.innerHTML = list.slice(0, 80).map(a => {
+        const isWarn = a.severity === 'WARNING';
+        const bCls = isWarn ? 'badge-warn' : 'badge-crit';
+        const sevLbl = a.deviceCategory === 'INFRA' && a.severity === 'DOWN' ? 'JARINGAN DOWN' : a.severity;
+        return `<div class="alert-card ${isWarn ? 'warn' : ''}">
+          <div class="ac-top">
+            <span class="badge ${bCls}">${esc(sevLbl)}</span>
+            <span class="mono" style="color:var(--text-muted)">${fmtDur(a.durationSeconds)}</span>
+          </div>
+          <div class="ac-title">${esc(a.hostName)}</div>
+          ${a.serviceDescription ? `<div class="ac-svc">${esc(a.serviceDescription)}</div>` : ''}
+          <div class="ac-out">${esc(a.output)}</div>
+          <div class="ac-foot">
+            <span class="mono">${esc(a.hostAddress)}</span>
+            ${a.acknowledged
+              ? '<span class="badge badge-info">ACKED</span>'
+              : `<button class="btn op-only" style="padding:3px 9px;font-size:11px" onclick="ackAlert('${esc(a.id)}','${esc(a.kind)}','${esc(a.hostName)}','${esc(a.serviceDescription || '')}')">Ack</button>`}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    async function ackAlert(id, kind, hostName, serviceDescription) {
+      await apiFetch('/api/noc/acknowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, kind, hostName, serviceDescription: serviceDescription || undefined })
+      });
+      fetchOverview();
+    }
+
+    async function setHostCategory(hostName, categoryVal) {
+      await apiFetch('/api/noc/contacts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hostName,
+          deviceType: categoryVal,
+          pic: { name: '', email: '', telegramChatId: '', whatsappNumber: '' },
+          itOps: { name: '', email: '', telegramChatId: '', whatsappNumber: '' },
+          supervisor: { name: '', email: '', telegramChatId: '', whatsappNumber: '' }
+        })
+      });
+      await fetchContacts();
+      await fetchOverview();
+      openHostDetail(hostName);
+    }
+
+    function readHostContactForm(hostName) {
+      return {
+        hostName,
+        deviceType: '__keep__',
+        pic: {
+          name: (document.getElementById('hmPicName')?.value || '').trim(),
+          email: (document.getElementById('hmPicEmail')?.value || '').trim(),
+          whatsappNumber: (document.getElementById('hmPicWa')?.value || '').trim(),
+          telegramChatId: (document.getElementById('hmPicTg')?.value || '').trim()
+        },
+        itOps: {
+          name: (document.getElementById('hmOpsName')?.value || '').trim(),
+          email: (document.getElementById('hmOpsEmail')?.value || '').trim(),
+          whatsappNumber: (document.getElementById('hmOpsWa')?.value || '').trim(),
+          telegramChatId: (document.getElementById('hmOpsTg')?.value || '').trim()
+        },
+        supervisor: {
+          name: (document.getElementById('hmSupName')?.value || '').trim(),
+          email: (document.getElementById('hmSupEmail')?.value || '').trim(),
+          whatsappNumber: (document.getElementById('hmSupWa')?.value || '').trim(),
+          telegramChatId: (document.getElementById('hmSupTg')?.value || '').trim()
+        }
+      };
+    }
+
+    async function saveHostContact(hostName, silent) {
+      const fb = document.getElementById('hmContactFb');
+      if (!silent && fb) {
+        fb.style.color = 'var(--text-sub)';
+        fb.textContent = 'Menyimpan kontak host...';
+      }
+      const r = await apiFetch('/api/noc/contacts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readHostContactForm(hostName))
+      });
+      const d = await r.json();
+      if (d.ok) {
+        await fetchContacts();
+        renderAll();
+        if (!silent && fb) {
+          fb.style.color = 'var(--ok)';
+          fb.textContent = 'Kontak untuk ' + hostName + ' disimpan.';
+        }
+        return true;
+      }
+      if (fb) {
+        fb.style.color = 'var(--crit)';
+        fb.textContent = 'Gagal menyimpan kontak (HTTP ' + r.status + ').';
+      }
+      return false;
+    }
+
+    async function sendHostAlertNow(hostName) {
+      const fb = document.getElementById('hmContactFb');
+      const saved = await saveHostContact(hostName, true);
+      if (!saved) return;
+      fb.style.color = 'var(--text-sub)';
+      fb.textContent = 'Mengirim alert melalui server...';
+      const r = await apiFetch('/api/noc/send-host', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hostName, role: 'ALL' })
+      });
+      const d = await r.json();
+      if (d.ok) {
+        const list = Array.isArray(d.attempts) ? d.attempts : [];
+        const sent = list.filter(x => x.status === 'SENT').length;
+        fb.style.color = sent > 0 || list.length === 0 ? 'var(--ok)' : 'var(--warn)';
+        fb.textContent = list.length ? (`Terkirim ${sent}/${list.length} kanal notifikasi.`) : 'Tidak ada kanal aktif yang cocok di Pengaturan Alert.';
+      } else {
+        fb.style.color = 'var(--crit)';
+        fb.textContent = 'Gagal: ' + (d.error || ('HTTP ' + r.status));
+      }
+    }
+
+    function openLaptopMail(hostName) {
+      const email = (document.getElementById('hmPicEmail')?.value || '').trim();
+      const fb = document.getElementById('hmContactFb');
+      if (!email) {
+        fb.style.color = 'var(--warn)';
+        fb.textContent = 'Isi terlebih dahulu alamat Email User / PIC host ini.';
+        return;
+      }
+      const svcs = (SNAP?.services || []).filter(s => s.hostName === hostName && s.state !== 'OK');
+      const bodyLines = ['Laporan Status Host: ' + hostName, ''];
+      svcs.forEach(s => bodyLines.push(`- [${s.state}] ${s.description}: ${s.output}`));
+      if (!svcs.length) bodyLines.push('Semua service terpantau OK.');
+      bodyLines.push('', SIGNATURE_TITLE);
+      const cc = [(document.getElementById('hmOpsEmail')?.value || '').trim(), (document.getElementById('hmSupEmail')?.value || '').trim()].filter(Boolean).join(',');
+      location.href = 'mailto:' + encodeURIComponent(email) + '?subject=' + encodeURIComponent('[RustMon Alert] ' + hostName) + (cc ? '&cc=' + encodeURIComponent(cc) : '') + '&body=' + encodeURIComponent(bodyLines.join('\n'));
+    }
+
+    function openLaptopWa(hostName) {
+      const phone = normalizeWaPhone(document.getElementById('hmPicWa')?.value || '');
+      const fb = document.getElementById('hmContactFb');
+      if (!phone) {
+        fb.style.color = 'var(--warn)';
+        fb.textContent = 'Isi terlebih dahulu No. WhatsApp User / PIC.';
+        return;
+      }
+      const svcs = (SNAP?.services || []).filter(s => s.hostName === hostName && s.state !== 'OK');
+      const lines = ['[RustMon NOC] Host: ' + hostName];
+      svcs.slice(0, 10).forEach(s => lines.push(`- [${s.state}] ${s.description}: ${s.output}`));
+      window.open('https://wa.me/' + phone + '?text=' + encodeURIComponent(lines.join('\n')), '_blank', 'noopener');
+    }
+
+    async function openHostDetail(hostName) {
+      if (!SNAP) return;
+      const h = SNAP.hosts.find(x => x.name === hostName);
+      if (!h) return;
+      if (!CONTACTS[hostName]) await fetchContacts();
+      const prof = CONTACTS[hostName] || {};
+      const pic = prof.pic || {};
+      const ops = prof.itOps || {};
+      const sup = prof.supervisor || {};
+      const hasExtra = !!(ops.name || ops.email || ops.whatsappNumber || sup.name || sup.email || sup.whatsappNumber);
+      const isOp = SNAP.role && SNAP.role !== 'viewer';
+
+      const catDesc = h.deviceCategory === 'INFRA' ? 'Jaringan / Infra 24x7 (Kritis saat Down)' : 'Client Endpoint PC / Laptop / PDA';
+      document.getElementById('hmTitle').textContent = h.name + (h.alias ? ' (' + h.alias + ')' : '');
+      document.getElementById('hmSub').innerHTML = esc(h.address + ' | Site: ' + h.site + ' | Status: ' + h.state + ' ') +
+        (isOp ? `<select style="background:var(--bg-inset);color:var(--text-main);border:1px solid var(--border);border-radius:6px;padding:2px 6px;font-size:11px" onchange="setHostCategory('${esc(h.name)}', this.value)">
+          <option value="auto" selected>Peran: ${esc(catDesc)}</option>
+          <option value="INFRA">Set Manual: Jaringan / Infra 24x7</option>
+          <option value="ENDPOINT">Set Manual: Client PC / Laptop / PDA</option>
+          <option value="">Reset Deteksi Otomatis</option>
+        </select>` : esc('(' + catDesc + ')'));
+
+      document.getElementById('hmSummaryStrip').innerHTML = `
+        <div class="stat-chip"><div class="k">CPU Load</div><div class="v mono">${h.cpuPercent != null ? h.cpuPercent.toFixed(1) + '%' : '-'}</div></div>
+        <div class="stat-chip"><div class="k">RAM Usage</div><div class="v mono">${h.ramPercent != null ? h.ramPercent.toFixed(1) + '%' : '-'}</div></div>
+        <div class="stat-chip"><div class="k">${esc(h.diskTypeLabel || 'Disk')} Health</div><div class="v mono">${h.diskHealthPercent != null ? h.diskHealthPercent.toFixed(0) + '%' : '-'}</div></div>
+        <div class="stat-chip"><div class="k">Ping RTT</div><div class="v mono">${h.latencyMs != null ? h.latencyMs.toFixed(1) + ' ms' : '-'}</div></div>
+      `;
+
+      document.getElementById('hmContactBox').innerHTML = `
+        <h4>
+          <span>Cardbook Kontak User / PIC Host Ini</span>
+          <span style="font-size:11px;font-weight:500;color:var(--text-muted)">Tersimpan di PostgreSQL untuk SMTP, Telegram, dan WA</span>
+        </h4>
+        <div class="form-grid-4">
+          <div class="field"><label>Nama User / PIC</label><input id="hmPicName" type="text" value="${esc(pic.name || '')}" ${isOp ? '' : 'readonly'} /></div>
+          <div class="field"><label>Email User / PIC</label><input id="hmPicEmail" type="email" value="${esc(pic.email || '')}" ${isOp ? '' : 'readonly'} /></div>
+          <div class="field"><label>No. WhatsApp (628...)</label><input id="hmPicWa" type="text" value="${esc(pic.whatsappNumber || '')}" ${isOp ? '' : 'readonly'} /></div>
+          <div class="field"><label>Telegram Chat ID</label><input id="hmPicTg" type="text" value="${esc(pic.telegramChatId || '')}" ${isOp ? '' : 'readonly'} /></div>
+        </div>
+        <details ${hasExtra ? 'open' : ''} style="margin:6px 0 8px">
+          <summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:var(--text-sub);margin-bottom:6px">Kontak IT Ops &amp; Atasan / Eskalasi (Opsional)</summary>
+          <div class="form-grid-4">
+            <div class="field"><label>Nama IT Ops</label><input id="hmOpsName" type="text" value="${esc(ops.name || '')}" ${isOp ? '' : 'readonly'} /></div>
+            <div class="field"><label>Email IT Ops</label><input id="hmOpsEmail" type="email" value="${esc(ops.email || '')}" ${isOp ? '' : 'readonly'} /></div>
+            <div class="field"><label>No. WA IT Ops</label><input id="hmOpsWa" type="text" value="${esc(ops.whatsappNumber || '')}" ${isOp ? '' : 'readonly'} /></div>
+            <div class="field"><label>Telegram IT Ops</label><input id="hmOpsTg" type="text" value="${esc(ops.telegramChatId || '')}" ${isOp ? '' : 'readonly'} /></div>
+          </div>
+          <div class="form-grid-4">
+            <div class="field"><label>Nama Atasan</label><input id="hmSupName" type="text" value="${esc(sup.name || '')}" ${isOp ? '' : 'readonly'} /></div>
+            <div class="field"><label>Email Atasan</label><input id="hmSupEmail" type="email" value="${esc(sup.email || '')}" ${isOp ? '' : 'readonly'} /></div>
+            <div class="field"><label>No. WA Atasan</label><input id="hmSupWa" type="text" value="${esc(sup.whatsappNumber || '')}" ${isOp ? '' : 'readonly'} /></div>
+            <div class="field"><label>Telegram Atasan</label><input id="hmSupTg" type="text" value="${esc(sup.telegramChatId || '')}" ${isOp ? '' : 'readonly'} /></div>
+          </div>
+        </details>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${isOp ? `<button class="btn btn-primary" style="padding:5px 10px;font-size:11.5px" onclick="saveHostContact('${esc(h.name)}', false)">Simpan Kontak</button>
+            <button class="btn" style="padding:5px 10px;font-size:11.5px" onclick="sendHostAlertNow('${esc(h.name)}')">Kirim via Server</button>` : ''}
+            <button class="btn" style="padding:5px 10px;font-size:11.5px" onclick="openLaptopMail('${esc(h.name)}')">Email via Laptop</button>
+            <button class="btn" style="padding:5px 10px;font-size:11.5px" onclick="openLaptopWa('${esc(h.name)}')">WA via Laptop</button>
+          </div>
+          <span id="hmContactFb" style="font-size:11.5px"></span>
+        </div>
+      `;
+
+      const svcs = SNAP.services.filter(s => s.hostName === hostName).sort((a, b) => {
+        const r = { CRIT: 0, WARN: 1, UNKNOWN: 2, OK: 3 };
+        return (r[a.state] ?? 4) - (r[b.state] ?? 4);
+      });
+      document.getElementById('hmServices').innerHTML = `<div class="svc-table-wrap"><table class="tbl">
+        <thead><tr><th>Service</th><th>State</th><th>Output</th><th>Aksi</th></tr></thead>
+        <tbody>${svcs.map(s => {
+          const bCls = s.state === 'OK' ? 'badge-ok' : (s.state === 'WARN' ? 'badge-warn' : 'badge-crit');
+          return `<tr>
+            <td style="font-weight:600">${esc(s.description)}</td>
+            <td><span class="badge ${bCls}">${esc(s.state)}</span></td>
+            <td style="color:var(--text-sub)">${esc(s.output)}</td>
+            <td>${isOp && s.state !== 'OK' && !s.acknowledged ? `<button class="btn" style="padding:3px 8px;font-size:11px" onclick="ackAlert('${esc(s.id)}','SERVICE','${esc(s.hostName)}','${esc(s.description)}');closeModal('hostModal')">Ack</button>` : '-'}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="4">Belum ada data service.</td></tr>'}</tbody>
+      </table></div>`;
+      document.getElementById('hostModal').classList.add('open');
+    }
+
+    function toggleScheduleModeUI() {
+      const m = document.getElementById('stSchedMode').value;
+      document.getElementById('stDailyBox').style.display = (m === 'daily_schedule' || m === 'both') ? 'block' : 'none';
+      document.getElementById('stIntervalBox').style.display = (m === 'interval' || m === 'both') ? 'grid' : 'none';
+    }
+
+    function renderScheduleChips() {
+      const map = [['noc', 'chipsNoc'], ['user', 'chipsUser'], ['sup', 'chipsSup']];
+      for (const [key, elId] of map) {
+        const list = (SCHED_TIMES[key] || []).slice().sort();
+        SCHED_TIMES[key] = list;
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        el.innerHTML = list.length
+          ? list.map(t => `<span class="time-chip">${esc(t)} <button type="button" onclick="removeScheduleTime('${key}','${esc(t)}')">&times;</button></span>`).join('')
+          : '<span style="font-size:11px;color:var(--text-muted)">Belum ada jam dipilih</span>';
+      }
+    }
+
+    function addScheduleTime(role) {
+      const inputId = role === 'noc' ? 'pickNocTime' : (role === 'user' ? 'pickUserTime' : 'pickSupTime');
+      const val = (document.getElementById(inputId)?.value || '').trim();
+      if (!/^\d{2}:\d{2}$/.test(val)) return;
+      if (!SCHED_TIMES[role].includes(val)) {
+        SCHED_TIMES[role].push(val);
+        SCHED_TIMES[role].sort();
+        renderScheduleChips();
+      }
+    }
+
+    function removeScheduleTime(role, hm) {
+      SCHED_TIMES[role] = (SCHED_TIMES[role] || []).filter(t => t !== hm);
+      renderScheduleChips();
+    }
+
+    async function openSettingsModal() {
+      const r = await apiFetch('/api/noc/settings');
+      const s = await r.json();
+      CONTACTS = s.contacts || {};
+      const ar = s.alertRules || {};
+      document.getElementById('stAutoDispatch').checked = !!ar.autoDispatchEnabled;
+      document.getElementById('stNotifyCrit').checked = ar.notifyUpCritical !== false;
+      document.getElementById('stNotifyWarn').checked = !!ar.notifyUpWarning;
+      document.getElementById('stNotifyDown').checked = ar.notifyHostDown !== false;
+      document.getElementById('stWeekdaysOnly').checked = !!ar.scheduleWeekdaysOnly;
+      document.getElementById('stSchedMode').value = ar.scheduleMode || 'daily_schedule';
+      document.getElementById('stTzOffset').value = String(ar.timezoneOffsetHours ?? 7);
+      document.getElementById('stSignature').value = ar.signatureTitle || 'RustMon NOC Center';
+      document.getElementById('stCooldown').value = ar.cooldownMinutes ?? 15;
+      document.getElementById('stEscalate').value = ar.escalateToSupervisorAfterMin ?? 15;
+
+      SCHED_TIMES = {
+        noc: Array.isArray(ar.nocScheduleTimes) ? ar.nocScheduleTimes.slice() : ['08:00', '13:00'],
+        user: Array.isArray(ar.userScheduleTimes) ? ar.userScheduleTimes.slice() : ['09:00', '14:00'],
+        sup: Array.isArray(ar.supervisorScheduleTimes) ? ar.supervisorScheduleTimes.slice() : ['16:00']
+      };
+      renderScheduleChips();
+      toggleScheduleModeUI();
+
+      document.getElementById('smtpEnabled').checked = !!s.smtp?.enabled;
+      document.getElementById('smtpStarttls').checked = s.smtp?.starttls !== false;
+      document.getElementById('smtpHost').value = s.smtp?.host || '';
+      document.getElementById('smtpPort').value = s.smtp?.port || 587;
+      document.getElementById('smtpUser').value = s.smtp?.username || '';
+      document.getElementById('smtpPass').value = s.smtp?.hasPassword ? '••••••••' : '';
+      document.getElementById('smtpFrom').value = s.smtp?.fromHeader || '';
+      document.getElementById('smtpTo').value = s.smtp?.defaultTo || '';
+      document.getElementById('smtpSupTo').value = s.smtp?.defaultSupervisorTo || '';
+
+      document.getElementById('waEnabled').checked = !!s.whatsapp?.enabled;
+      document.getElementById('waUrl').value = s.whatsapp?.webhookUrl || '';
+      document.getElementById('waToken').value = s.whatsapp?.hasBearerToken ? '••••••••' : '';
+      document.getElementById('waTarget').value = s.whatsapp?.defaultTarget || '';
+      document.getElementById('waSupTarget').value = s.whatsapp?.defaultSupervisorTarget || '';
+
+      document.getElementById('tgEnabled').checked = !!s.telegram?.enabled;
+      document.getElementById('tgToken').value = s.telegram?.hasBotToken ? '••••••••' : '';
+      document.getElementById('tgChat').value = s.telegram?.defaultChatId || '';
+      document.getElementById('tgSupChat').value = s.telegram?.defaultSupervisorChatId || '';
+
+      const logs = s.logs || [];
+      document.getElementById('stLogCount').textContent = logs.length;
+      document.getElementById('stLogBox').innerHTML = logs.slice(0, 20).map(l => {
+        const ok = l.status === 'SENT' || l.status === 'OK';
+        return `<div class="log-item">
+          <div>
+            <span class="badge ${ok ? 'badge-ok' : 'badge-crit'}" style="padding:1px 6px;font-size:10px">${esc(l.channel)} ${esc(l.status)}</span>
+            <strong>${esc(l.hostName)}</strong> &rarr; <span class="mono">${esc(l.recipient)}</span> (${esc(l.role)})
+            ${l.error ? `<div style="color:var(--crit);font-size:11px;margin-top:2px">${esc(l.error)}</div>` : ''}
+          </div>
+          <span class="mono" style="color:var(--text-muted);font-size:10.5px;white-space:nowrap">${esc((l.timestamp || '').slice(0, 19).replace('T', ' '))}</span>
+        </div>`;
+      }).join('') || '<div style="color:var(--text-muted)">Belum ada riwayat pengiriman notifikasi.</div>';
+
+      document.getElementById('stFeedback').textContent = '';
+      document.getElementById('settingsModal').classList.add('open');
+    }
+
+    async function saveSettings() {
+      const payload = {
+        alertRules: {
+          autoDispatchEnabled: document.getElementById('stAutoDispatch').checked,
+          notifyUpCritical: document.getElementById('stNotifyCrit').checked,
+          notifyUpWarning: document.getElementById('stNotifyWarn').checked,
+          notifyHostDown: document.getElementById('stNotifyDown').checked,
+          scheduleWeekdaysOnly: document.getElementById('stWeekdaysOnly').checked,
+          scheduleMode: document.getElementById('stSchedMode').value,
+          timezoneOffsetHours: Number(document.getElementById('stTzOffset').value || 7),
+          signatureTitle: document.getElementById('stSignature').value,
+          nocScheduleTimes: SCHED_TIMES.noc,
+          userScheduleTimes: SCHED_TIMES.user,
+          supervisorScheduleTimes: SCHED_TIMES.sup,
+          cooldownMinutes: Number(document.getElementById('stCooldown').value || 15),
+          escalateToSupervisorAfterMin: Number(document.getElementById('stEscalate').value || 15)
+        },
+        telegram: {
+          enabled: document.getElementById('tgEnabled').checked,
+          botToken: document.getElementById('tgToken').value,
+          defaultChatId: document.getElementById('tgChat').value,
+          defaultSupervisorChatId: document.getElementById('tgSupChat').value
+        },
+        smtp: {
+          enabled: document.getElementById('smtpEnabled').checked,
+          starttls: document.getElementById('smtpStarttls').checked,
+          host: document.getElementById('smtpHost').value,
+          port: Number(document.getElementById('smtpPort').value || 587),
+          username: document.getElementById('smtpUser').value,
+          password: document.getElementById('smtpPass').value,
+          fromHeader: document.getElementById('smtpFrom').value,
+          defaultTo: document.getElementById('smtpTo').value,
+          defaultSupervisorTo: document.getElementById('smtpSupTo').value
+        },
+        whatsapp: {
+          enabled: document.getElementById('waEnabled').checked,
+          webhookUrl: document.getElementById('waUrl').value,
+          bearerToken: document.getElementById('waToken').value,
+          defaultTarget: document.getElementById('waTarget').value,
+          defaultSupervisorTarget: document.getElementById('waSupTarget').value
+        }
+      };
+      const r = await apiFetch('/api/noc/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const d = await r.json();
+      if (d.ok && payload.alertRules.signatureTitle) SIGNATURE_TITLE = payload.alertRules.signatureTitle;
+      const fb = document.getElementById('stFeedback');
+      fb.style.color = d.ok ? 'var(--ok)' : 'var(--crit)';
+      fb.textContent = d.ok ? 'Pengaturan berhasil disimpan!' : ('Gagal: ' + (d.error || ('HTTP ' + r.status)));
+    }
+
+    async function sendTestNotify(channel) {
+      await saveSettings();
+      const fb = document.getElementById('stFeedback');
+      fb.style.color = 'var(--text-sub)';
+      fb.textContent = 'Mengirim pesan uji coba ' + channel + '...';
+      const r = await apiFetch('/api/noc/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel })
+      });
+      const d = await r.json();
+      fb.style.color = d.ok ? 'var(--ok)' : 'var(--crit)';
+      fb.textContent = d.ok ? d.message : ('Gagal: ' + (d.error || ('HTTP ' + r.status)));
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    document.getElementById('ldapBox').hidden = !(location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname));
+    document.getElementById('tokenForm').onsubmit = async (e) => {
+      e.preventDefault();
+      document.getElementById('loginErr').textContent = '';
+      setToken(document.getElementById('loginToken').value.trim());
+      await fetchContacts();
+      await fetchOverview();
+    };
+    document.getElementById('ldapForm').onsubmit = async (e) => {
+      e.preventDefault();
+      document.getElementById('loginErr').textContent = '';
+      const password = document.getElementById('ldapPass').value;
+      document.getElementById('ldapPass').value = '';
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: document.getElementById('ldapUid').value.trim(), password })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        setToken(data.token);
+        await fetchContacts();
+        await fetchOverview();
+      } catch {
+        document.getElementById('loginErr').textContent = 'Login LDAP gagal.';
+      }
+    };
+
+    try { setTheme(localStorage.getItem('noc-rust-theme') || 'dark'); } catch { setTheme('dark'); }
+    setInterval(() => {
+      document.getElementById('clockLabel').textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
+    }, 1000);
+    if (getToken()) {
+      fetchContacts().then(() => fetchOverview());
+    } else {
+      showLogin();
+    }
+    setPoll(10);
+  </script>
+</body>
+</html>

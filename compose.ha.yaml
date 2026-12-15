@@ -5,7 +5,7 @@ services:
     environment:
       WORKER_ID: api-a
   replica:
-    image: rustmon:2.0.0
+    image: rustmon:2.1.0
     pull_policy: never
     depends_on:
       db:
@@ -26,6 +26,7 @@ services:
       DB_WRITERS: ${DB_WRITERS:-4}
       DB_READERS: ${DB_READERS:-2}
       HOST_TOKENS: ${HOST_TOKENS:-}
+      SAMPLES_RETENTION_DAYS: ${SAMPLES_RETENTION_DAYS:-30}
       POLL_ROLE: ${POLL_ROLE:-embedded}
       PULL_TARGETS: ${PULL_TARGETS:-}
       PULL_TOKEN: ${PULL_TOKEN:-}

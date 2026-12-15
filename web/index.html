@@ -534,6 +534,8 @@
         >
           Hosts
         </button>
+        <button id="openNoc" onclick="location.href='/noc'">NOC</button>
+        <button id="openExport" onclick="location.href='/export'">Excel</button>
         <button class="admin-only" id="audit">Audit</button>
         <button id="inbox" onclick="inbox(true)">Notifikasi</button>
         <small id="role"></small><span class="demo">LIVE</span><small id="stamp" class="end"></small
@@ -750,6 +752,7 @@
         $("role").textContent = document.body.dataset.role.toUpperCase() + (r.actor?.startsWith("ldap/") ? " · " + r.actor.slice(5) : "");
         $("login").hidden = true;
         $("panel").hidden = false;
+        try { if (token) sessionStorage.setItem("rustmon_token", token); } catch {}
         inbox();
         $("key").value = "";
         $("error").textContent = "";
@@ -1083,7 +1086,11 @@
         if (token.startsWith("s.")) await api("logout", {});
       } catch {
         alert("Sesi belum dapat dibatalkan di server. Sesi berakhir otomatis dalam 30 menit.");
-      } finally { token = ""; location.reload(); }
+      } finally {
+        try { sessionStorage.removeItem("rustmon_token"); } catch {}
+        token = "";
+        location.reload();
+      }
     };
     $("audit").onclick = async () => {
       try {
@@ -1372,5 +1379,12 @@
       hPage++;
       hosts();
     };
+    try {
+      const saved = sessionStorage.getItem("rustmon_token");
+      if (saved) {
+        token = saved;
+        refresh();
+      }
+    } catch {}
   </script>
 </html>

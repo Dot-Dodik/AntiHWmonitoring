@@ -45,6 +45,41 @@ const MIGRATIONS: &[(i32, &str)] = &[
         14,
         "CREATE INDEX IF NOT EXISTS checks_active_scope ON checks(site, state, host, service) WHERE decision='active';",
     ),
+    (
+        15,
+        "CREATE TABLE IF NOT EXISTS noc_settings (
+            singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+            config jsonb NOT NULL DEFAULT '{}'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO noc_settings(singleton, config) VALUES (true, '{}'::jsonb) ON CONFLICT DO NOTHING;
+        CREATE TABLE IF NOT EXISTS noc_contacts (
+            host_name text PRIMARY KEY,
+            device_type text NOT NULL DEFAULT '',
+            profile jsonb NOT NULL DEFAULT '{}'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS noc_alert_state (
+            incident_key text PRIMARY KEY,
+            main_sent_at timestamptz,
+            supervisor_sent_at timestamptz
+        );
+        CREATE TABLE IF NOT EXISTS noc_schedule_fired (
+            slot_key text PRIMARY KEY,
+            fired_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS noc_logs (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            ts timestamptz NOT NULL DEFAULT now(),
+            channel text NOT NULL,
+            role text NOT NULL,
+            host_name text NOT NULL,
+            recipient text NOT NULL,
+            status text NOT NULL,
+            error text
+        );
+        CREATE INDEX IF NOT EXISTS noc_logs_recent ON noc_logs(id DESC);",
+    ),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -55,8 +90,14 @@ enum Role {
 
 #[path = "../delivery.rs"]
 mod delivery;
+#[path = "../exporter.rs"]
+mod exporter;
 #[path = "../identity.rs"]
 mod identity;
+#[path = "../noc.rs"]
+mod noc;
+#[path = "../xlsx.rs"]
+mod xlsx;
 use axum::Extension;
 use identity::User;
 
@@ -341,7 +382,21 @@ async fn main() {
     if role == "worker" {
         return management::schedule(a, name).await;
     }
+    let retention_days: u32 = std::env::var("SAMPLES_RETENTION_DAYS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.trim()
+                .parse::<u32>()
+                .expect("SAMPLES_RETENTION_DAYS must be numeric")
+        })
+        .unwrap_or(30);
+    assert!(
+        (1..=1465).contains(&retention_days),
+        "expected 1 to 1465 SAMPLES_RETENTION_DAYS"
+    );
     delivery::start(a.clone()).await;
+    noc::start(a.clone());
     if role == "embedded" {
         tokio::spawn(management::schedule(a.clone(), name));
     }
@@ -361,11 +416,22 @@ async fn main() {
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+        let purge_sql = format!(
+            "DELETE FROM directory_sessions WHERE expires<=now();
+             DELETE FROM access_audit WHERE ts<now()-interval '90 days';
+             DELETE FROM samples WHERE ts<now()-interval '{retention_days} days';
+             DELETE FROM events WHERE ts<now()-interval '{retention_days} days';
+             DELETE FROM notifications WHERE ts<now()-interval '30 days';
+             DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
+             DELETE FROM noc_logs WHERE id NOT IN (SELECT id FROM noc_logs ORDER BY id DESC LIMIT 200)"
+        );
         let mut ticks = 0;
         loop {
             if let Err(e)=maintenance.execute("UPDATE checks SET state='UNKNOWN',changed=now(),ack='' WHERE decision='active' AND EXISTS(SELECT 1 FROM monitored_hosts h WHERE h.site=checks.site AND h.host=checks.host AND h.status='enabled') AND seen<now()-interval '180 seconds' AND state<>'UNKNOWN'",&[]).await{db_err(e);}
             if ticks == 0 {
-                if let Err(e)=maintenance.batch_execute("DELETE FROM directory_sessions WHERE expires<=now(); DELETE FROM access_audit WHERE ts<now()-interval '90 days'; DELETE FROM samples WHERE ts<now()-interval '24 hours'; DELETE FROM events WHERE ts<now()-interval '30 days'; DELETE FROM notifications WHERE ts<now()-interval '30 days'").await{db_err(e);}
+                if let Err(e) = maintenance.batch_execute(&purge_sql).await {
+                    db_err(e);
+                }
             }
             ticks = (ticks + 1) % 240;
             tokio::time::sleep(Duration::from_secs(15)).await;
@@ -388,11 +454,29 @@ async fn main() {
         .route("/api/delivery", get(delivery::summary))
         .route("/api/audit", get(identity::audit))
         .route("/api/logout", post(identity::logout))
+        .route("/api/noc/overview", get(noc::overview))
+        .route("/api/noc/acknowledge", post(noc::acknowledge))
+        .route("/api/noc/export", get(noc::export))
+        .route(
+            "/api/noc/settings",
+            get(noc::get_settings).post(noc::save_settings),
+        )
+        .route(
+            "/api/noc/contacts",
+            post(noc::upsert_contact).delete(noc::delete_contact),
+        )
+        .route("/api/noc/test", post(noc::test_channel))
+        .route("/api/noc/send-host", post(noc::send_host))
+        .route("/api/export/catalog", get(exporter::catalog))
+        .route("/api/export/compare", get(exporter::compare))
+        .route("/api/export/download", get(exporter::download))
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,
         ))
         .route("/api/login", post(identity::login))
+        .route("/noc", get(noc::page))
+        .route("/export", get(exporter::page))
         .route(
             "/",
             get(|| async {

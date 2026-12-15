@@ -27,6 +27,8 @@ async function test() {
   $("key").value = process.env.ADMIN_TOKEN;
   $("signin").requestSubmit();
   await wait(() => !$("panel").hidden);
+  assert.ok($("openNoc") && $("openExport"));
+  assert.equal(w.sessionStorage.getItem("rustmon_token"), process.env.ADMIN_TOKEN);
   $("scope").value = "ci";
   $("problems").click();
   await wait(() => $("problems").getAttribute("aria-pressed") === "true");

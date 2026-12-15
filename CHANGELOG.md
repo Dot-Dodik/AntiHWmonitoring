@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.1.0 · Integrasi native NOC Command Center & Excel Exporter
+
+- Penggabungan penuh fitur `AddOn-cmk-Rust` ke dalam satu biner `server` di port `8080` berbasis PostgreSQL 16 tanpa container Docker terpisah, tanpa Apache CGI, dan tanpa tambahan dependensi crate di `Cargo.toml` / `Cargo.lock`.
+- Penambahan engine `.xlsx` OOXML Rust standar murni di `src/xlsx.rs` (PKZIP + CRC-32 IEEE + multi-sheet styled workbook + DrawingML `LineChart` native) serta modul ekspor historis `src/exporter.rs` (`/export`, `/api/export/catalog`, `/api/export/compare`, `/api/export/download`) dengan 14 preset rentang waktu dan retensi sampel terkonfigurasi lewat `SAMPLES_RETENTION_DAYS` (bawaan 30 hari, maks 1465 hari).
+- Penambahan `src/noc.rs` (`/noc`, `/api/noc/*`) mencakup klasifikasi perangkat `INFRA` 24x7 vs `ENDPOINT`, kartu telemetri 5 kolom, One-Click Acknowledge, `Cardbook` kontak PIC/IT Ops/Atasan per host, worker eskalasi berbasis advisory lock PostgreSQL HA (`pg_try_advisory_lock(78462003)`), penjadwalan jam harian (`WIB`/`WITA`/`WIT`), serta pengirim SMTP, Telegram Bot, dan WhatsApp Webhook via `curl` TLS tervalidasi.
+- Penambahan skema migrasi revisi 15 (`noc_settings`, `noc_contacts`, `noc_alert_state`, `noc_schedule_fired`, `noc_logs`), perluasan audit `access_audit` untuk permintaan `DELETE`, dan perluasan `scripts/smoke.py` serta `tests/dashboard.cjs` untuk menguji `.xlsx` beserta grafik XML dan RBAC endpoint NOC.
+- Penyelarasan identitas rilis `2.1.0` di seluruh crate, lockfile, Docker Compose, Android (`versionCode 20100`), dan `scripts/release-check.py`.
+
 ## v2.0.0 · Hardening, Per Host UI, dan gerbang rilis
 
 - Penyelarasan identitas rilis `2.0.0` di seluruh crate, lockfile, Docker Compose, Android (`versionCode 20001`), gerbang `scripts/release-check.py`, `RELEASE.md`, dan uji upgrade multi-baseline `v1.0.0` serta `v1.8.0` pada `scripts/test-upgrade.py`.
