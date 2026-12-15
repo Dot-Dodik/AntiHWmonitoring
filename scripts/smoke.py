@@ -228,7 +228,7 @@ api('noc/contacts', admin, dict(
     supervisor=dict(name='', email='', telegramChatId='', whatsappNumber=''),
 ))
 ov2 = api('noc/overview')
-assert any(h['name'] == phone and h['deviceCategory'] == 'INFRA' for h in ov2['hosts'])
+assert any(h['host'] == phone and h['deviceCategory'] == 'INFRA' for h in ov2['hosts'])
 api('noc/contacts?hostName=' + phone, admin, None, 200, None, 'DELETE')
 
 saved = api('noc/settings', admin, dict(
