@@ -55,11 +55,11 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     }
 }
 
-pub fn sha256(data: &[u8]) -> [u8; 32] {
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
+const IV: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
+fn finalize_with_prefix(mut state: [u32; 8], prefix_bytes: u64, data: &[u8]) -> [u8; 32] {
     let mut off = 0;
     while off + 64 <= data.len() {
         let arr: &[u8; 64] = data[off..off + 64].try_into().expect("chunk len 64");
@@ -71,7 +71,10 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     pad[..rem.len()].copy_from_slice(rem);
     pad[rem.len()] = 0x80;
     let total_len_blocks = if rem.len() < 56 { 64 } else { 128 };
-    let bit_len = (data.len() as u64).wrapping_mul(8).to_be_bytes();
+    let bit_len = prefix_bytes
+        .wrapping_add(data.len() as u64)
+        .wrapping_mul(8)
+        .to_be_bytes();
     pad[total_len_blocks - 8..total_len_blocks].copy_from_slice(&bit_len);
     let mut p_off = 0;
     while p_off < total_len_blocks {
@@ -86,7 +89,11 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    finalize_with_prefix(IV, 0, data)
+}
+
+fn precompute_hmac_states(key: &[u8]) -> ([u32; 8], [u32; 8]) {
     let mut k_block = [0u8; 64];
     if key.len() > 64 {
         let hashed = sha256(key);
@@ -94,29 +101,39 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     } else {
         k_block[..key.len()].copy_from_slice(key);
     }
-    let mut inner = Vec::with_capacity(64 + msg.len());
-    for b in k_block {
-        inner.push(b ^ 0x36);
-    }
-    inner.extend_from_slice(msg);
-    let inner_hash = sha256(&inner);
-
-    let mut outer = [0u8; 96];
+    let mut ipad = [0u8; 64];
+    let mut opad = [0u8; 64];
     for i in 0..64 {
-        outer[i] = k_block[i] ^ 0x5c;
+        ipad[i] = k_block[i] ^ 0x36;
+        opad[i] = k_block[i] ^ 0x5c;
     }
-    outer[64..].copy_from_slice(&inner_hash);
-    sha256(&outer)
+    let mut ipad_state = IV;
+    compress(&mut ipad_state, &ipad);
+    let mut opad_state = IV;
+    compress(&mut opad_state, &opad);
+    (ipad_state, opad_state)
+}
+
+fn hmac_with_states(ipad_state: [u32; 8], opad_state: [u32; 8], msg: &[u8]) -> [u8; 32] {
+    let inner_hash = finalize_with_prefix(ipad_state, 64, msg);
+    finalize_with_prefix(opad_state, 64, &inner_hash)
+}
+
+#[cfg(test)]
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let (ipad_state, opad_state) = precompute_hmac_states(key);
+    hmac_with_states(ipad_state, opad_state, msg)
 }
 
 pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
+    let (ipad_state, opad_state) = precompute_hmac_states(password);
     let mut msg = Vec::with_capacity(salt.len() + 4);
     msg.extend_from_slice(salt);
     msg.extend_from_slice(&1u32.to_be_bytes());
-    let mut u = hmac_sha256(password, &msg);
+    let mut u = hmac_with_states(ipad_state, opad_state, &msg);
     let mut t = u;
     for _ in 1..rounds {
-        u = hmac_sha256(password, &u);
+        u = hmac_with_states(ipad_state, opad_state, &u);
         for (dst, src) in t.iter_mut().zip(u.iter()) {
             *dst ^= *src;
         }

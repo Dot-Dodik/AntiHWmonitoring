@@ -1,12 +1,12 @@
-# AntiHWmonitoring 10.1.2
+# AntiHWmonitoring 10.1.3
 
-Versi `10.1.2` memulihkan kelulusan seluruh workflow GitHub Actions (`Rust and Compose`, `Windows agent`, `Android agent`, `Publish Container Image (GHCR)`, dan `Release packages`) dengan perbaikan Rust `1.88.0` (`clippy::uninlined-format-args`), status HTTP `401` pada password kosong di `/api/login`, jembatan JNI Android (`android/bridge.rs`), definisi properti WiX `.msi` (`installers/wix/hwmonitoring-agent.wxs`), serta serialisasi build GHCR.
+Versi `10.1.3` menuntaskan eksekusi penuh workflow `Rust and Compose` (`test` serta `isolated-benchmark`) dengan memperbaiki serialisasi JSON kolom `timestamptz` pada `GET /api/ultimate/retention` dan memangkas alokasi serta kompresi redundan PBKDF2-HMAC-SHA256 saat startup biner debug.
 
-## Gerbang rilis yang teruji pada v10.1.2
+## Gerbang rilis yang teruji pada v10.1.3
 
 - `cargo +1.88.0 fmt --check`, `cargo +1.88.0 clippy --locked --all-targets -- -D warnings`, `cargo +1.88.0 test --locked`, `cargo test --manifest-path android/Cargo.toml --locked`, dan `python scripts/package-agent.py windows` (`.msi` WiX + `.zip` static CRT).
 - Validasi konfigurasi Compose (`compose.yaml`, `compose.ha.yaml`, `compose.db-ha.yaml`, `compose.ghcr.yaml`), `scripts/smoke.py` Tahap 1 sampai 12, `scripts/verify-addon-parity.py`, `scripts/simulate-production.py`, `tests/dashboard.cjs`, dan upgrade multi-baseline dari `v1.0.0` sampai `v10.0.0` ke skema revisi 22.
-- Pemeriksaan identitas rilis (`scripts/release-check.py 10.1.2`), `.deb`, `.rpm`, `.msi`, dan `.apk` signed.
+- Pemeriksaan identitas rilis (`scripts/release-check.py 10.1.3`), `.deb`, `.rpm`, `.msi`, dan `.apk` signed.
 
 ## Gerbang operasional sebelum penghentian Checkmk
 

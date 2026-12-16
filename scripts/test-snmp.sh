@@ -36,8 +36,14 @@ export DATABASE_URL=postgresql://postgres@127.0.0.1:55648/postgres BIND_ADDR=127
 export POLL_ROLE=central PULL_TARGETS=lab/device=snmpv3:127.0.0.1:21161 SNMP_CONFIG_ROOT="$dir/conf"
 target/debug/server >"$dir/api.log" 2>&1 &
 api=$!
-sleep 1
-kill -0 "$api"
+for i in $(seq 1 60); do
+  kill -0 "$api"
+  if curl --noproxy '*' --max-time 1 -fsS http://127.0.0.1:18086/healthz >/dev/null 2>&1; then
+    break
+  fi
+  sleep .2
+done
+curl --noproxy '*' -fsS http://127.0.0.1:18086/healthz >/dev/null
 python3 - <<'PY'
 import json,os,http.client
 def call(path,data=None,expected=200):

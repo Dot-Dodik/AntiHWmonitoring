@@ -2282,7 +2282,7 @@ pub async fn get_retention(
     let row = a
         .db()
         .query_one(
-            "SELECT r.raw_days, r.m5_days, r.hourly_days, r.daily_days, r.audit_days, r.updated_by, r.updated_at,
+            "SELECT r.raw_days, r.m5_days, r.hourly_days, r.daily_days, r.audit_days, r.updated_by, to_jsonb(r.updated_at),
                     (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled'),
                     (SELECT count(*)::bigint FROM checks WHERE decision='active')
              FROM retention_policies r WHERE r.singleton = true",

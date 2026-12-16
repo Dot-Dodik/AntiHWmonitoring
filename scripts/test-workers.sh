@@ -20,8 +20,14 @@ POLL_ROLE=central BIND_ADDR=127.0.0.1:8082 target/debug/server >"$dbdir/server.l
 srv=$!
 PULL_BIND=127.0.0.1:9878 MONITOR_HOST=pull-demo AGENT_MODE=pull target/debug/agent &
 pull=$!
-sleep 1
-kill -0 "$srv" "$pull"
+for i in $(seq 1 60); do
+  kill -0 "$srv" "$pull"
+  if curl --noproxy '*' --max-time 1 -fsS http://127.0.0.1:8082/healthz >/dev/null 2>&1; then
+    break
+  fi
+  sleep .2
+done
+curl --noproxy '*' -fsS http://127.0.0.1:8082/healthz >/dev/null
 psql -v ON_ERROR_STOP=1 -c "insert into monitored_hosts(site,host,mode,next_poll) values ('lab','pull-demo','pull',now()),('other','pull-demo','pull',now());"
 env -u ADMIN_TOKEN -u AGENT_TOKEN POLL_ROLE=worker WORKER_ID=a target/debug/server &
 w1=$!

@@ -32,7 +32,7 @@ jobs:
           cargo +1.88.0 fmt --check
           cargo +1.88.0 clippy --locked --all-targets -- -D warnings
           cargo +1.88.0 test --locked
-          python3 scripts/release-check.py 10.1.2
+          python3 scripts/release-check.py 10.1.3
 
       - name: Configure Compose
         id: configure
@@ -80,7 +80,8 @@ jobs:
         run: |
           export COMPOSE_FILE=compose.yaml:compose.ha.yaml
           docker compose ps -a
-          docker compose logs --tail=50 gateway
+          docker compose logs --tail=80 server || true
+          docker compose logs --tail=50 gateway || true
 
       - name: Remove temporary CI containers and volumes
         if: always() && steps.configure.outcome == 'success'

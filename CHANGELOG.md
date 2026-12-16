@@ -1,5 +1,11 @@
 # Changelog
 
+## [10.1.3] - 2026-12-16
+
+- **Serialisasi `timestamptz` ke JSON pada `get_retention` (`src/ultimate.rs`)**: membungkus `r.updated_at` dengan `to_jsonb(r.updated_at)` agar `GET /api/ultimate/retention` serta `POST /api/ultimate/retention` tidak mengalami panic konversi tipe `tokio_postgres` saat dibaca ke `serde_json::Value`.
+- **Optimasi PBKDF2-HMAC-SHA256 & kesiapan startup biner debug (`src/auth_local.rs`, `src/bin/server.rs`, `scripts/test-snmp.sh`, `scripts/test-ha.sh`, `scripts/test-workers.sh`)**: mengekstrak prekomputasi state blok `ipad`/`opad` di stack agar `pbkdf2_sha256` berjalan tanpa 60.000 alokasi heap `Vec` per hash, melewati hashing admin awal bila akun sudah ada di `local_users`, dan mengganti jeda `sleep` tetap menjadi polling `/healthz` terikat pada skrip uji terisolasi.
+- **Diagnostik Compose CI (`.github/workflows/ci.yml`)**: menambahkan `docker compose logs --tail=80 server` pada langkah diagnostik kegagalan Compose.
+
 ## v10.1.2 · Pemulihan Penuh CI/CD, Windows WiX `.msi`, Android JNI, LDAPS Auth, dan Konkurensi GHCR
 
 - **Kepatuhan Rust `1.88.0` & jembatan Android JNI (`src/compat.rs`, `android/bridge.rs`)**: merapikan argumen `format!` di `src/compat.rs` agar lulus `cargo +1.88.0 clippy --locked --all-targets -- -D warnings` serta melengkapi field `summary` dan `state_override` pada struct `Metric` di `android/bridge.rs`.

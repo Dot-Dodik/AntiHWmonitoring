@@ -495,21 +495,31 @@ async fn main() {
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| admin.clone());
-        let uuid_hex: String = db
-            .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
+        let admin_exists: bool = db
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM local_users WHERE username = $1)",
+                &[&seed_user],
+            )
             .await
-            .expect("seed salt")
+            .expect("check admin user")
             .get(0);
-        let salt = auth_local::hex_decode(&uuid_hex).expect("salt hex");
-        let pass_hash = auth_local::hash_password(&seed_pass, &salt);
-        db.execute(
-            "INSERT INTO local_users(username, password_hash, role, display_name)
-             VALUES ($1, $2, 'admin', 'Checkmk Administrator')
-             ON CONFLICT (username) DO NOTHING",
-            &[&seed_user, &pass_hash],
-        )
-        .await
-        .expect("seed admin user");
+        if !admin_exists {
+            let uuid_hex: String = db
+                .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
+                .await
+                .expect("seed salt")
+                .get(0);
+            let salt = auth_local::hex_decode(&uuid_hex).expect("salt hex");
+            let pass_hash = auth_local::hash_password(&seed_pass, &salt);
+            db.execute(
+                "INSERT INTO local_users(username, password_hash, role, display_name)
+                 VALUES ($1, $2, 'admin', 'Checkmk Administrator')
+                 ON CONFLICT (username) DO NOTHING",
+                &[&seed_user, &pass_hash],
+            )
+            .await
+            .expect("seed admin user");
+        }
     }
     let pull = management::Pull::load();
     let host_tokens = if role == "worker" {

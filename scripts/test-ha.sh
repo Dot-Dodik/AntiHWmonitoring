@@ -21,9 +21,16 @@ DATABASE_URL="$DATABASE_URL?application_name=api-a" BIND_ADDR=127.0.0.1:18081 ta
 one=$!
 DATABASE_URL="$DATABASE_URL?application_name=api-b" BIND_ADDR=127.0.0.1:18082 target/debug/server >"$dir/b" 2>&1 &
 two=$!
-sleep 2
-kill -0 "$one" "$two"
-for port in 18081 18082; do curl -fsS "http://127.0.0.1:$port/healthz"; done
+for port in 18081 18082; do
+  for i in $(seq 1 60); do
+    kill -0 "$one" "$two"
+    if curl --noproxy '*' --max-time 1 -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then
+      break
+    fi
+    sleep .2
+  done
+  curl --noproxy '*' -fsS "http://127.0.0.1:$port/healthz" >/dev/null
+done
 owner(){
   psql -Atc "select pid from pg_locks where locktype='advisory' and objid=78462002 and granted"
 }
