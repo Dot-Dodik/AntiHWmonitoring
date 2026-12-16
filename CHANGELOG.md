@@ -1,5 +1,9 @@
 # Changelog
 
+## v10.1.1 · Perbaikan Visibilitas Kompilasi & Kepatuhan Clippy Penuh untuk Build Docker
+
+- **Perbaikan visibilitas dan ruang lingkup Rust (`src/protocol.rs`, `src/ultimate.rs`, `src/compat.rs`, `src/auth_local.rs`, `src/scheduler.rs`, `src/parity.rs`, `src/bin/server.rs`)**: membuka visibilitas `Unit::accepts`, mengimpor `rustmon::valid_id` di `src/ultimate.rs`, menyesuaikan pengulangan byte di `src/auth_local.rs`, serta menuntaskan seluruh peringatan `clippy` `-D warnings` sehingga `cargo clippy --locked --all-targets -- -D warnings` dan `cargo test --locked` (42 unit test) lulus bersih untuk image Docker dan GHCR.
+
 ## v10.1.0 · Login Username/Password Gaya Checkmk Raw, Tampilan `All hosts` 8 Kolom, `Services of host` 7 Kolom, dan Parser `<<<local>>>`
 
 - **Autentikasi pengguna lokal PBKDF2 & sesi cookie HttpOnly (`src/auth_local.rs`, `src/migration_22.sql`, `src/identity.rs`, `src/bin/server.rs`, `src/ultimate.rs`)**: skema revisi 22 menambah tabel `local_users`, `user_sessions`, dan kolom `checks.summary`; startup otomatis menyiapkan akun awal `cmkadmin` (kata sandi dari `ADMIN_PASSWORD` atau fallback `ADMIN_TOKEN`); `POST /api/login` menerbitkan cookie `rustmon_session` berbatas 12 jam lintas `/`, `/noc`, dan `/export`; serta endpoint `/api/ultimate/users*` untuk CRUD akun RBAC dengan proteksi admin aktif terakhir dan ganti password mandiri.

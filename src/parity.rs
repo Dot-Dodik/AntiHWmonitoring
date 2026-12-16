@@ -1,6 +1,7 @@
 //! Parity helpers and capability matrix verifying single-binary integration
 //! of NOC Command Center (`/noc`) and Historical Excel Exporter (`/export`).
 
+#[allow(dead_code)]
 pub fn is_csv_formula_safe(cell: &str) -> bool {
     let trimmed = cell.trim_start();
     if trimmed.is_empty() {
@@ -12,6 +13,7 @@ pub fn is_csv_formula_safe(cell: &str) -> bool {
     )
 }
 
+#[allow(dead_code)]
 pub fn sanitize_csv_cell(cell: &str) -> String {
     if is_csv_formula_safe(cell) {
         cell.to_string()
@@ -20,6 +22,7 @@ pub fn sanitize_csv_cell(cell: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn matches_tz_schedule_slot(utc_unix: i64, tz_offset_hours: i32, hhmm: &str) -> bool {
     let Some((hh_s, mm_s)) = hhmm.trim().split_once(':') else {
         return false;
@@ -36,6 +39,7 @@ pub fn matches_tz_schedule_slot(utc_unix: i64, tz_offset_hours: i32, hhmm: &str)
     (day_secs / 3600) == hh && ((day_secs % 3600) / 60) == mm
 }
 
+#[allow(dead_code)]
 pub fn exporter_preset_seconds(preset: &str) -> Option<i64> {
     match preset {
         "5m" => Some(300),

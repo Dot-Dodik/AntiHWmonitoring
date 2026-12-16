@@ -3,6 +3,7 @@
 //! saved views, and bounded summary caching.
 
 use super::*;
+use rustmon::valid_id;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -266,7 +267,7 @@ pub async fn host_services(
     let inv_tree: Value = row.get(9);
     let inv_updated: Option<String> = row
         .get::<_, Option<i64>>(10)
-        .map(|secs| rustmon::format_utc_rfc3339(secs));
+        .map(rustmon::format_utc_rfc3339);
     let inv_stale: bool = row.get(13);
 
     let svc_row = a
@@ -2296,11 +2297,7 @@ pub async fn get_retention(
     let aud_d: i32 = row.get(4);
     let hosts_n = u64::try_from(row.get::<_, i64>(7).max(0)).unwrap_or(0);
     let checks_n = u64::try_from(row.get::<_, i64>(8).max(0)).unwrap_or(0);
-    let avg_svc = if hosts_n == 0 {
-        25
-    } else {
-        (checks_n / hosts_n).max(1)
-    };
+    let avg_svc = checks_n.checked_div(hosts_n).map_or(25, |n| n.max(1));
 
     let cur_proj = crate::retention::estimate_storage_bytes(
         hosts_n,

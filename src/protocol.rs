@@ -41,7 +41,7 @@ impl Unit {
             Self::Seconds => "s",
         }
     }
-    fn accepts(self, v: f64) -> bool {
+    pub fn accepts(self, v: f64) -> bool {
         v.is_finite()
             && match self {
                 Self::Percent => (0.0..=100.).contains(&v),

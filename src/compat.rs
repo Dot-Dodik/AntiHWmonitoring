@@ -275,11 +275,9 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
                     }
                 }
             }
-            "local" => {
-                if local_metrics.len() < 120 {
-                    if let Some(m) = parse_checkmk_local_line(line) {
-                        local_metrics.push(m);
-                    }
+            "local" if local_metrics.len() < 120 => {
+                if let Some(m) = parse_checkmk_local_line(line) {
+                    local_metrics.push(m);
                 }
             }
             _ => {}

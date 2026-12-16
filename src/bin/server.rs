@@ -599,7 +599,7 @@ async fn main() {
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        let daily_keep_def = retention_days.max(365).min(1465) as i32;
+        let daily_keep_def = retention_days.clamp(365, 1465) as i32;
         let m5_keep_def = retention_days.min(14) as i32;
         let raw_keep_def = retention_days.min(90) as i32;
         let hourly_keep_def = retention_days.min(1465) as i32;

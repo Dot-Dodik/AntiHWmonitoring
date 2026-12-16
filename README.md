@@ -1,15 +1,15 @@
-# AntiHWmonitoring · RustMon 10.1.0
+# AntiHWmonitoring · RustMon 10.1.1
 
-![RustMon](https://img.shields.io/badge/RustMon-v10.1.0%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
+![RustMon](https://img.shields.io/badge/RustMon-v10.1.1%20%7C%20Rust%201.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%20HA%20Ready-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-Debian%20%7C%20Ubuntu%20%7C%20RHEL-FCC624?style=for-the-badge&logo=linux&logoColor=black)
 ![Windows](https://img.shields.io/badge/Windows-MSI%20Service%20%26%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![Android](https://img.shields.io/badge/Android%20ARM64-Signed%20APK%20v10.1.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)
+![Android](https://img.shields.io/badge/Android%20ARM64-Signed%20APK%20v10.1.1-3DDC84?style=for-the-badge&logo=android&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-Compose%20%26%20HAProxy-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
 Platform pemantauan infrastruktur ringan berbasis Rust, PostgreSQL 16, dan satu biner `server` yang menyatukan dashboard operasional bergaya Checkmk Raw (`/`), NOC Command Center (`/noc`), serta Historical Excel Exporter (`/export`) beserta agen Linux, Windows, dan Android. Implementasi independen ini berdiri sendiri di atas PostgreSQL 16 tanpa memerlukan container Checkmk terpisah.
 
-Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Spesifikasi produk, aturan sistem lengkap, bahasa, keamanan, dan kebutuhan minimum terdokumentasi di [PRD.md](PRD.md), riwayat perubahan tiap versi di [CHANGELOG.md](CHANGELOG.md), gerbang rilis versi `10.1.0` di [RELEASE.md](RELEASE.md), serta rencana `v3.0` sampai `v10.1` di [ROADMAP.md](ROADMAP.md). Login web memakai username dan password akun lokal (`cmkadmin` otomatis dibuat saat startup dengan `ADMIN_PASSWORD` atau `ADMIN_TOKEN` dari `.env`) serta berbagi sesi cookie `HttpOnly` lintas `/`, `/noc`, dan `/export`.
+Gunakan direktori yang berisi `compose.yaml` sebagai root proyek. Spesifikasi produk, aturan sistem lengkap, bahasa, keamanan, dan kebutuhan minimum terdokumentasi di [PRD.md](PRD.md), riwayat perubahan tiap versi di [CHANGELOG.md](CHANGELOG.md), gerbang rilis versi `10.1.1` di [RELEASE.md](RELEASE.md), serta rencana `v3.0` sampai `v10.1` di [ROADMAP.md](ROADMAP.md). Login web memakai username dan password akun lokal (`cmkadmin` otomatis dibuat saat startup dengan `ADMIN_PASSWORD` atau `ADMIN_TOKEN` dari `.env`) serta berbagi sesi cookie `HttpOnly` lintas `/`, `/noc`, dan `/export`.
 
 ## Bahasa pemrograman dan stack teknologi
 
@@ -312,7 +312,7 @@ SITE=Jakarta MONITOR_HOST=db-01 target/release/agent --print-report
 
 Pada Windows x64, agen membaca metrik CPU, memori, volume tetap, uptime, dan baterai langsung lewat Win32 API tanpa PowerShell atau WMI, serta menyertakan mode Windows Service (`AntiHWmonitoringAgent`), static CRT (tanpa perlu VCRUNTIME140), dan dialog konfigurasi grafis. Untuk aplikasi Android ARM64 (Android 8+), lihat panduan build dan batasan di [android/README.md](android/README.md).
 
-Paket installer siap pakai meliputi Windows `.msi` (Wizard GUI maupun silent CLI `msiexec /i ... /qn SERVER_ADDR=IP:PORT AGENT_TOKEN=TOKEN SITE=default`), Linux `.deb` dan `.rpm` lengkap dengan `postinst`/`prerm` systemd serta `/etc/hwmonitoring/agent.env`, dan Android `.apk` yang sudah ditandatangani. Seluruh paket beserta checksum SHA-256 dapat dibuat melalui `python3 scripts/package-agent.py <linux|windows|android>` atau diunduh dari halaman GitHub Releases (`v10.1.0`).
+Paket installer siap pakai meliputi Windows `.msi` (Wizard GUI maupun silent CLI `msiexec /i ... /qn SERVER_ADDR=IP:PORT AGENT_TOKEN=TOKEN SITE=default`), Linux `.deb` dan `.rpm` lengkap dengan `postinst`/`prerm` systemd serta `/etc/hwmonitoring/agent.env`, dan Android `.apk` yang sudah ditandatangani. Seluruh paket beserta checksum SHA-256 dapat dibuat melalui `python3 scripts/package-agent.py <linux|windows|android>` atau diunduh dari halaman GitHub Releases (`v10.1.1`).
 
 ## Ketersediaan tinggi dan konfigurasi koneksi
 
@@ -334,7 +334,7 @@ cargo test --locked --no-default-features
 cargo test --locked
 cargo build --release --locked --no-default-features --features agent --bin agent
 cargo build --release --locked --bin server
-python3 scripts/release-check.py 10.1.0
+python3 scripts/release-check.py 10.1.1
 ```
 
 Uji integrasi Compose, API, dan DOM (`jsdom`) pada instance uji lokal bersih:

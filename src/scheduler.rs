@@ -167,6 +167,7 @@ pub fn next_retry_secs(failures: u32, base_secs: u64, max_secs: u64, host_id: i6
 }
 
 /// Nagios-free service SOFT/HARD transition helper returning `(state_type, next_attempt, changed)`.
+#[allow(dead_code)]
 pub fn evaluate_service_transition(
     prev_state: &str,
     next_state: &str,
@@ -192,6 +193,7 @@ pub fn evaluate_service_transition(
 }
 
 /// Nagios-free host state evaluator differentiating UP (0), DOWN (1), and parent-induced UNREACHABLE (2).
+#[allow(dead_code)]
 pub fn evaluate_host_state(
     age_secs: i64,
     stale_after_secs: i64,
