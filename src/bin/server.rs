@@ -15,6 +15,8 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{Client, NoTls};
 type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
+#[path = "../capacity.rs"]
+mod capacity;
 #[path = "../compat.rs"]
 mod compat;
 #[path = "../ingestion.rs"]
@@ -779,6 +781,7 @@ async fn main() {
             get(ultimate::get_retention).post(ultimate::save_retention),
         )
         .route("/api/ultimate/addon-parity", get(ultimate::addon_parity))
+        .route("/api/ultimate/capacity", get(ultimate::capacity_report))
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

@@ -552,6 +552,12 @@ pub async fn search(
             "addon-parity",
             Role::Viewer,
         ),
+        (
+            "Monitor: 10k Capacity & Module Cost",
+            "view",
+            "capacity",
+            Role::Viewer,
+        ),
         ("Monitor: NOC Command Center", "link", "/noc", Role::Viewer),
         (
             "Monitor: Excel Exporter (.xlsx)",
@@ -2421,5 +2427,100 @@ pub async fn addon_parity(
             "noc_settings": row.get::<_, Value>(4)
         },
         "matrix": matrix
+    })))
+}
+
+pub async fn capacity_report(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled'),
+                    (SELECT count(*)::bigint FROM checks WHERE decision='active'),
+                    pg_database_size(current_database())",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+
+    let to_json = |label: &str, p: crate::capacity::WorkloadProjection| {
+        serde_json::json!({
+            "scenario": label,
+            "hosts": p.hosts,
+            "services_per_host": p.services_per_host,
+            "interval_secs": p.interval_secs,
+            "total_services": p.total_services,
+            "reports_per_sec": p.reports_per_sec,
+            "reports_per_day": p.reports_per_day,
+            "evals_per_sec": p.evals_per_sec,
+            "evals_per_day": p.evals_per_day
+        })
+    };
+
+    let projections = vec![
+        to_json("replica-68", crate::capacity::project_workload(68, 22, 60)),
+        to_json(
+            "target-10k-25svc",
+            crate::capacity::project_workload(10_000, 25, 60),
+        ),
+        to_json(
+            "dense-10k-50svc",
+            crate::capacity::project_workload(10_000, 50, 60),
+        ),
+    ];
+
+    let (omv_tier, omv_cap, omv_note) = crate::capacity::classify_hardware_tier(4, 7782);
+    let (lab_tier, lab_cap, lab_note) = crate::capacity::classify_hardware_tier(16, 32768);
+    let profiles: Vec<Value> = crate::capacity::module_cost_profiles()
+        .into_iter()
+        .map(|(id, desc, factor, note)| {
+            serde_json::json!({
+                "id": id,
+                "description": desc,
+                "relative_cost": factor,
+                "note": note
+            })
+        })
+        .collect();
+
+    Ok(Json(serde_json::json!({
+        "active_modules": {
+            "engine_profile": a.scheduler_cfg.profile.as_str(),
+            "enable_rollups": std::env::var("ENABLE_ROLLUPS").as_deref() != Ok("0"),
+            "enable_noc_worker": std::env::var("ENABLE_NOC_WORKER").as_deref() != Ok("0"),
+        },
+        "current_fleet": {
+            "hosts": row.get::<_, i64>(0),
+            "services": row.get::<_, i64>(1),
+            "database_bytes": row.get::<_, i64>(2),
+        },
+        "projections": projections,
+        "hardware_tiers": {
+            "omv_reference": {
+                "cpu": "Intel Core i3-7100 (4 threads)",
+                "ram_mib": 7782,
+                "tier": omv_tier,
+                "recommended_max_hosts": omv_cap,
+                "note": omv_note
+            },
+            "dedicated_10k_lab": {
+                "min_vcpu": 12,
+                "min_ram_mib": 16384,
+                "tier": lab_tier,
+                "recommended_max_hosts": lab_cap,
+                "note": lab_note
+            }
+        },
+        "module_cost_profiles": profiles,
+        "endurance_24h_gate": {
+            "verified_in_repo": false,
+            "verifier_script": "scripts/verify-endurance.py",
+            "runner_command": "python3 scripts/endurance.py 24h",
+            "batch_command": "python3 scripts/endurance.py 24h --batch",
+            "note": "Uji ketahanan fisik 24 jam penuh (7.200.000 sampai 14.400.000 laporan) wajib dijalankan di mesin lab terpisah sebelum mengklaim kapasitas 10.000 host."
+        }
     })))
 }

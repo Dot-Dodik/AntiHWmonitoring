@@ -1,5 +1,10 @@
 # Changelog
 
+## v9.0.0 · Model Kapasitas 10.000 Host, Profil Biaya Modul, dan Protokol Uji Ketahanan 24 Jam
+
+- **Modul kapasitas & profil biaya modul (`src/capacity.rs`, `src/ultimate.rs`, `src/bin/server.rs`)**: endpoint `GET /api/ultimate/capacity` menyediakan proyeksi beban kerja (`68` replika, `10.000 x 25` target utama, dan `10.000 x 50` kepadatan tinggi), perbandingan profil biaya `core-ingest`/`core+rollups`/`core+noc`/`full-ultimate`, klasifikasi hardware (`entry-coexistence` maksimal `1.500` host untuk OMV `i3-7100` vs lab terdedikasi minimal `12 vCPU / 16 GiB RAM`), dan status eksplisit gerbang ketahanan fisik 24 jam (`verified_in_repo: false`).
+- **Mode batch endurance & UI (`scripts/endurance.py`, `scripts/smoke.py`, `web/index.html`)**: opsi `--batch` pada `scripts/endurance.py` untuk pengujian 10.000 host berdensitas tinggi, Tahap 10 pada `scripts/smoke.py`, serta menu sidebar `#navCapacity` (**10k capacity**).
+
 ## v8.0.0 · Verifikasi Menyeluruh AddOn Native (NOC Command Center & Excel Exporter)
 
 - **Matriks paritas biner tunggal (`src/parity.rs`, `src/ultimate.rs`, `src/bin/server.rs`)**: endpoint `GET /api/ultimate/addon-parity` dan 16 kapabilitas terverifikasi tanpa container `AddOn-cmk-Rust` atau Apache CGI terpisah, mencakup klasifikasi `INFRA`/`ENDPOINT`, Cardbook, jadwal `WIB`/`WITA`/`WIT`, HA lock `78462003`, proteksi formula CSV, dan 14 preset `.xlsx` + grafik DrawingML.

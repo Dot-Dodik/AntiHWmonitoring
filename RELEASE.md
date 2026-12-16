@@ -1,13 +1,13 @@
-# AntiHWmonitoring 8.0.0
+# AntiHWmonitoring 9.0.0
 
-Versi `8.0.0` menyelesaikan verifikasi menyeluruh modul native **NOC Command Center** (`/noc`) dan **Historical Excel Exporter** (`/export`) dalam satu biner `server` terhadap acuan `AddOn-cmk-Rust` melalui `src/parity.rs`, endpoint `GET /api/ultimate/addon-parity`, perluasan uji `scripts/verify-addon-parity.py` (`WIB`/`WITA`/`WIT`, proteksi CSV formula, 5 cakupan `.xlsx`), dan menu **AddOn parity** di `web/index.html`.
+Versi `9.0.0` melengkapi instrumen validasi kapasitas satu server (`10.000` host) dan perhitungan biaya per modul melalui `src/capacity.rs`, endpoint `GET /api/ultimate/capacity`, opsi `--batch` pada `scripts/endurance.py`, Tahap 10 di `scripts/smoke.py`, serta modal **10k capacity** di `web/index.html` sambil menjaga batas aman host untuk OMV `i3-7100`.
 
-## Gerbang rilis yang teruji pada v8.0.0
+## Gerbang rilis yang teruji pada v9.0.0
 
-- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, dan `cargo test --locked` (termasuk unit test `src/parity.rs`).
-- Validasi konfigurasi Compose, `scripts/smoke.py` Tahap 1 sampai 9, `scripts/verify-addon-parity.py`, `tests/dashboard.cjs`, dan upgrade multi-baseline hingga `v7.0.0`.
-- Pemeriksaan identitas rilis (`scripts/release-check.py 8.0.0`).
+- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, dan `cargo test --locked` (termasuk unit test `src/capacity.rs`).
+- Validasi konfigurasi Compose, `scripts/smoke.py` Tahap 1 sampai 10, `tests/dashboard.cjs`, dan upgrade multi-baseline hingga `v8.0.0`.
+- Pemeriksaan identitas rilis (`scripts/release-check.py 9.0.0`).
 
 ## Gerbang operasional yang tetap terpisah dari CI
 
-- Uji ketahanan fisik 24 jam penuh untuk 10.000 host (`v9.0`) di mesin lab terpisah dan migrasi bertahap produksi (`v10.0`).
+- Eksekusi fisik `python3 scripts/endurance.py 24h` selama 24 jam penuh (7,2 juta sampai 14,4 juta laporan) dan verifikasi via `scripts/verify-endurance.py` di mesin lab terpisah sebelum mengklaim kapasitas produksi 10.000 host atau melanjutkan ke cutover `v10.0`.

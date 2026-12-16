@@ -409,3 +409,10 @@ parity_info = api('ultimate/addon-parity')
 assert parity_info['external_containers_required'] == 0
 assert parity_info['capabilities_verified'] == 16 and len(parity_info['matrix']) == 16
 print('PASS v8.0.0 AddOn native parity matrix API')
+
+# Stage 10. v9.0.0 Capacity projections, OMV guardrails & module cost profiles.
+cap_info = api('ultimate/capacity')
+assert cap_info['hardware_tiers']['omv_reference']['recommended_max_hosts'] <= 1500
+assert any(p['scenario'] == 'target-10k-25svc' and p['reports_per_day'] == 14400000 for p in cap_info['projections'])
+assert cap_info['endurance_24h_gate']['verified_in_repo'] is False
+print('PASS v9.0.0 capacity projections & module cost API')

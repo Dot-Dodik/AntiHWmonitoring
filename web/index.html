@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>AntiHWmonitoring · Checkmk Ultimate Console v8.0</title>
+  /><title>AntiHWmonitoring · Checkmk Ultimate Console v9.0</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -290,7 +290,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v8.0</small>
+        <small style="color:#082018">v9.0</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -305,6 +305,7 @@
       <button type="button" class="sideBtn" id="navScheduler" onclick="showScheduler()"><span>Scheduler</span></button>
       <button type="button" class="sideBtn" id="navSlaRetention" onclick="showSlaRetention()"><span>SLA &amp; Retention</span></button>
       <button type="button" class="sideBtn" id="navAddonParity" onclick="showAddonParity()"><span>AddOn parity</span></button>
+      <button type="button" class="sideBtn" id="navCapacity" onclick="showCapacity()"><span>10k capacity</span></button>
       <button type="button" class="sideBtn" id="navCompliance" onclick="showCompliance()"><span>Storage &amp; Compliance</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/noc'"><span>NOC Command</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/export'"><span>Excel Exporter</span></button>
@@ -328,7 +329,7 @@
 
     <main id="appBody">
       <article id="login">
-        <h3>AntiHWmonitoring v8.0 · Login</h3>
+        <h3>AntiHWmonitoring v9.0 · Login</h3>
         <form class="pad" id="signin">
           <p>Masukkan token Viewer, Operator, atau Admin.</p>
           <div class="row">
@@ -1027,17 +1028,17 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v8.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v9.0.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-8.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-8.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-9.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-9.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-8.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-9.0.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-8.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <p>Unduh <code>hwmonitoring-agent-9.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
           <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
           <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
 cmk:192.168.55.10:6556
@@ -1267,6 +1268,28 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           if (!$("modal").open) $("modal").showModal();
         } catch (e) { $("error").textContent = e.message; }
       }
+      async function showCapacity() {
+        try {
+          const d = await api("ultimate/capacity");
+          const ht = d.hardware_tiers || {};
+          const omv = ht.omv_reference || {};
+          const lab = ht.dedicated_10k_lab || {};
+          const gate = d.endurance_24h_gate || {};
+          $("content").innerHTML = `<h2>Single-Server Capacity Model (10.000 Host) &amp; Module Cost</h2>
+            <p class="muted">Status Uji 24 Jam Penuh: <strong>${gate.verified_in_repo ? "TERVERIFIKASI" : "MENUNGGU LAB TERPISAH"}</strong> · ${esc(gate.note || "")}</p>
+            <h3>Klasifikasi Perangkat Keras</h3>
+            <div class="scroll"><table><thead><tr><th>Lingkungan</th><th>Spesifikasi Acuan</th><th>Tier</th><th>Batas Aman Host</th></tr></thead><tbody>
+              <tr><td>OMV Produksi (Coexistence)</td><td>${esc(omv.cpu || "4 threads")} · ${fmt(omv.ram_mib)} MiB</td><td><code>${esc(omv.tier)}</code></td><td>${fmt(omv.recommended_max_hosts)} host</td></tr>
+              <tr><td>Mesin Lab 10k Terpisah</td><td>${fmt(lab.min_vcpu)}+ vCPU · ${fmt(lab.min_ram_mib)} MiB RAM</td><td><code>${esc(lab.tier)}</code></td><td>${fmt(lab.recommended_max_hosts)} host</td></tr>
+            </tbody></table></div>
+            <h3>Proyeksi Beban Kerja &amp; Biaya Modul</h3>
+            <div class="scroll"><table><thead><tr><th>Skenario</th><th>Host</th><th>Service</th><th>Laporan/hari</th><th>Evaluasi/detik</th></tr></thead>
+            <tbody>${(d.projections || []).map((p) => `<tr><td><code>${esc(p.scenario)}</code></td><td>${fmt(p.hosts)}</td><td>${fmt(p.total_services)}</td><td>${fmt(p.reports_per_day)}</td><td>${p.evals_per_sec}</td></tr>`).join("")}</tbody></table></div>
+            <div class="scroll" style="margin-top:10px"><table><thead><tr><th>Profil Modul</th><th>Deskripsi</th><th>Faktor Biaya</th><th>Catatan</th></tr></thead>
+            <tbody>${(d.module_cost_profiles || []).map((m) => `<tr><td><code>${esc(m.id)}</code></td><td>${esc(m.description)}</td><td>${m.relative_cost}x</td><td>${esc(m.note)}</td></tr>`).join("")}</tbody></table></div>`;
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
       async function showCompliance() {
         try {
           const [st, comp] = await Promise.all([api("ultimate/storage"), api("ultimate/compliance")]);
@@ -1489,6 +1512,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                   else if (t === "scheduler") showScheduler();
                   else if (t === "sla-retention") showSlaRetention();
                   else if (t === "addon-parity") showAddonParity();
+                  else if (t === "capacity") showCapacity();
                   else if (t === "setup-hosts") showHosts(true);
                   else if (t === "pending-changes") showPendingChanges();
                   else if (t === "snmp-rules") showSnmpRules();

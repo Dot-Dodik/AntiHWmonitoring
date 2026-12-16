@@ -3,7 +3,7 @@
   <Product Id="*"
            Name="AntiHWmonitoring Agent"
            Language="1033"
-           Version="8.0.0.0"
+           Version="9.0.0.0"
            Manufacturer="AntiHWmonitoring"
            UpgradeCode="6E4A2D91-48C7-4B53-9A14-8F27E1B63C09">
 
@@ -11,7 +11,7 @@
              Compressed="yes"
              InstallScope="perMachine"
              Platform="x64"
-             Description="Native Rust infrastructure monitoring agent (AntiHWmonitoring v8.0.0)" />
+             Description="Native Rust infrastructure monitoring agent (AntiHWmonitoring v9.0.0)" />
 
     <MajorUpgrade AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of AntiHWmonitoring Agent is already installed." />
