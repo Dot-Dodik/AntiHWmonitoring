@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>AntiHWmonitoring · Checkmk Ultimate Console v7.0</title>
+  /><title>AntiHWmonitoring · Checkmk Ultimate Console v8.0</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -290,7 +290,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v7.0</small>
+        <small style="color:#082018">v8.0</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -304,6 +304,7 @@
       <button type="button" class="sideBtn" id="navDowntimes" onclick="showDowntimes()"><span>Downtimes</span></button>
       <button type="button" class="sideBtn" id="navScheduler" onclick="showScheduler()"><span>Scheduler</span></button>
       <button type="button" class="sideBtn" id="navSlaRetention" onclick="showSlaRetention()"><span>SLA &amp; Retention</span></button>
+      <button type="button" class="sideBtn" id="navAddonParity" onclick="showAddonParity()"><span>AddOn parity</span></button>
       <button type="button" class="sideBtn" id="navCompliance" onclick="showCompliance()"><span>Storage &amp; Compliance</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/noc'"><span>NOC Command</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/export'"><span>Excel Exporter</span></button>
@@ -327,7 +328,7 @@
 
     <main id="appBody">
       <article id="login">
-        <h3>AntiHWmonitoring v7.0 · Login</h3>
+        <h3>AntiHWmonitoring v8.0 · Login</h3>
         <form class="pad" id="signin">
           <p>Masukkan token Viewer, Operator, atau Admin.</p>
           <div class="row">
@@ -1026,17 +1027,17 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v7.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v8.0.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-7.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-7.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-8.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-8.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-7.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-8.0.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-7.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <p>Unduh <code>hwmonitoring-agent-8.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
           <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
           <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
 cmk:192.168.55.10:6556
@@ -1251,6 +1252,18 @@ sh scripts/auto-update.sh --install-cron</pre>`;
               } catch (err) { $("error").textContent = err.message; }
             };
           }
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function showAddonParity() {
+        try {
+          const d = await api("ultimate/addon-parity");
+          const lv = d.live_status || {};
+          $("content").innerHTML = `<h2>AddOn Native Parity Matrix (NOC &amp; Excel Exporter)</h2>
+            <p>Engine: <strong>${esc(d.engine)}</strong> · External AddOn Containers: <strong>${fmt(d.external_containers_required)}</strong> · Capabilities Verified: <strong>${fmt(d.capabilities_verified)}/${fmt(d.capabilities_total)}</strong></p>
+            <p class="muted">Live DB: Cardbook Contacts ${fmt(lv.noc_contacts)} · NOC Logs ${fmt(lv.noc_logs)} · Active Checks ${fmt(lv.active_checks)} · Samples ${fmt(lv.samples)} · <a href="/noc" style="color:var(--green)">Buka /noc</a> · <a href="/export" style="color:var(--green)">Buka /export</a></p>
+            <div class="scroll"><table><thead><tr><th>Domain</th><th>Kemampuan AddOn-cmk-Rust</th><th>Modul Rust Native</th><th>Status</th></tr></thead>
+            <tbody>${(d.matrix || []).map((m) => `<tr><td><code>${esc(m.domain)}</code></td><td>${esc(m.feature)}</td><td><code>${esc(m.native_module)}</code></td><td>${badge("OK")} <small>${esc(m.status)}</small></td></tr>`).join("")}</tbody></table></div>`;
           if (!$("modal").open) $("modal").showModal();
         } catch (e) { $("error").textContent = e.message; }
       }
@@ -1475,6 +1488,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                   else if (t === "downtimes") showDowntimes();
                   else if (t === "scheduler") showScheduler();
                   else if (t === "sla-retention") showSlaRetention();
+                  else if (t === "addon-parity") showAddonParity();
                   else if (t === "setup-hosts") showHosts(true);
                   else if (t === "pending-changes") showPendingChanges();
                   else if (t === "snmp-rules") showSnmpRules();

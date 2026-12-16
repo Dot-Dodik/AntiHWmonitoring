@@ -16,6 +16,7 @@ BASELINES = (
     ("v4.0.0", "973c7a15438a690392a8f5a798c80dc92f2161f76056d7947a6db996dda6be31", 17),
     ("v5.0.0", "69ad1fe27988b3db78cfd33fc236529569a6f13ace677996f39f7959aad038be", 18),
     ("v6.0.0", "7df4fc4f82c125bb2e370c9626eccf5d9c5110c036d4e33aa7d6e45779d48605", 19),
+    ("v7.0.0", "f1c218312c9c93ddf0cd8ca09b8164ccd2d76b1c081d11898c3135a69edc11b6", 20),
 )
 
 
@@ -68,6 +69,8 @@ def seed(sql, commit, revision):
         extra += sp.check_output(["git", "show", commit + ":src/migration_18.sql"], text=True) + "\nINSERT INTO rustmon_migrations VALUES (18) ON CONFLICT DO NOTHING;\n"
     if revision >= 19:
         extra += sp.check_output(["git", "show", commit + ":src/migration_19.sql"], text=True) + "\nINSERT INTO rustmon_migrations VALUES (19) ON CONFLICT DO NOTHING;\n"
+    if revision >= 20:
+        extra += sp.check_output(["git", "show", commit + ":src/migration_20.sql"], text=True) + "\nINSERT INTO rustmon_migrations VALUES (20) ON CONFLICT DO NOTHING;\n"
     sql("BEGIN; CREATE TABLE rustmon_migrations(revision integer PRIMARY KEY);"
         f"INSERT INTO rustmon_migrations VALUES ({revision}) ON CONFLICT DO NOTHING;" + schema + extra + """
         INSERT INTO monitored_hosts(site,host,alias) VALUES ('lab','legacy','Before upgrade');

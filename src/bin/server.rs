@@ -110,6 +110,8 @@ mod exporter;
 mod identity;
 #[path = "../noc.rs"]
 mod noc;
+#[path = "../parity.rs"]
+mod parity;
 #[path = "../ultimate.rs"]
 mod ultimate;
 #[path = "../xlsx.rs"]
@@ -776,6 +778,7 @@ async fn main() {
             "/api/ultimate/retention",
             get(ultimate::get_retention).post(ultimate::save_retention),
         )
+        .route("/api/ultimate/addon-parity", get(ultimate::addon_parity))
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

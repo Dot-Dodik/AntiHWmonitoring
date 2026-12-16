@@ -45,11 +45,11 @@ Berbeda dari cabang pembanding `HWMonitoring`, repo `AntiHWmonitoring` sudah mem
 
 ### Matriks status fitur saat ini (baseline v2.1.0)
 
-| Domain fitur | Status saat rilis v7.0.0 | Keterangan |
+| Domain fitur | Status saat rilis v8.0.0 | Keterangan |
 |---|---|---|
 | Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji CI | Migrasi idempoten dari revisi 9 sampai 19 ke revisi 20. |
 | Auto-update GHCR nol-kompilasi + backup/restore PostgreSQL | Tersedia di v4.0.0 sampai v6.0.0 | `.github/workflows/ghcr.yml`, `compose.ghcr.yaml`, `scripts/auto-update.sh`, dan `scripts/restore-backup.sh`. |
-| NOC Command Center & Excel `.xlsx` Exporter native | Teruji paritas (`verify-addon-parity.py`) | Berjalan di `/noc` dan `/export` dalam satu biner `server`; perbandingan diuji otomatis di CI. |
+| NOC Command Center & Excel `.xlsx` Exporter native (`v8.0.0`) | Teruji paritas menyeluruh (`verify-addon-parity.py`) | Berjalan native di `/noc` dan `/export` (16 kapabilitas terverifikasi di `src/parity.rs`, nol container AddOn terpisah). |
 | Antarmuka Checkmk Ultimate (`All Hosts -> Services of Host -> Detail & Grafik` multi-rentang, HW/SW tree, Saved Views) | Tersedia & teruji DOM | Diimplementasikan pada `web/index.html` dan `src/ultimate.rs`. |
 | Setup workflows (`Pending changes`, `SNMP rules`, `Service Discovery`, dan uji `Checkmk compat`) | Tersedia & teruji smoke (v5.0.0) | Skema revisi 18 (`src/migration_18.sql`), `/api/ultimate/changes*`, `/api/ultimate/snmp-rules*`, `/api/ultimate/hosts/{id}/discover`, `/api/ultimate/checkmk/test`. |
 | Mesin scheduler Rust 5.000 host, retry backoff eksponensial & pemulihan otomatis | Tersedia & teruji unit + smoke (v6.0.0) | `src/scheduler.rs`, `src/migration_19.sql`, `src/claim.sql`, `GET /api/ultimate/scheduler`, dan `--scheduler-5000`. |
@@ -58,7 +58,7 @@ Berbeda dari cabang pembanding `HWMonitoring`, repo `AntiHWmonitoring` sudah mem
 | Batch ingest + adaptor Checkmk Raw, Prometheus, dan OTLP cloud | Tersedia & teruji unit + smoke | `src/compat.rs`, `/api/ingest/batch`, `cmk:IP:PORT`, `/api/ingest/prometheus`, `/api/ingest/otel`. |
 | Installer agen native (`.msi` GUI+Silent, `.deb`/`.rpm` `postinst`, signed `.apk`) | Tersedia di workflow rilis v6.0.0 | `src/bin/win_service.rs`, `hwmonitoring-agent.wxs`, `scripts/package-agent.py`, dan `.github/workflows/release.yml`. |
 | Rollup multi-tier (`5m`/`1h`/`1d`), kebijakan retensi BRIN & SLA jangka panjang (`v7.0.0`) | Tersedia & teruji unit + smoke | `src/retention.rs`, `src/migration_20.sql`, `/api/ultimate/sla`, `/api/ultimate/retention`, dan seri `5m`/`4y`. |
-| Verifikasi penuh AddOn, uji 10.000 host 24 jam & cutover produksi | Menunggu tahapan `v8.0`-`v10.0` | Dilaksanakan bertahap dengan lab terpisah di luar OMV `i3-7100`. |
+| Uji kapasitas 10.000 host 24 jam & cutover produksi | Menunggu tahapan `v9.0`-`v10.0` | Dilaksanakan di mesin lab terpisah di luar OMV `i3-7100` dengan otorisasi pemilik server. |
 
 ## 3. Temuan produksi pada 15 Desember 2026
 
@@ -170,7 +170,8 @@ Profil **Eco** (120 detik), **Balanced** (60 detik), dan **Performance** (60 det
 - [x] Tuntaskan Setup workflows `v5.0.0`: skema revisi 18 (`src/migration_18.sql`), `Pending changes` (aktivasi & pembatalan), `SNMP rules`, `Service Discovery` per host (`monitored`/`undecided`/`vanished`), serta uji kompatibilitas parser agen Checkmk Raw (`POST /api/ultimate/checkmk/test`).
 - [x] Bangun mesin scheduler & state machine Rust mandiri `v6.0.0`: `src/scheduler.rs`, migrasi revisi 19 (`consecutive_failures`, `last_poll_error`), retry backoff eksponensial + pemulihan otomatis, endpoint `/api/ultimate/scheduler`, dan simulator 5.000 host (`--scheduler-5000`).
 - [x] Tuntaskan histori jangka panjang & kebijakan retensi `v7.0.0`: `src/retention.rs`, `src/migration_20.sql`, indeks BRIN rollup `5m`/`1h`/`1d`, `/api/ultimate/sla`, dan `/api/ultimate/retention`.
-- [ ] Jalankan verifikasi penuh AddOn (`v8.0`), uji ketahanan fisik 24 jam penuh (`10.000` host pada `v9.0` via `scripts/endurance.py 24h`) di mesin lab terpisah, serta persiapan cutover bertahap (`v10.0`).
+- [x] Tuntaskan verifikasi paritas penuh AddOn native `v8.0.0`: `src/parity.rs`, `/api/ultimate/addon-parity`, perluasan `scripts/verify-addon-parity.py` (`WIB`/`WITA`/`WIT`, CSV formula guard, 5 cakupan `.xlsx`), dan menu `#navAddonParity`.
+- [ ] Jalankan validasi kapasitas 10.000 host (`v9.0` via `scripts/endurance.py 24h`) di mesin lab terpisah serta persiapan cutover bertahap (`v10.0`).
 
 **Data produksi yang masih perlu divalidasi di lab** meliputi interval polling aktual, ukuran respons agen per host, jumlah metrik per layanan, kebutuhan retensi riil, jumlah operator serentak, serta kompatibilitas plugin lokal. Pengembangan navigasi, tabel, dan state machine dapat langsung dimulai memakai data sintetis.
 

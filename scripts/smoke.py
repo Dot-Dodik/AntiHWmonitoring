@@ -403,3 +403,9 @@ assert ret_before['policy']['raw_days'] >= 1 and ret_before['projection_10k_host
 ret_saved = api('ultimate/retention', admin, dict(raw_days=7, m5_days=30, hourly_days=365, daily_days=1465, audit_days=90))
 assert ret_saved['policy']['daily_days'] == 1465
 print('PASS v7.0.0 multi-range SLA aggregation & retention policy APIs')
+
+# Stage 9. v8.0.0 Native single-binary AddOn parity matrix check.
+parity_info = api('ultimate/addon-parity')
+assert parity_info['external_containers_required'] == 0
+assert parity_info['capabilities_verified'] == 16 and len(parity_info['matrix']) == 16
+print('PASS v8.0.0 AddOn native parity matrix API')

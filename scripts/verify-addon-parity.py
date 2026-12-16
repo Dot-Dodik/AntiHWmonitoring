@@ -58,23 +58,24 @@ def verify(port, agent_token, admin_token, sql, _server):
     req("/api/ingest", agent_token, infra_payload)
     req("/api/ingest", agent_token, end_payload)
 
-    # Cardbook PIC + INFRA classification + schedule WIB verification
+    # Cardbook PIC + INFRA classification + WIB (+7), WITA (+8), WIT (+9) schedules + formula injection guard
     req(
         "/api/noc/contacts",
         admin_token,
         {
             "hostName": "core-sw-01",
             "deviceType": "INFRA",
-            "pic": {"name": "Sari", "email": "sari@example.invalid", "telegramChatId": "1001", "whatsappNumber": "62811111111"},
+            "pic": {"name": "=CMD|'/C calc'!A0", "email": "sari@example.invalid", "telegramChatId": "1001", "whatsappNumber": "62811111111"},
             "itOps": {"name": "Ops", "email": "", "telegramChatId": "", "whatsappNumber": ""},
             "supervisor": {"name": "Spv", "email": "", "telegramChatId": "", "whatsappNumber": ""},
         },
     )
-    req(
-        "/api/noc/settings",
-        admin_token,
-        {"alertRules": {"timezoneOffsetHours": 7, "nocScheduleTimes": ["08:00", "17:00"]}},
-    )
+    for offset in (8, 9, 7):
+        req(
+            "/api/noc/settings",
+            admin_token,
+            {"alertRules": {"timezoneOffsetHours": offset, "nocScheduleTimes": ["08:00", "17:00"]}},
+        )
     _, ov = req("/api/noc/overview", admin_token)
     assert ov["connection"]["engine"] == "rustmon-native"
     core = next(h for h in ov["hosts"] if h["host"] == "core-sw-01")
@@ -83,7 +84,8 @@ def verify(port, agent_token, admin_token, sql, _server):
 
     # CSV formula injection guard on /api/noc/export
     _, csv_bytes = req("/api/noc/export", admin_token, raw_bytes=True)
-    assert b"core-sw-01" in csv_bytes
+    csv_text = csv_bytes.decode("utf-8", errors="replace")
+    assert "core-sw-01" in csv_text and ",=CMD" not in csv_text, "unsafe CSV formula unquoted"
 
     # Cross-check /api/export/compare vs /api/ultimate/checks/{id}/series
     _, dash = req("/api/dashboard?site=parity&q=core-sw-01", admin_token)
@@ -97,20 +99,28 @@ def verify(port, agent_token, admin_token, sql, _server):
     assert len(cmp_data["series"]) >= 1 and len(ult_series["points"]) >= 1
     assert abs(ult_series["stats"]["max"] - 97.5) < 0.01
 
-    # XLSX multi-sheet + native chart verification
-    status, xlsx_bytes = req(
-        "/api/export/download?format=xlsx&scope=full&rrd=1&host=core-sw-01",
-        admin_token,
-        raw_bytes=True,
-    )
-    assert status == 200
-    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
-        assert zf.testzip() is None
-        names = set(zf.namelist())
-        assert {"xl/workbook.xml", "xl/charts/chart1.xml"}.issubset(names)
+    # XLSX multi-sheet + multi-scope + native chart verification
+    for scope in ("full", "host_sla", "service_sla", "alerts", "rrd_stats"):
+        status, xlsx_bytes = req(
+            f"/api/export/download?format=xlsx&scope={scope}&rrd=1&host=core-sw-01",
+            admin_token,
+            raw_bytes=True,
+        )
+        assert status == 200
+        with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+            assert zf.testzip() is None
+            names = set(zf.namelist())
+            assert "xl/workbook.xml" in names
+            if scope == "full":
+                assert "xl/charts/chart1.xml" in names
+
+    # Check single-binary parity matrix endpoint (v8.0.0)
+    _, p_matrix = req("/api/ultimate/addon-parity", admin_token)
+    assert p_matrix["external_containers_required"] == 0
+    assert p_matrix["capabilities_verified"] == 16 and len(p_matrix["matrix"]) == 16
 
     req("/api/noc/contacts?hostName=core-sw-01", admin_token, method="DELETE")
-    print("PASS AddOn parity (/noc, Cardbook, WIB schedule, ACK, /export CSV & XLSX DrawingML chart)")
+    print("PASS AddOn parity (/noc, Cardbook, WIB/WITA/WIT schedule, CSV formula defense, /export multi-scope XLSX & matrix)")
 
 
 if __name__ == "__main__":

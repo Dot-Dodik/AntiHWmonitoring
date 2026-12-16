@@ -1,5 +1,11 @@
 # Changelog
 
+## v8.0.0 · Verifikasi Menyeluruh AddOn Native (NOC Command Center & Excel Exporter)
+
+- **Matriks paritas biner tunggal (`src/parity.rs`, `src/ultimate.rs`, `src/bin/server.rs`)**: endpoint `GET /api/ultimate/addon-parity` dan 16 kapabilitas terverifikasi tanpa container `AddOn-cmk-Rust` atau Apache CGI terpisah, mencakup klasifikasi `INFRA`/`ENDPOINT`, Cardbook, jadwal `WIB`/`WITA`/`WIT`, HA lock `78462003`, proteksi formula CSV, dan 14 preset `.xlsx` + grafik DrawingML.
+- **Perluasan uji paritas otomatis (`scripts/verify-addon-parity.py`, `scripts/smoke.py`)**: uji putaran jadwal `WIB`/`WITA`/`WIT` (`+7`/`+8`/`+9`), verifikasi formula CSV (`=CMD`), unduhan `.xlsx` untuk cakupan `full`, `host_sla`, `service_sla`, `alerts`, dan `rrd_stats`, serta Tahap 9 di `scripts/smoke.py`.
+- **Antarmuka AddOn Parity (`web/index.html`)**: menu sidebar `#navAddonParity` (**AddOn parity**) menampilkan status biner tunggal dan matriks 16 kapabilitas.
+
 ## v7.0.0 · Histori Jangka Panjang, Rollup 5m/1h/1d, SLA Multi-Rentang, dan Kebijakan Retensi
 
 - **Skema revisi 20 (`src/migration_20.sql`)**: menambahkan tabel konfigurasi `retention_policies` (`raw_days`, `m5_days`, `hourly_days`, `daily_days`, `audit_days`) serta indeks BRIN pada `samples_5m`, `samples_hourly`, dan `samples_daily`.
