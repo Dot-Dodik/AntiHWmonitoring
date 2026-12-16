@@ -1,5 +1,11 @@
 # Changelog
 
+## v10.1.2 · Pemulihan Penuh CI/CD, Windows WiX `.msi`, Android JNI, LDAPS Auth, dan Konkurensi GHCR
+
+- **Kepatuhan Rust `1.88.0` & jembatan Android JNI (`src/compat.rs`, `android/bridge.rs`)**: merapikan argumen `format!` di `src/compat.rs` agar lulus `cargo +1.88.0 clippy --locked --all-targets -- -D warnings` serta melengkapi field `summary` dan `state_override` pada struct `Metric` di `android/bridge.rs`.
+- **Autentikasi kosong & balapan boot UI (`src/identity.rs`, `web/index.html`)**: mengembalikan HTTP `401` pada payload login dengan password kosong agar konsisten dengan `scripts/test-directory.py`, serta menambahkan penjaga `ticket !== seq` di `catch` `refresh()` `web/index.html` supaya uji `tests/dashboard.cjs` bebas balapan request awal.
+- **Perbaikan installer Windows WiX `.msi` & GHCR concurrency (`installers/wix/hwmonitoring-agent.wxs`, `.github/workflows/ghcr.yml`)**: menghapus atribut kosong `Value=""` penyebab `CNDL0006` pada properti `SERVER_ADDR`, `AGENT_TOKEN`, dan `MONITOR_HOST`, serta menserialisasi push image GHCR dengan grup concurrency agar push `main` dan tag rilis tidak bertabrakan.
+
 ## v10.1.1 · Perbaikan Visibilitas Kompilasi & Kepatuhan Clippy Penuh untuk Build Docker
 
 - **Perbaikan visibilitas dan ruang lingkup Rust (`src/protocol.rs`, `src/ultimate.rs`, `src/compat.rs`, `src/auth_local.rs`, `src/scheduler.rs`, `src/parity.rs`, `src/bin/server.rs`)**: membuka visibilitas `Unit::accepts`, mengimpor `rustmon::valid_id` di `src/ultimate.rs`, menyesuaikan pengulangan byte di `src/auth_local.rs`, serta menuntaskan seluruh peringatan `clippy` `-D warnings` sehingga `cargo clippy --locked --all-targets -- -D warnings` dan `cargo test --locked` (42 unit test) lulus bersih untuk image Docker dan GHCR.

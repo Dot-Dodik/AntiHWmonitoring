@@ -3,7 +3,7 @@
   <Product Id="*"
            Name="AntiHWmonitoring Agent"
            Language="1033"
-           Version="10.0.0.0"
+           Version="10.1.2.0"
            Manufacturer="AntiHWmonitoring"
            UpgradeCode="6E4A2D91-48C7-4B53-9A14-8F27E1B63C09">
 
@@ -11,16 +11,16 @@
              Compressed="yes"
              InstallScope="perMachine"
              Platform="x64"
-             Description="Native Rust infrastructure monitoring agent (AntiHWmonitoring v10.0.0)" />
+             Description="Native Rust infrastructure monitoring agent (AntiHWmonitoring v10.1.2)" />
 
     <MajorUpgrade AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of AntiHWmonitoring Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Property Id="SERVER_ADDR" Value="" Secure="yes" />
-    <Property Id="AGENT_TOKEN" Value="" Hidden="yes" Secure="yes" />
+    <Property Id="SERVER_ADDR" Secure="yes" />
+    <Property Id="AGENT_TOKEN" Hidden="yes" Secure="yes" />
     <Property Id="SITE" Value="default" Secure="yes" />
-    <Property Id="MONITOR_HOST" Value="" Secure="yes" />
+    <Property Id="MONITOR_HOST" Secure="yes" />
     <Property Id="INTERVAL" Value="15" Secure="yes" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Buka konfigurasi Server &amp; Agent Token sekarang" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
@@ -72,7 +72,7 @@
                   Arguments="setup-gui"
                   WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />
-        <RegistryValue Root="HKLM"
+        <RegistryValue Root="HKCU"
                        Key="Software\AntiHWmonitoring\Agent"
                        Name="installed"
                        Type="integer"

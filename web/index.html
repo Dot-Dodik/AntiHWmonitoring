@@ -897,6 +897,7 @@
           ).join("");
           if (!$("breadcrumb").textContent) renderBreadcrumb([{ label: "Monitor" }, { label: "Main dashboard" }]);
         } catch (e) {
+          if (ticket !== seq) return;
           if (!silentBoot || e.status !== 401) {
             $("error").textContent = e.message + " · Data sebelumnya mungkin kedaluwarsa.";
           }

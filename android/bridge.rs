@@ -30,12 +30,16 @@ fn snapshot(
                     warn: 25.,
                     crit: 10.,
                 }),
+                summary: None,
+                state_override: None,
             },
             Metric {
                 id: "Uptime".into(),
                 unit: Unit::Seconds,
                 value: Some(seconds),
                 limits: None,
+                summary: None,
+                state_override: None,
             },
             Metric {
                 id: "Battery.temperature".into(),
@@ -45,6 +49,8 @@ fn snapshot(
                     warn: 42.,
                     crit: 48.,
                 }),
+                summary: None,
+                state_override: None,
             },
         ],
         inventory: Some(serde_json::json!({

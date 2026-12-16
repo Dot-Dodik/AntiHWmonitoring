@@ -302,19 +302,19 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
     let mut seen_ids = HashSet::new();
     if let Some(v) = cpu_pct {
         let mut m = Metric::usage("CPU", (v * 100.0).round() / 100.0);
-        m.summary = Some(format!("Total utilization: {:.1}%", v));
+        m.summary = Some(format!("Total utilization: {v:.1}%"));
         seen_ids.insert(m.id.clone());
         metrics.push(m);
     }
     if let Some(v) = mem_pct {
         let mut m = Metric::usage("Memory", (v * 100.0).round() / 100.0);
-        m.summary = Some(format!("RAM used: {:.1}%", v));
+        m.summary = Some(format!("RAM used: {v:.1}%"));
         seen_ids.insert(m.id.clone());
         metrics.push(m);
     }
     if let Some(v) = disk_pct {
         let mut m = Metric::usage("Filesystem /", v);
-        m.summary = Some(format!("Used: {:.1}% of /", v));
+        m.summary = Some(format!("Used: {v:.1}% of /"));
         seen_ids.insert(m.id.clone());
         metrics.push(m);
     }
@@ -324,7 +324,7 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
             unit: Unit::Seconds,
             value: Some(v),
             limits: None,
-            summary: Some(format!("Up for {:.0} seconds", v)),
+            summary: Some(format!("Up for {v:.0} seconds")),
             state_override: None,
         };
         seen_ids.insert(m.id.clone());

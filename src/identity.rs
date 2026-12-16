@@ -246,8 +246,11 @@ pub async fn login(
     Json(c): Json<Credentials>,
 ) -> Result<impl axum::response::IntoResponse> {
     let name = c.username.trim().to_ascii_lowercase();
-    if name.is_empty() || name.len() > 64 || c.password.is_empty() || c.password.len() > 128 {
+    if name.len() > 64 || c.password.len() > 128 {
         return Err(Code::BAD_REQUEST);
+    }
+    if name.is_empty() || c.password.is_empty() {
+        return Err(Code::UNAUTHORIZED);
     }
     let local_row = a
         .db()
