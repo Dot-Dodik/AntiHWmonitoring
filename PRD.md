@@ -1,6 +1,6 @@
-# Product Requirements Document (PRD): AntiHWmonitoring (RustMon v10.1.3)
+# Product Requirements Document (PRD): AntiHWmonitoring (RustMon v10.2.0)
 
-Status dokumen: rilis kode v10.1.3 (16 Desember 2026) | Repositori: `Dot-Dodik/AntiHWmonitoring` | Lisensi: mengikuti ketentuan repositori.
+Status dokumen: rilis kode v10.2.0 (17 Desember 2026) | Repositori: `Dot-Dodik/AntiHWmonitoring` | Lisensi: mengikuti ketentuan repositori.
 
 ## 1. Tujuan produk dan batas operasi
 

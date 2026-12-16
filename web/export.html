@@ -114,6 +114,7 @@
     <div class="tabs">
       <button class="tab-btn active" id="tabExportBtn" onclick="switchTab('export')">Export Excel &amp; SLA (.xlsx / .csv)</button>
       <button class="tab-btn" id="tabCompareBtn" onclick="switchTab('compare')">Grafik Time-Series &amp; Perbandingan Gangguan</button>
+      <button class="tab-btn" id="tabSchedulesBtn" onclick="switchTab('schedules')">Jadwal Laporan Harian (.xlsx)</button>
     </div>
 
     <div class="panel-box">
@@ -232,6 +233,60 @@
         <h3 style="font-size:14px;margin-top:18px">Daftar Waktu Terjadinya Gangguan (&gt; 0%)</h3>
         <div id="lossEventsWrap"></div>
       </div>
+
+      <div id="tabSchedules" style="display:none">
+        <div class="panel-box">
+          <div class="lbl"><span>Buat / Perbarui Jadwal Otomatis Workbook .xlsx</span></div>
+          <form id="schedForm" class="grid-2" onsubmit="return saveSchedule(event)">
+            <div>
+              <div class="lbl"><span>Nama Jadwal</span></div>
+              <input id="schedName" type="text" required maxlength="80" placeholder="mis. laporan-harian-noc" />
+            </div>
+            <div>
+              <div class="lbl"><span>Cakupan Laporan</span></div>
+              <select id="schedScope">
+                <option value="full">Workbook Lengkap (full)</option>
+                <option value="host_sla">SLA Host</option>
+                <option value="service_sla">SLA Service</option>
+                <option value="alerts">Log Alert</option>
+                <option value="rrd_stats">Statistik Metrik</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl"><span>Filter Host (opsional)</span></div>
+              <input id="schedHost" type="text" maxlength="100" placeholder="Kosong = semua host" />
+            </div>
+            <div>
+              <div class="lbl"><span>Jendela Data &amp; Zona Waktu</span></div>
+              <div style="display:flex;gap:8px">
+                <select id="schedWindow">
+                  <option value="1">1 Hari</option>
+                  <option value="7">7 Hari</option>
+                  <option value="30">30 Hari</option>
+                  <option value="365">365 Hari</option>
+                </select>
+                <select id="schedTz">
+                  <option value="7">WIB (+7)</option>
+                  <option value="8">WITA (+8)</option>
+                  <option value="9">WIT (+9)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <div class="lbl"><span>Jam Jalan (HH:MM)</span></div>
+              <input id="schedTime" type="text" value="07:00" pattern="[0-2]?[0-9]:[0-5][0-9]" />
+            </div>
+            <div style="display:flex;align-items:end;gap:12px">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer">
+                <input id="schedWeekdays" type="checkbox" /> Hari kerja saja (Senin-Jumat)
+              </label>
+              <button class="btn-dl primary" type="submit" style="margin-left:auto">Simpan Jadwal</button>
+            </div>
+          </form>
+        </div>
+        <div id="schedStatus" class="status-msg"></div>
+        <div id="schedTableWrap"></div>
+      </div>
     </div>
   </div>
 
@@ -301,13 +356,15 @@
     function switchTab(t) {
       document.getElementById('tabExport').style.display = t === 'export' ? 'block' : 'none';
       document.getElementById('tabCompare').style.display = t === 'compare' ? 'block' : 'none';
+      document.getElementById('tabSchedules').style.display = t === 'schedules' ? 'block' : 'none';
       document.getElementById('tabExportBtn').classList.toggle('active', t === 'export');
       document.getElementById('tabCompareBtn').classList.toggle('active', t === 'compare');
+      document.getElementById('tabSchedulesBtn').classList.toggle('active', t === 'schedules');
       if (t === 'compare') renderPingCheckboxes();
+      if (t === 'schedules') loadSchedules();
     }
 
     async function loadCatalog() {
-      if (!getToken()) { showLogin(); return; }
       try {
         const r = await apiFetch('/api/export/catalog');
         if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -521,6 +578,89 @@
         });
         ctx.stroke();
       });
+    }
+
+    async function loadSchedules() {
+      const wrap = document.getElementById('schedTableWrap');
+      try {
+        const r = await apiFetch('/api/export/schedules');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const rows = await r.json();
+        if (!rows.length) {
+          wrap.innerHTML = '<p style="font-size:12.5px;color:var(--muted)">Belum ada jadwal laporan otomatis.</p>';
+          return;
+        }
+        wrap.innerHTML = '<table class="loss-tbl"><thead><tr><th>Nama</th><th>Cakupan</th><th>Jadwal</th><th>Terakhir Dibuat</th><th>Aksi</th></tr></thead><tbody>' +
+          rows.map(s => {
+            const hm = String(s.daily_hour).padStart(2, '0') + ':' + String(s.daily_minute).padStart(2, '0');
+            const last = s.last_generated_at ? `${new Date(s.last_generated_at).toLocaleString()} (${s.last_size_bytes} B)` : 'Belum pernah';
+            return `<tr><td><strong>${escHtml(s.name)}</strong><br><small style="color:var(--muted)">${escHtml(s.host_filter || 'Semua host')}</small></td>` +
+              `<td>${escHtml(s.scope)} (${s.window_days}d)</td>` +
+              `<td>UTC+${s.tz_offset_hours} ${hm}${s.weekdays_only ? ' (Hari kerja)' : ''}</td>` +
+              `<td>${escHtml(last)}</td>` +
+              `<td style="display:flex;gap:6px;flex-wrap:wrap"><button class="preset-btn" onclick="runSchedule(${s.id})">Buat Sekarang</button>` +
+              `${s.has_workbook ? `<button class="preset-btn active" onclick="fetchAndSaveBlob('/api/export/schedules/${s.id}/download', 'scheduled.xlsx')">Unduh .xlsx</button>` : ''}` +
+              `<button class="preset-btn" onclick="delSchedule(${s.id})">Hapus</button></td></tr>`;
+          }).join('') + '</tbody></table>';
+      } catch (e) {
+        if (e.message !== 'Unauthorized') {
+          document.getElementById('schedStatus').textContent = 'Gagal memuat jadwal: ' + e.message;
+        }
+      }
+    }
+
+    async function saveSchedule(e) {
+      e.preventDefault();
+      const [hh, mm] = document.getElementById('schedTime').value.split(':').map(n => Number(n || 0));
+      const st = document.getElementById('schedStatus');
+      try {
+        const res = await apiFetch('/api/export/schedules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: document.getElementById('schedName').value.trim(),
+            scope: document.getElementById('schedScope').value,
+            host_filter: document.getElementById('schedHost').value.trim(),
+            window_days: Number(document.getElementById('schedWindow').value),
+            tz_offset_hours: Number(document.getElementById('schedTz').value),
+            daily_hour: hh,
+            daily_minute: mm,
+            weekdays_only: document.getElementById('schedWeekdays').checked,
+            enabled: true
+          })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        st.style.color = 'var(--ok)';
+        st.textContent = 'Jadwal laporan berhasil disimpan.';
+        await loadSchedules();
+      } catch (err) {
+        st.style.color = 'var(--crit)';
+        st.textContent = 'Gagal menyimpan jadwal: ' + err.message;
+      }
+      return false;
+    }
+
+    async function runSchedule(id) {
+      const st = document.getElementById('schedStatus');
+      st.style.color = 'var(--sub)';
+      st.textContent = 'Membuat workbook jadwal .xlsx...';
+      try {
+        const res = await apiFetch('/api/export/schedules/' + id + '/run', { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        st.style.color = 'var(--ok)';
+        st.textContent = 'Workbook berhasil dibuat dan disimpan di PostgreSQL.';
+        await loadSchedules();
+      } catch (err) {
+        st.style.color = 'var(--crit)';
+        st.textContent = 'Gagal membuat workbook: ' + err.message;
+      }
+    }
+
+    async function delSchedule(id) {
+      try {
+        await apiFetch('/api/export/schedules/' + id, { method: 'DELETE' });
+        await loadSchedules();
+      } catch {}
     }
 
     document.getElementById('ldapBox').hidden = !(location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname));

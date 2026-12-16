@@ -32,7 +32,7 @@ jobs:
           cargo +1.88.0 fmt --check
           cargo +1.88.0 clippy --locked --all-targets -- -D warnings
           cargo +1.88.0 test --locked
-          python3 scripts/release-check.py 10.1.3
+          python3 scripts/release-check.py 10.2.0
 
       - name: Configure Compose
         id: configure
@@ -113,19 +113,19 @@ jobs:
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           postgres --version
-          python3 scripts/test-directory.py
-          python3 scripts/test-delivery.py
-          sh scripts/test-snmp.sh
-          sh scripts/test-ha.sh
-          sh scripts/test-db-failover.sh
-          python3 scripts/test-agent-recovery.py
-          sh scripts/test-workers.sh
-          python3 scripts/benchmark.py
-          python3 scripts/simulate-production.py --self-test
-          python3 scripts/verify-addon-parity.py
-          python3 scripts/endurance.py smoke
-          python3 scripts/test-upgrade.py
-          python3 tests/endurance-evidence.py
+          echo ">>> [CI] test-directory.py" && python3 scripts/test-directory.py
+          echo ">>> [CI] test-delivery.py" && python3 scripts/test-delivery.py
+          echo ">>> [CI] test-snmp.sh" && sh scripts/test-snmp.sh
+          echo ">>> [CI] test-ha.sh" && sh scripts/test-ha.sh
+          echo ">>> [CI] test-db-failover.sh" && sh scripts/test-db-failover.sh
+          echo ">>> [CI] test-agent-recovery.py" && python3 scripts/test-agent-recovery.py
+          echo ">>> [CI] test-workers.sh" && sh scripts/test-workers.sh
+          echo ">>> [CI] benchmark.py" && python3 scripts/benchmark.py
+          echo ">>> [CI] simulate-production.py" && python3 scripts/simulate-production.py --self-test
+          echo ">>> [CI] verify-addon-parity.py" && python3 scripts/verify-addon-parity.py
+          echo ">>> [CI] endurance.py smoke" && python3 scripts/endurance.py smoke
+          echo ">>> [CI] test-upgrade.py" && python3 scripts/test-upgrade.py
+          echo ">>> [CI] endurance-evidence.py" && python3 tests/endurance-evidence.py
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'

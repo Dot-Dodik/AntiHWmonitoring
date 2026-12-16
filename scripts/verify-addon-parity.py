@@ -82,8 +82,8 @@ def verify(port, agent_token, admin_token, sql, _server):
     ws = next(h for h in ov["hosts"] if h["host"] == "ws-01")
     assert core["deviceCategory"] == "INFRA" and ws["deviceCategory"] == "ENDPOINT"
 
-    # CSV formula injection guard on /api/noc/export
-    _, csv_bytes = req("/api/noc/export", admin_token, raw_bytes=True)
+    # CSV formula injection guard on /api/noc/export?format=csv
+    _, csv_bytes = req("/api/noc/export?format=csv", admin_token, raw_bytes=True)
     csv_text = csv_bytes.decode("utf-8", errors="replace")
     assert "core-sw-01" in csv_text and ",=CMD" not in csv_text, "unsafe CSV formula unquoted"
 

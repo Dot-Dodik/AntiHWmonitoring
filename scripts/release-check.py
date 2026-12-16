@@ -29,7 +29,8 @@ def main():
             require(versions == [expected], f'{path}: {name} version mismatch')
     require(f"versionName '{expected}'" in gradle, 'Android versionName mismatch')
     for name in ('compose.yaml', 'compose.ha.yaml'):
-        require(f'rustmon:{expected}' in (ROOT / name).read_text(), f'{name} image mismatch')
+        tags = re.findall(r'rustmon:([0-9A-Za-z._-]+)', (ROOT / name).read_text())
+        require(tags and all(tag == expected for tag in tags), f'{name} image mismatch: {tags}')
     require(expected in (ROOT / 'README.md').read_text(), 'README version mismatch')
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).split(b'\0')
     bad = [p.decode() for p in tracked if p and p.decode().lower().endswith(FORBIDDEN)]

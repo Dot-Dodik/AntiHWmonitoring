@@ -1,5 +1,13 @@
 # Changelog
 
+## [10.2.0] - 2026-12-17
+
+- **Adopsi Checkmk `<<<local:cached(ts,ttl)>>>` & `Hostname:` guard (`src/compat.rs`)**: menambahkan validasi usia cache `cached(stamp, ttl)` agar metrik kedaluwarsa otomatis berstatus `UNKNOWN` serta menolak output yang tidak cocok dengan `Hostname:` target.
+- **Discovery `Accept all` atomik & observasi host eksplisit (`src/migration_23.sql`, `src/management.rs`, `src/detail.sql`, `web/index.html`)**: menambahkan `POST /api/hosts/{id}/services/accept-all` dengan penguncian revisi `FOR UPDATE`, tabel serta endpoint `/api/hosts/{id}/observations` lengkap dengan pemicu transisi status host, serta pemisahan `unknown_state_seconds` dan `gap_seconds` pada ringkasan SLA 24 jam.
+- **Simulasi dampak ambang, jurnal `rule_history`, dan pemulihan atomik (`src/rules.rs`, `web/index.html`)**: menyimpan histori perubahan rule ke PostgreSQL (`rule_history`), menyediakan pratinjau simulasi `POST /api/checks/{id}/rule/simulate`, endpoint `GET /api/checks/{id}/rule/history`, dan `POST /api/checks/{id}/rule/restore` yang mengembalikan seluruh kelompok secara atomik bila revisi cocok.
+- **Ekspor `.xlsx` berbatas `Semaphore`, snapshot `REPEATABLE READ READ ONLY`, redaksi Viewer, dan jadwal harian (`src/exporter.rs`, `web/export.html`)**: mengisolasi kueri ekspor dalam transaksi `REPEATABLE READ READ ONLY`, membatasi 2 ekspor berat serentak, menambahkan deteksi overflow `LIMIT N+1`, menyamarkan catatan operator pada unduhan Viewer, dan menghadirkan penjadwal laporan harian `/api/export/schedules` beserta UI di tab ketiga `/export`.
+- **Tata letak widget per akun/site & perbaikan penuh CI (`web/index.html`, `compose.yaml`, `scripts/release-check.py`, `scripts/verify-addon-parity.py`, `.github/workflows/*.yml`)**: menambahkan editor urutan dan lebar kartu ringkasan dashboard, menyelaraskan tag image `pull-demo` di `compose.yaml` dan memperketat `scripts/release-check.py`, menambahkan `?format=csv` di `scripts/verify-addon-parity.py`, mengaktifkan cache Gradle di workflow Android, serta memperluas `scripts/smoke.py` Tahap 13 dan `scripts/test-upgrade.py` baseline `v10.1.0`.
+
 ## [10.1.3] - 2026-12-16
 
 - **Serialisasi `timestamptz` ke JSON pada `get_retention` (`src/ultimate.rs`)**: membungkus `r.updated_at` dengan `to_jsonb(r.updated_at)` agar `GET /api/ultimate/retention` serta `POST /api/ultimate/retention` tidak mengalami panic konversi tipe `tokio_postgres` saat dibaca ke `serde_json::Value`.

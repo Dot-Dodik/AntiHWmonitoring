@@ -500,3 +500,55 @@ assert 'Branch Client' in svcs_map['Agent_Status']['summary']
 assert svcs_map['RAM_Usage']['state'] == 'WARN'
 assert svcs_map['Health_Battery']['state'] == 'CRIT'
 print('PASS v10.1.0 local auth, cookie session, user CRUD & Checkmk <<<local>>> summary pipeline')
+
+# Stage 13. v10.2.0 cached TTL/Hostname check, Accept All discovery, rule simulate/history/restore, scheduled .xlsx & host observations.
+cached_payload = (
+    "<<<check_mk>>>\nHostname: srv-cached-01\nVersion: 2.5.0p14\n"
+    "<<<local:cached(1000,60):sep(0)>>>\n"
+    "0 \"Cached_Svc\" val=1;5;10 Expired cache sample\n"
+)
+cached_res = api('ultimate/checkmk/test', admin, dict(site='compat', host='srv-cached-01', payload=cached_payload))
+assert cached_res['discovered_services'][0]['state'] == 'UNKNOWN'
+api('ultimate/checkmk/test', admin, dict(site='compat', host='srv-wrong-host', payload=cached_payload), expect=400)
+
+acc_host = 'accept-' + uuid.uuid4().hex[:8]
+api('ingest', agent, dict(site='compat', host=acc_host, cpu=25, memory=30, disk=20, services={'svc_a': 10, 'svc_b': 20}), 204)
+acc_cfg = api('hosts?site=compat&q=' + acc_host)[0]
+api('hosts/' + str(acc_cfg['id']) + '/services/accept-all', admin, dict(revision=0), expect=409)
+acc_res = api('hosts/' + str(acc_cfg['id']) + '/services/accept-all', admin, dict(revision=acc_cfg['revision']))
+assert acc_res['accepted'] == 2, acc_res
+
+sim_host = 'rule-' + uuid.uuid4().hex[:8]
+api('ingest', agent, dict(site='compat', host=sim_host, cpu=75, memory=30, disk=20), 204)
+sim_chk = next(x for x in api('dashboard?site=compat&q=' + sim_host)['rows'] if x['service'] == 'CPU')
+sim_res = api('checks/' + str(sim_chk['id']) + '/rule/simulate', admin, dict(unit='%', warn=70, crit=90, include_peers=False))
+assert sim_res['changed_count'] == 1 and sim_res['items'][0]['predicted_state'] == 'WARN'
+assert api('checks/' + str(sim_chk['id']))['check']['rule_revision'] == 0
+
+api('checks/' + str(sim_chk['id']) + '/rule', admin, dict(unit='%', warn=70, crit=90, revision=0), 204)
+hist1 = api('checks/' + str(sim_chk['id']) + '/rule/history')
+assert hist1['effective_source'] == 'custom' and len(hist1['activations']) >= 1
+act_id = hist1['activations'][0]['activation']
+rest_res = api('checks/' + str(sim_chk['id']) + '/rule/restore', admin, dict(activation=act_id))
+assert rest_res['restored'] == 1
+hist2 = api('checks/' + str(sim_chk['id']) + '/rule/history')
+assert hist2['effective_source'] == 'agent'
+
+sched_name = 'smoke-sched-' + uuid.uuid4().hex[:6]
+sched_row = api('export/schedules', admin, dict(name=sched_name, scope='full', host_filter=sim_host, window_days=1, tz_offset_hours=7, daily_hour=7, daily_minute=0, weekdays_only=False))
+run_res = api('export/schedules/' + str(sched_row['id']) + '/run', admin, {})
+assert run_res['has_workbook'] is True and run_res['last_size_bytes'] > 500
+with u.urlopen(u.Request(url + '/api/export/schedules/' + str(sched_row['id']) + '/download', headers={'Authorization': 'Bearer ' + admin}), timeout=15) as sresp:
+    assert sresp.status == 200
+    sbytes = sresp.read()
+with zipfile.ZipFile(io.BytesIO(sbytes)) as szf:
+    assert szf.testzip() is None and 'xl/workbook.xml' in szf.namelist()
+api('export/schedules/' + str(sched_row['id']), admin, expect=204, method='DELETE')
+
+obs_cfg = api('hosts?site=compat&q=' + sim_host)[0]
+api('hosts/' + str(obs_cfg['id']) + '/observations', admin, dict(revision=obs_cfg['revision'], state='UP'), 204)
+obs_out = api('hosts/' + str(obs_cfg['id']) + '/observations')
+assert len(obs_out['observations']) >= 1 and 'gap_seconds' in obs_out['sla_24h']
+chk_sla = api('checks/' + str(sim_chk['id']))['sla']
+assert 'unknown_state_seconds' in chk_sla and 'gap_seconds' in chk_sla
+print('PASS v10.2.0 Checkmk cached TTL, Accept All, rule simulate/restore, scheduled XLSX & host observations')

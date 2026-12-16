@@ -185,6 +185,7 @@
     }
     h3 small { font-size: 12px; font-weight: 400; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .ring-full { grid-column: 1 / -1; }
     .ring { width: 116px; aspect-ratio: 1; border-radius: 100%; padding: 11px; flex: none; }
     .ring div { background: var(--panel); border-radius: 100%; height: 100%; display: grid; place-content: center; text-align: center; gap: 3px; }
     .ring strong { font-size: 20px; }
@@ -348,7 +349,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v10.1</small>
+        <small style="color:#082018">v10.2</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -394,7 +395,7 @@
       <article id="login" class="cmkLoginCard">
         <div class="cmkLoginBrand">
           <strong>Checkmk Raw · AntiHWmonitoring</strong>
-          <small>v10.1</small>
+          <small>v10.2</small>
         </div>
         <form class="pad" id="cmkLoginForm">
           <p class="muted" style="margin-top:0">Masuk menggunakan Username dan Password akun Checkmk / RustMon.</p>
@@ -431,7 +432,7 @@
           </form>
         </details>
         <div class="pad" style="padding-top:6px;border-top:1px solid #28333b;font-size:11px;color:#8fa3ad">
-          Version: 2.5.0p14 · RustMon Engine v10.1
+          Version: 2.5.0p14 · RustMon Engine v10.2
         </div>
       </article>
 
@@ -612,7 +613,15 @@
                 </select>
                 <input id="q" placeholder="Search host or service…" aria-label="Search" />
                 <button id="reportsButton" onclick="reports()">Laporan</button>
+                <button type="button" id="widgetLayoutBtn" class="chip" onclick="toggleWidgetEditor()">Atur widget</button>
                 <button class="end" onclick="refresh()">Refresh</button>
+              </div>
+              <div id="widgetEditorBar" class="row" hidden style="margin-top:0;background:#182026;padding:8px 10px;border-radius:5px;border:1px solid #2d393f">
+                <small class="muted">Tata letak ringkasan:</small>
+                <button type="button" class="chip" onclick="toggleWidgetOrder()">Tukar urutan kartu</button>
+                <button type="button" class="chip" onclick="toggleWidgetWidth('hosts')">Lebar Host (50%/100%)</button>
+                <button type="button" class="chip" onclick="toggleWidgetWidth('services')">Lebar Service (50%/100%)</button>
+                <button type="button" class="chip" onclick="resetWidgetLayout()">Reset</button>
               </div>
               <div class="grid" id="rings"></div>
               <div id="hostCards" class="hostGrid" hidden></div>
@@ -675,7 +684,7 @@
       const $ = (id) => document.getElementById(id),
         colors = ["#24d693", "#ff626c", "#ffca54", "#bb91e9"],
         fmt = (n) => Number(n || 0).toLocaleString("en-US");
-      let token = "", page = 0, seq = 0, perHost = false, timer;
+      let token = "", page = 0, seq = 0, perHost = false, timer, currentActor = "anon";
       let uhPage = 0, uhTimer, selectedHostId = null, selectedHostTab = "services";
       let uhStateSnapshot = { site: "", hostState: "", q: "", sort: "severity", page: 0, scrollY: 0 };
       let currentView = "monitor";
@@ -862,6 +871,7 @@
           if (ticket !== seq) return;
           document.body.classList.remove("loginOnly");
           document.body.dataset.role = r.role || "viewer";
+          currentActor = r.actor || "anon";
           const roleUpper = document.body.dataset.role.toUpperCase();
           const uname = r.actor?.startsWith("local/") ? r.actor.slice(6) : r.actor?.startsWith("ldap/") ? r.actor.slice(5) : "";
           $("role").textContent = uname ? `${uname} (${roleUpper})` : roleUpper;
@@ -877,9 +887,7 @@
           $("scope").replaceChildren(new Option("All sites", ""), ...r.sites.map((s) => new Option(s, s)));
           $("scope").value = site;
           $("stamp").textContent = "Updated " + new Date().toLocaleTimeString();
-          $("rings").innerHTML =
-            ring("Host statistics", r.hosts, [r.hosts - r.stale, r.stale], ["ACTIVE", "STALE"]) +
-            ring("Service statistics", r.services, ["OK", "CRIT", "WARN", "UNKNOWN"].map((k) => r.states[k] || 0), ["OK", "CRIT", "WARN", "UNKNOWN"]);
+          renderSummaryRings(r);
           $("problems").textContent = "Masalah · " + (r.services - (r.states.OK || 0));
           $("problems").setAttribute("aria-pressed", String($("status").value === "PROBLEM"));
           $("matches").textContent = r.matches + " results · " + (page + 1) + " / " + Math.max(1, Math.ceil(r.matches / 50));
@@ -902,6 +910,45 @@
             $("error").textContent = e.message + " · Data sebelumnya mungkin kedaluwarsa.";
           }
         }
+      }
+
+      let lastDashboardData = null;
+      function widgetLayoutKey() {
+        return `rustmon_layout_v2:${currentActor}:${document.body.dataset.role || "viewer"}:${$("scope").value || "*"}`;
+      }
+      function loadWidgetLayout() {
+        try {
+          const raw = localStorage.getItem(widgetLayoutKey());
+          if (raw) {
+            const p = JSON.parse(raw);
+            return {
+              order: Array.isArray(p.order) && p.order.length === 2 ? p.order : ["hosts", "services"],
+              full: p.full && typeof p.full === "object" ? p.full : {},
+            };
+          }
+        } catch {}
+        return { order: ["hosts", "services"], full: {} };
+      }
+      function saveWidgetLayout(lay) {
+        try { localStorage.setItem(widgetLayoutKey(), JSON.stringify(lay)); } catch {}
+        if (lastDashboardData) renderSummaryRings(lastDashboardData);
+      }
+      function toggleWidgetEditor() { $("widgetEditorBar").hidden = !$("widgetEditorBar").hidden; }
+      function toggleWidgetOrder() { const lay = loadWidgetLayout(); lay.order = [lay.order[1], lay.order[0]]; saveWidgetLayout(lay); }
+      function toggleWidgetWidth(k) { const lay = loadWidgetLayout(); lay.full[k] = !lay.full[k]; saveWidgetLayout(lay); }
+      function resetWidgetLayout() { try { localStorage.removeItem(widgetLayoutKey()); } catch {} if (lastDashboardData) renderSummaryRings(lastDashboardData); }
+      function renderSummaryRings(r) {
+        lastDashboardData = r;
+        const lay = loadWidgetLayout();
+        const cards = {
+          hosts: ring("Host statistics", r.hosts, [r.hosts - r.stale, r.stale], ["ACTIVE", "STALE"]),
+          services: ring("Service statistics", r.services, ["OK", "CRIT", "WARN", "UNKNOWN"].map((k) => r.states[k] || 0), ["OK", "CRIT", "WARN", "UNKNOWN"]),
+        };
+        $("rings").innerHTML = lay.order.map((k) => cards[k] || "").join("");
+        [...$("rings").children].forEach((el, idx) => {
+          const key = lay.order[idx];
+          if (lay.full[key]) el.classList.add("ring-full");
+        });
       }
 
       function renderHostCards(rows) {
@@ -1297,17 +1344,17 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v10.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v10.2.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-10.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-10.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-10.2.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-10.2.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-10.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-10.2.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-10.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <p>Unduh <code>hwmonitoring-agent-10.2.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
           <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
           <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
 cmk:192.168.55.10:6556
@@ -1670,25 +1717,32 @@ sh scripts/auto-update.sh --install-cron</pre>`;
 
       function ruleForm(c) {
         const match = c.rule_unit === c.unit;
+        const srcBadge = match
+          ? '<span style="color:#13d389;font-weight:600">&#10003; Sumber Aktif: Kustom</span>'
+          : '<span class="muted">&#10003; Sumber Aktif: Agen</span>';
         return '<details class="admin-only"><summary>Aturan ambang · ' + (match ? "Kustom" : "Dari agen") +
-          "</summary><p>WARN lebih besar dari CRIT berarti nilai rendah lebih buruk. Berlaku mulai laporan berikutnya.</p>" +
+          "</summary><p>" + srcBadge + " · WARN lebih besar dari CRIT berarti nilai rendah lebih buruk. Berlaku mulai laporan berikutnya.</p>" +
           '<form id="rule" class="row"><label>WARN ' + esc(c.unit) + '<input required type="number" step="any" id="warn" value="' + (match ? c.rule_warn : "") +
           '"></label><label>CRIT ' + esc(c.unit) + '<input required type="number" step="any" id="crit" value="' + (match ? c.rule_crit : "") +
           '"></label><label>Max attempts <input type="number" min="1" max="10" id="maxAttempts" value="' + (c.max_attempts || 1) +
-          '"></label><button class="green">Simpan</button><button id="resetRule" type="button">Gunakan agen</button></form></details>';
+          '"></label><button class="green">Simpan</button><button id="simRule" type="button" class="chip">Simulasikan dampak</button><button id="resetRule" type="button">Gunakan agen</button><button id="loadRuleHist" type="button" class="chip">Riwayat aktivasi</button></form>' +
+          '<div id="ruleSimOut"></div><div id="ruleHistOut"></div></details>';
       }
 
       function slaReport(s) {
         if (!s) return "";
         const pct = (n) => (n == null ? "Belum ada data" : Number(n).toFixed(3) + "%");
         const seconds = (n) => Number(n).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + " dtk";
+        const gapLine = (s.unknown_state_seconds != null && s.gap_seconds != null)
+          ? `<br><small>Rincian non-terukur: UNKNOWN ${seconds(s.unknown_state_seconds)} · jeda tanpa laporan ${seconds(s.gap_seconds)}</small>`
+          : "";
         return `<section id="sla" aria-label="SLA 24 jam">
           SLA · 24 jam hingga ${new Date(s.end).toLocaleString("id-ID")}
           <strong>${pct(s.availability_pct)} · Ketersediaan terukur</strong>
           Cakupan data ${pct(s.coverage_pct)}
           <meter aria-label="Cakupan data" max="100" value="${Number(s.coverage_pct)}"></meter>
           <p>Tersedia ${seconds(s.up_seconds)} · Gangguan ${seconds(s.down_seconds)} · Tanpa data ${seconds(s.unknown_seconds)}</p>
-          <small>OK dan WARN dihitung tersedia, CRIT sebagai gangguan. UNKNOWN dan jeda setelah 180 detik tidak masuk perhitungan ketersediaan.</small></section>`;
+          <small>OK dan WARN dihitung tersedia, CRIT sebagai gangguan. UNKNOWN dan jeda setelah 180 detik tidak masuk perhitungan ketersediaan.</small>${gapLine}</section>`;
       }
 
       async function detail(id) {
@@ -1740,6 +1794,39 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           }
           $("rule").onsubmit = (e) => { e.preventDefault(); updateRule(false); };
           $("resetRule").onclick = () => updateRule(true);
+          if ($("simRule")) $("simRule").onclick = async () => {
+            try {
+              const warn = $("warn").value === "" ? null : Number($("warn").value);
+              const crit = $("crit").value === "" ? null : Number($("crit").value);
+              const sim = await api(path + "/rule/simulate", { warn, crit, unit: c.unit, include_peers: true });
+              $("ruleSimOut").innerHTML = `<p><strong>Simulasi (${esc(sim.effective_source)}):</strong> ${sim.changed_count} layanan berubah dari ${(sim.items || []).length} target setara.</p>` +
+                `<div class="scroll"><table><thead><tr><th>Host</th><th>Nilai</th><th>Saat Ini</th><th>Prediksi</th></tr></thead><tbody>` +
+                (sim.items || []).slice(0, 12).map((x) => `<tr><td>${esc(x.host)}</td><td>${measurement(x)}</td><td>${badge(x.current_state)}</td><td>${badge(x.predicted_state)}</td></tr>`).join("") +
+                `</tbody></table></div>`;
+            } catch (e) { $("err").textContent = e.message; }
+          };
+          if ($("loadRuleHist")) $("loadRuleHist").onclick = async () => {
+            try {
+              const hist = await api(path + "/rule/history");
+              const acts = hist.activations || [];
+              $("ruleHistOut").innerHTML = `<p><strong>Sumber aktif:</strong> ${esc(hist.effective_source)} · Revisi ${hist.rule_revision}</p>` +
+                (acts.length ? `<div class="scroll"><table><thead><tr><th>Aktivasi</th><th>Aktor</th><th>Baru</th><th>Aksi</th></tr></thead><tbody>` +
+                  acts.map((a) => {
+                    const it = (a.items || [])[0] || {};
+                    const desc = it.new_warn == null ? "Agen" : `${it.new_warn}/${it.new_crit}`;
+                    return `<tr><td>#${a.activation}${a.restored_from ? ` (dari #${a.restored_from})` : ""}</td><td>${esc(a.actor)}</td><td>${esc(desc)}</td><td>${a.restorable ? `<button type="button" class="chip" data-restore="${a.activation}">Pulihkan</button>` : '<span class="muted">Revisi lama</span>'}</td></tr>`;
+                  }).join("") + `</tbody></table></div>` : '<p class="muted">Belum ada riwayat perubahan aturan.</p>');
+              $("ruleHistOut").querySelectorAll("[data-restore]").forEach((btn) => {
+                btn.onclick = async () => {
+                  try {
+                    await api(path + "/rule/restore", { activation: Number(btn.dataset.restore) });
+                    $("modal").close();
+                    await detail(id);
+                  } catch (e) { $("err").textContent = e.message; }
+                };
+              });
+            } catch (e) { $("err").textContent = e.message; }
+          };
 
           async function save(note) {
             try {
@@ -2004,9 +2091,10 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           const { host: h, services } = await api(path);
           if (edit) return editHost(h);
           const active = h.status === "enabled";
+          const acceptIds = services.filter((s) => active && s.decision === "new" && !s.misses).map((s) => s.id);
           openHostDialog(`<small>Service discovery · ${esc(h.site)} · ${h.mode} · ${h.status}</small><h2>${esc(h.host)}</h2>
  <p>Last report · ${h.last_seen ? new Date(h.last_seen).toLocaleString() : "Belum ada laporan"}</p>
- <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode !== "push" ? '<button id="poll" class="green">Pull now</button>' : ""}</div>
+ <div class="row"><button id="reloadHost">Refresh</button><button id="editHost">Edit host</button>${active && h.mode !== "push" ? '<button id="poll" class="green">Pull now</button>' : ""}${acceptIds.length ? `<button id="acceptAllSvcs" class="green admin-only">Accept all (${acceptIds.length})</button>` : ""}</div>
  ${active ? '<details class="admin-only"><summary>Agent Bakery · Linux / Windows</summary><p>Unduh profil JSON tanpa token. Nama plugin dipisahkan koma.</p><form id="bake"><label>Interval push (detik)<input type="number" required min="5" max="120" id="bakeInterval" value="60"></label><label>Plugin lokal<input id="bakePlugins" placeholder="queue, orders"></label><button class="green">Unduh profil</button></form></details>' : ""}
  <p class="muted">${active ? "Service tambahan memerlukan persetujuan. Vanished berarti tidak muncul dalam dua laporan lengkap." : "Aktifkan host untuk mengelola service."}</p>
  <div class="scroll"><table><thead><tr><th>Service</th><th>Discovery</th><th>Last value</th><th>Action</th></tr></thead>
@@ -2029,6 +2117,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
             catch (e) { b.disabled = false; hostError(e); }
           };
           if ($("poll")) $("poll").onclick = (e) => update(path + "/poll", {}, e.target);
+          if ($("acceptAllSvcs")) $("acceptAllSvcs").onclick = (e) => update(path + "/services/accept-all", { revision: h.revision, ids: acceptIds }, e.target);
           $("inventory").onclick = (e) => {
             const b = e.target.closest("button"); if (!b) return;
             const s = services[b.dataset.i];

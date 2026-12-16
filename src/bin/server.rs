@@ -103,6 +103,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (20, include_str!("../migration_20.sql")),
     (21, include_str!("../migration_21.sql")),
     (22, include_str!("../migration_22.sql")),
+    (23, include_str!("../migration_23.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -586,6 +587,7 @@ async fn main() {
         "expected 1 to 1465 SAMPLES_RETENTION_DAYS"
     );
     delivery::start(a.clone()).await;
+    exporter::start_scheduler(a.clone());
     if std::env::var("ENABLE_NOC_WORKER").as_deref() != Ok("0") {
         noc::start(a.clone());
     }
@@ -714,6 +716,8 @@ async fn main() {
                      DELETE FROM downtimes WHERE ends_at<now()-interval '30 days';
                      DELETE FROM bulk_operations WHERE created_at<now()-interval '7 days';
                      DELETE FROM events WHERE ts<now()-interval '{raw_d} days';
+                     DELETE FROM host_observations WHERE observed_at<now()-interval '{raw_d} days';
+                     DELETE FROM rule_history WHERE created<now()-interval '{aud_d} days';
                      DELETE FROM notifications WHERE ts<now()-interval '30 days';
                      DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
                      DELETE FROM noc_logs WHERE id NOT IN (SELECT id FROM noc_logs ORDER BY id DESC LIMIT 200)"
@@ -731,13 +735,24 @@ async fn main() {
         .route("/api/hosts/{id}", get(management::inventory))
         .route("/api/hosts/{id}/profile", post(management::bake))
         .route("/api/hosts/{id}/poll", post(management::poll))
+        .route(
+            "/api/hosts/{id}/services/accept-all",
+            post(management::accept_all),
+        )
         .route("/api/hosts/{id}/services/{check}", post(management::decide))
+        .route(
+            "/api/hosts/{id}/observations",
+            get(management::get_observations).post(management::record_observation),
+        )
         .route("/api/workers", get(management::workers))
         .route("/api/reports", get(management::reporting))
         .route("/api/dashboard", get(dashboard))
         .route("/api/checks/{id}", get(detail))
         .route("/api/checks/{id}/ack", post(ack))
         .route("/api/checks/{id}/rule", post(rules::save))
+        .route("/api/checks/{id}/rule/simulate", post(rules::simulate))
+        .route("/api/checks/{id}/rule/history", get(rules::history))
+        .route("/api/checks/{id}/rule/restore", post(rules::restore))
         .route("/api/notifications", get(rules::list))
         .route("/api/notifications/{id}/read", post(rules::read))
         .route("/api/delivery", get(delivery::summary))
@@ -759,6 +774,22 @@ async fn main() {
         .route("/api/export/catalog", get(exporter::catalog))
         .route("/api/export/compare", get(exporter::compare))
         .route("/api/export/download", get(exporter::download))
+        .route(
+            "/api/export/schedules",
+            get(exporter::list_schedules).post(exporter::save_schedule),
+        )
+        .route(
+            "/api/export/schedules/{id}",
+            delete(exporter::delete_schedule),
+        )
+        .route(
+            "/api/export/schedules/{id}/run",
+            post(exporter::run_schedule_now),
+        )
+        .route(
+            "/api/export/schedules/{id}/download",
+            get(exporter::download_scheduled),
+        )
         .route("/api/ultimate/hosts", get(ultimate::hosts))
         .route(
             "/api/ultimate/hosts/{id}/services",

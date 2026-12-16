@@ -13,6 +13,28 @@ const CHART_PALETTE: [&str; 10] = [
     "14B8A6",
 ];
 
+static EXPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+async fn open_repeatable_read_client() -> Result<tokio_postgres::Client> {
+    let url = std::env::var("DATABASE_URL").map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    let mut cfg = url
+        .parse::<tokio_postgres::Config>()
+        .map_err(|_| Code::SERVICE_UNAVAILABLE)?;
+    cfg.target_session_attrs(tokio_postgres::config::TargetSessionAttrs::ReadWrite);
+    if cfg.get_connect_timeout().is_none() {
+        cfg.connect_timeout(Duration::from_secs(3));
+    }
+    let (client, conn) = cfg.connect(NoTls).await.map_err(db_err)?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    client
+        .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .await
+        .map_err(db_err)?;
+    Ok(client)
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct CompareQuery {
@@ -511,7 +533,8 @@ async fn query_live_rows(
     db: &tokio_postgres::Client,
     f: &ExportFilter,
     dup_hosts: &HashSet<String>,
-) -> Result<Vec<Vec<CellVal>>> {
+    redact_notes: bool,
+) -> Result<(Vec<Vec<CellVal>>, bool)> {
     let rows = db
         .query(
             "SELECT h.site, h.host, c.service, c.state, c.value, c.unit,
@@ -520,14 +543,16 @@ async fn query_live_rows(
              JOIN monitored_hosts h ON h.site = c.site AND h.host = c.host
              WHERE h.status = 'enabled' AND c.decision = 'active'
              ORDER BY CASE c.state WHEN 'CRIT' THEN 0 WHEN 'UNKNOWN' THEN 1 WHEN 'WARN' THEN 2 ELSE 3 END,
-                      h.site, h.host, c.service",
+                      h.site, h.host, c.service
+             LIMIT 10001",
             &[],
         )
         .await
         .map_err(db_err)?;
 
+    let mut overflow = rows.len() > 10_000;
     let mut out = Vec::new();
-    for r in rows {
+    for r in rows.into_iter().take(10_000) {
         let site: String = r.get(0);
         let host: String = r.get(1);
         let service: String = r.get(2);
@@ -539,6 +564,17 @@ async fn query_live_rows(
         let unit: String = r.get(5);
         let seen_s: i64 = r.get(6);
         let ack: String = r.get(7);
+        let ack_cell = if ack.is_empty() {
+            "-".into()
+        } else if redact_notes {
+            "ACK".into()
+        } else {
+            ack
+        };
+        if out.len() >= 10_000 {
+            overflow = true;
+            break;
+        }
         out.push(vec![
             CellVal::Text(display_host_name(&site, &host, dup_hosts)),
             CellVal::Text(site),
@@ -548,10 +584,10 @@ async fn query_live_rows(
                 .unwrap_or(CellVal::Empty),
             CellVal::Text(unit_display(&unit).to_string()),
             CellVal::Text(rustmon::format_ts_hms(seen_s, 7)),
-            CellVal::Text(if ack.is_empty() { "-".into() } else { ack }),
+            CellVal::Text(ack_cell),
         ]);
     }
-    Ok(out)
+    Ok((out, overflow))
 }
 
 async fn query_sla_rows(
@@ -719,7 +755,8 @@ async fn query_alert_rows(
     db: &tokio_postgres::Client,
     f: &ExportFilter,
     dup_hosts: &HashSet<String>,
-) -> Result<Vec<Vec<CellVal>>> {
+    redact_notes: bool,
+) -> Result<(Vec<Vec<CellVal>>, bool)> {
     let rows = db
         .query(
             "SELECT extract(epoch FROM e.ts)::bigint AS ts_s, c.site, c.host, c.service, e.state, e.note
@@ -729,14 +766,15 @@ async fn query_alert_rows(
              WHERE h.status = 'enabled' AND c.decision = 'active'
                AND e.ts >= to_timestamp($1) AND e.ts <= to_timestamp($2)
              ORDER BY e.id DESC
-             LIMIT 2000",
+             LIMIT 2001",
             &[&(f.start as f64), &(f.end as f64)],
         )
         .await
         .map_err(db_err)?;
 
+    let mut overflow = rows.len() > 2000;
     let mut out = Vec::new();
-    for r in rows {
+    for r in rows.into_iter().take(2000) {
         let ts_s: i64 = r.get(0);
         let site: String = r.get(1);
         let host: String = r.get(2);
@@ -745,7 +783,21 @@ async fn query_alert_rows(
             continue;
         }
         let state: String = r.get(4);
-        let note: String = r.get(5);
+        let raw_note: String = r.get(5);
+        let note = if redact_notes {
+            match raw_note.as_str() {
+                "Discovered" => "Discovered".to_string(),
+                "State changed" => "State changed".to_string(),
+                "ACK removed" => "ACK removed".to_string(),
+                _ => "Operator note".to_string(),
+            }
+        } else {
+            raw_note
+        };
+        if out.len() >= 2000 {
+            overflow = true;
+            break;
+        }
         out.push(vec![
             CellVal::Text(rustmon::format_ts_hms(ts_s, 7)),
             CellVal::Text(display_host_name(&site, &host, dup_hosts)),
@@ -754,7 +806,7 @@ async fn query_alert_rows(
             CellVal::Text(note),
         ]);
     }
-    Ok(out)
+    Ok((out, overflow))
 }
 
 async fn query_timeseries_bundle(
@@ -942,47 +994,26 @@ async fn query_timeseries_bundle(
     })
 }
 
-pub async fn download(
-    State(a): Shared,
-    Extension(user): Extension<User>,
-    Query(q): Query<DownloadQuery>,
-) -> Result<impl IntoResponse> {
-    user.require(Role::Viewer)?;
-    let (start, end) = clamp_range(q.start, q.end, 30 * 86_400);
-    let exact_host = q.host.trim().to_string();
-    let host_filter = if exact_host.is_empty() {
-        q.host_regex.trim().to_string()
-    } else {
-        String::new()
-    };
-    let exact_service = q.exact_service.trim().to_string();
-    let service_filter = if exact_service.is_empty() {
-        q.service_filter.trim().to_string()
-    } else {
-        String::new()
-    };
-    let f = ExportFilter {
-        exact_host,
-        host_filter,
-        exact_service,
-        service_filter,
-        selected_services: split_service_list(&q.services),
-        start,
-        end,
-    };
-    let scope = match q.scope.trim() {
-        "" => "full",
-        other => other,
-    };
-    let include_rrd = q.rrd.as_deref() != Some("0");
-    let fmt = if q.format.eq_ignore_ascii_case("csv") {
-        "csv"
-    } else {
-        "xlsx"
-    };
+struct ExportRenderInput {
+    scope: String,
+    include_rrd: bool,
+    fmt: String,
+    filter: ExportFilter,
+    redact_notes: bool,
+}
 
-    let host_pairs = a
-        .db()
+async fn render_report_bytes(
+    db: &tokio_postgres::Client,
+    input: ExportRenderInput,
+) -> Result<(Vec<u8>, String, bool)> {
+    let permit = EXPORT_SLOTS
+        .try_acquire()
+        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
+    let f = &input.filter;
+    let scope = input.scope.as_str();
+    let include_rrd = input.include_rrd;
+
+    let host_pairs = db
         .query(
             "SELECT site, host FROM monitored_hosts WHERE status = 'enabled'",
             &[],
@@ -1007,23 +1038,23 @@ pub async fn download(
     let need_ts =
         include_rrd || matches!(scope, "full" | "rrd_stats" | "rrd_series" | "rrd_matrix");
 
-    let live_rows = if need_live {
-        query_live_rows(a.db(), &f, &dup_hosts).await?
+    let (live_rows, live_overflow) = if need_live {
+        query_live_rows(db, f, &dup_hosts, input.redact_notes).await?
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
     let (host_sla_rows, svc_sla_rows) = if need_sla {
-        query_sla_rows(a.db(), &f, &dup_hosts).await?
+        query_sla_rows(db, f, &dup_hosts).await?
     } else {
         (Vec::new(), Vec::new())
     };
-    let alert_rows = if need_alerts {
-        query_alert_rows(a.db(), &f, &dup_hosts).await?
+    let (alert_rows, alert_overflow) = if need_alerts {
+        query_alert_rows(db, f, &dup_hosts, input.redact_notes).await?
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
     let ts_bundle = if need_ts {
-        query_timeseries_bundle(a.db(), &f, &dup_hosts).await?
+        query_timeseries_bundle(db, f, &dup_hosts).await?
     } else {
         TimeSeriesBundle {
             stats_rows: Vec::new(),
@@ -1034,6 +1065,7 @@ pub async fn download(
             sample_buckets: 0,
         }
     };
+    let overflow_detected = live_overflow || alert_overflow;
 
     let mut sheets: Vec<Worksheet> = Vec::new();
     if scope == "full" {
@@ -1087,6 +1119,14 @@ pub async fn download(
                 vec![
                     CellVal::Text("Bucket Waktu Sampel".into()),
                     CellVal::Num(ts_bundle.sample_buckets as f64),
+                ],
+                vec![
+                    CellVal::Text("Batas Baris / Overflow".into()),
+                    CellVal::Text(if overflow_detected {
+                        "TERPOTONG_BATAS_MAKSIMAL (persempit filter host atau rentang waktu)".into()
+                    } else {
+                        "Lengkap tanpa pemotongan".into()
+                    }),
                 ],
             ],
         });
@@ -1223,7 +1263,8 @@ pub async fn download(
     });
     let stamp = rustmon::now_unix();
 
-    if fmt == "csv" {
+    if input.fmt == "csv" {
+        drop(permit);
         let mut csv = String::from("\u{FEFF}");
         for sh in &sheets {
             csv.push_str(&format!("# {}\r\n", sh.name));
@@ -1231,18 +1272,7 @@ pub async fn download(
             csv.push_str("\r\n");
         }
         let fname = format!("rustmon_report_{slug}_{stamp}.csv");
-        return Ok((
-            [
-                (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
-                (
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{fname}\""),
-                ),
-                (header::CACHE_CONTROL, "no-store".to_string()),
-            ],
-            csv.into_bytes(),
-        )
-            .into_response());
+        return Ok((csv.into_bytes(), fname, overflow_detected));
     }
 
     let chart_meta = Worksheet {
@@ -1268,13 +1298,426 @@ pub async fn download(
             ],
         ],
     };
-    let chart_arg = if ts_bundle.charts.is_empty() {
-        None
-    } else {
-        Some((&chart_meta, ts_bundle.charts.as_slice()))
-    };
-    let bytes = build_xlsx_bytes(&sheets, chart_arg);
+    let charts = ts_bundle.charts;
+    let bytes = tokio::task::spawn_blocking(move || {
+        let _held = permit;
+        let chart_arg = if charts.is_empty() {
+            None
+        } else {
+            Some((&chart_meta, charts.as_slice()))
+        };
+        build_xlsx_bytes(&sheets, chart_arg)
+    })
+    .await
+    .map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
     let fname = format!("rustmon_report_{slug}_{stamp}.xlsx");
+    Ok((bytes, fname, overflow_detected))
+}
+
+pub async fn download(
+    State(_a): Shared,
+    Extension(user): Extension<User>,
+    Query(q): Query<DownloadQuery>,
+) -> Result<axum::response::Response> {
+    user.require(Role::Viewer)?;
+    let (start, end) = clamp_range(q.start, q.end, 30 * 86_400);
+    let exact_host = q.host.trim().to_string();
+    let host_filter = if exact_host.is_empty() {
+        q.host_regex.trim().to_string()
+    } else {
+        String::new()
+    };
+    let exact_service = q.exact_service.trim().to_string();
+    let service_filter = if exact_service.is_empty() {
+        q.service_filter.trim().to_string()
+    } else {
+        String::new()
+    };
+    let filter = ExportFilter {
+        exact_host,
+        host_filter,
+        exact_service,
+        service_filter,
+        selected_services: split_service_list(&q.services),
+        start,
+        end,
+    };
+    let scope = match q.scope.trim() {
+        "" => "full".to_string(),
+        other => other.to_string(),
+    };
+    let include_rrd = q.rrd.as_deref() != Some("0");
+    let fmt = if q.format.eq_ignore_ascii_case("csv") {
+        "csv".to_string()
+    } else {
+        "xlsx".to_string()
+    };
+    let is_csv = fmt == "csv";
+
+    let db = open_repeatable_read_client().await?;
+    let (bytes, fname, overflow) = render_report_bytes(
+        &db,
+        ExportRenderInput {
+            scope,
+            include_rrd,
+            fmt,
+            filter,
+            redact_notes: user.role < Role::Operator,
+        },
+    )
+    .await?;
+
+    let ctype = if is_csv {
+        "text/csv; charset=utf-8"
+    } else {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    };
+    let overflow_flag = if overflow { "1" } else { "0" };
+    Ok((
+        [
+            (header::CONTENT_TYPE, ctype.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{fname}\""),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+            (
+                header::HeaderName::from_static("x-export-overflow"),
+                overflow_flag.to_string(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub fn next_schedule_due_unix(
+    now_unix: i64,
+    tz_offset_hours: i16,
+    daily_hour: i16,
+    daily_minute: i16,
+    weekdays_only: bool,
+) -> i64 {
+    let tz_sec = i64::from(tz_offset_hours) * 3600;
+    let local_now = now_unix + tz_sec;
+    let today = local_now.div_euclid(86_400);
+    for day_offset in 0..=10 {
+        let cand_day = today + day_offset;
+        let cand_local =
+            cand_day * 86_400 + i64::from(daily_hour) * 3600 + i64::from(daily_minute) * 60;
+        let cand_utc = cand_local - tz_sec;
+        if cand_utc <= now_unix {
+            continue;
+        }
+        if !weekdays_only || matches!((cand_day + 4).rem_euclid(7), 1..=5) {
+            return cand_utc;
+        }
+    }
+    now_unix + 86_400
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveScheduleRequest {
+    name: String,
+    #[serde(default = "default_sched_scope")]
+    scope: String,
+    #[serde(default)]
+    host_filter: String,
+    #[serde(default = "default_sched_days")]
+    window_days: i32,
+    #[serde(default = "default_sched_tz")]
+    tz_offset_hours: i16,
+    #[serde(default = "default_sched_hour")]
+    daily_hour: i16,
+    #[serde(default)]
+    daily_minute: i16,
+    #[serde(default)]
+    weekdays_only: bool,
+    #[serde(default = "default_sched_enabled")]
+    enabled: bool,
+}
+
+fn default_sched_scope() -> String {
+    "full".into()
+}
+fn default_sched_days() -> i32 {
+    1
+}
+fn default_sched_tz() -> i16 {
+    7
+}
+fn default_sched_hour() -> i16 {
+    7
+}
+fn default_sched_enabled() -> bool {
+    true
+}
+
+pub async fn list_schedules(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'id', id,
+                'name', name,
+                'scope', scope,
+                'host_filter', host_filter,
+                'window_days', window_days,
+                'tz_offset_hours', tz_offset_hours,
+                'daily_hour', daily_hour,
+                'daily_minute', daily_minute,
+                'weekdays_only', weekdays_only,
+                'enabled', enabled,
+                'generation', generation,
+                'due_at', to_jsonb(due_at),
+                'last_generated_at', to_jsonb(last_generated_at),
+                'last_size_bytes', last_size_bytes,
+                'failures', failures,
+                'has_workbook', (workbook IS NOT NULL),
+                'created_by', created_by
+             ) ORDER BY id DESC), '[]'::jsonb)
+             FROM report_schedules",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn save_schedule(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<SaveScheduleRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let name = req.name.trim();
+    let scope = req.scope.trim();
+    let host_filter = req.host_filter.trim();
+    if name.is_empty()
+        || name.len() > 80
+        || host_filter.len() > 100
+        || !matches!(
+            scope,
+            "full" | "host_sla" | "service_sla" | "alerts" | "rrd_stats" | "live"
+        )
+        || !matches!(req.window_days, 1 | 7 | 30 | 365)
+        || !(7..=9).contains(&req.tz_offset_hours)
+        || !(0..=23).contains(&req.daily_hour)
+        || !(0..=59).contains(&req.daily_minute)
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+    let next_due = next_schedule_due_unix(
+        rustmon::now_unix(),
+        req.tz_offset_hours,
+        req.daily_hour,
+        req.daily_minute,
+        req.weekdays_only,
+    ) as f64;
+    let row = a
+        .db()
+        .query_one(
+            "INSERT INTO report_schedules(
+                name, scope, host_filter, window_days, tz_offset_hours,
+                daily_hour, daily_minute, weekdays_only, enabled, due_at, created_by
+             )
+             VALUES ($1::text, $2::text, $3::text, $4::int, $5::smallint,
+                     $6::smallint, $7::smallint, $8::bool, $9::bool, to_timestamp($10::float8), $11::text)
+             ON CONFLICT (name) DO UPDATE SET
+                scope = excluded.scope,
+                host_filter = excluded.host_filter,
+                window_days = excluded.window_days,
+                tz_offset_hours = excluded.tz_offset_hours,
+                daily_hour = excluded.daily_hour,
+                daily_minute = excluded.daily_minute,
+                weekdays_only = excluded.weekdays_only,
+                enabled = excluded.enabled,
+                due_at = excluded.due_at
+             RETURNING jsonb_build_object(
+                'id', id,
+                'name', name,
+                'scope', scope,
+                'host_filter', host_filter,
+                'window_days', window_days,
+                'tz_offset_hours', tz_offset_hours,
+                'daily_hour', daily_hour,
+                'daily_minute', daily_minute,
+                'weekdays_only', weekdays_only,
+                'enabled', enabled,
+                'due_at', to_jsonb(due_at),
+                'last_size_bytes', last_size_bytes,
+                'has_workbook', (workbook IS NOT NULL)
+             )",
+            &[
+                &name,
+                &scope,
+                &host_filter,
+                &req.window_days,
+                &req.tz_offset_hours,
+                &req.daily_hour,
+                &req.daily_minute,
+                &req.weekdays_only,
+                &req.enabled,
+                &next_due,
+                &user.actor,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn delete_schedule(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Code> {
+    user.require(Role::Admin)?;
+    let n = a
+        .db()
+        .execute("DELETE FROM report_schedules WHERE id = $1::bigint", &[&id])
+        .await
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(Code::NOT_FOUND);
+    }
+    Ok(Code::NO_CONTENT)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn generate_and_save_schedule(
+    db: &Client,
+    id: i64,
+    generation: i64,
+    scope: &str,
+    host_filter: &str,
+    window_days: i32,
+    tz_offset: i16,
+    hour: i16,
+    minute: i16,
+    weekdays_only: bool,
+) -> Result<i32> {
+    let now = rustmon::now_unix();
+    let start = (now - i64::from(window_days) * 86_400).max(0);
+    let snap_db = open_repeatable_read_client().await?;
+    let (bytes, _, _) = render_report_bytes(
+        &snap_db,
+        ExportRenderInput {
+            scope: scope.to_string(),
+            include_rrd: scope != "live",
+            fmt: "xlsx".to_string(),
+            filter: ExportFilter {
+                exact_host: host_filter.to_string(),
+                host_filter: String::new(),
+                exact_service: String::new(),
+                service_filter: String::new(),
+                selected_services: Vec::new(),
+                start,
+                end: now,
+            },
+            redact_notes: true,
+        },
+    )
+    .await?;
+    let size = i32::try_from(bytes.len()).unwrap_or(i32::MAX);
+    let next_due = next_schedule_due_unix(now, tz_offset, hour, minute, weekdays_only) as f64;
+    let updated = db
+        .execute(
+            "UPDATE report_schedules
+             SET generation = generation + 1,
+                 workbook = $3::bytea,
+                 last_generated_at = now(),
+                 last_size_bytes = $4::int,
+                 failures = 0,
+                 due_at = to_timestamp($5::float8)
+             WHERE id = $1::bigint AND generation = $2::bigint",
+            &[&id, &generation, &bytes, &size, &next_due],
+        )
+        .await
+        .map_err(db_err)?;
+    if updated == 0 {
+        return Err(Code::CONFLICT);
+    }
+    Ok(size)
+}
+
+pub async fn run_schedule_now(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    user.require(Role::Operator)?;
+    let claimed = a
+        .db()
+        .query_opt(
+            "UPDATE report_schedules
+             SET generation = generation + 1, due_at = now() + interval '2 minutes'
+             WHERE id = $1::bigint
+             RETURNING name, scope, host_filter, window_days, tz_offset_hours, daily_hour, daily_minute, weekdays_only, generation",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let name: String = claimed.get(0);
+    let scope: String = claimed.get(1);
+    let host_filter: String = claimed.get(2);
+    let window_days: i32 = claimed.get(3);
+    let tz_offset: i16 = claimed.get(4);
+    let hour: i16 = claimed.get(5);
+    let minute: i16 = claimed.get(6);
+    let weekdays_only: bool = claimed.get(7);
+    let generation: i64 = claimed.get(8);
+
+    let size = generate_and_save_schedule(
+        a.db(),
+        id,
+        generation,
+        &scope,
+        &host_filter,
+        window_days,
+        tz_offset,
+        hour,
+        minute,
+        weekdays_only,
+    )
+    .await?;
+
+    Ok(Json(serde_json::json!({
+        "id": id,
+        "name": name,
+        "last_size_bytes": size,
+        "has_workbook": true
+    })))
+}
+
+pub async fn download_scheduled(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<axum::response::Response> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_opt(
+            "SELECT name, workbook FROM report_schedules WHERE id = $1::bigint AND workbook IS NOT NULL",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let name: String = row.get(0);
+    let bytes: Vec<u8> = row.get(1);
+    let slug = sanitize_slug(&name);
+    let fname = format!(
+        "rustmon_scheduled_{}.xlsx",
+        if slug.is_empty() { "report" } else { &slug }
+    );
     Ok((
         [
             (
@@ -1285,9 +1728,96 @@ pub async fn download(
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"{fname}\""),
             ),
-            (header::CACHE_CONTROL, "no-store".to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
         ],
         bytes,
     )
         .into_response())
+}
+
+pub fn start_scheduler(a: Arc<App>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let row = match a
+                .db()
+                .query_opt(
+                    "WITH candidate AS (
+                        SELECT id FROM report_schedules
+                        WHERE enabled = true AND due_at <= now()
+                        ORDER BY due_at ASC, id ASC
+                        LIMIT 1
+                        FOR UPDATE SKIP LOCKED
+                     )
+                     UPDATE report_schedules s
+                     SET generation = s.generation + 1,
+                         due_at = now() + interval '2 minutes'
+                     FROM candidate c
+                     WHERE s.id = c.id
+                     RETURNING s.id, s.scope, s.host_filter, s.window_days,
+                               s.tz_offset_hours, s.daily_hour, s.daily_minute,
+                               s.weekdays_only, s.generation",
+                    &[],
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => continue,
+            };
+            if let Some(r) = row {
+                let id: i64 = r.get(0);
+                let scope: String = r.get(1);
+                let host_filter: String = r.get(2);
+                let window_days: i32 = r.get(3);
+                let tz_offset: i16 = r.get(4);
+                let hour: i16 = r.get(5);
+                let minute: i16 = r.get(6);
+                let weekdays_only: bool = r.get(7);
+                let generation: i64 = r.get(8);
+                if generate_and_save_schedule(
+                    a.db(),
+                    id,
+                    generation,
+                    &scope,
+                    &host_filter,
+                    window_days,
+                    tz_offset,
+                    hour,
+                    minute,
+                    weekdays_only,
+                )
+                .await
+                .is_err()
+                {
+                    let _ = a
+                        .db()
+                        .execute(
+                            "UPDATE report_schedules
+                             SET generation = generation + 1,
+                                 failures = failures + 1,
+                                 due_at = now() + interval '5 minutes'
+                             WHERE id = $1::bigint AND generation = $2::bigint",
+                            &[&id, &generation],
+                        )
+                        .await;
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schedule_due_respects_wib_and_weekdays() {
+        // 2026-12-19 00:00:00 UTC = Saturday (07:00 WIB)
+        let sat_utc = 1_797_638_400;
+        let next_any = next_schedule_due_unix(sat_utc - 60, 7, 7, 0, false);
+        assert_eq!(next_any, sat_utc);
+        let next_wkday = next_schedule_due_unix(sat_utc - 60, 7, 7, 0, true);
+        // Monday 2026-12-21 00:00:00 UTC = 07:00 WIB
+        assert_eq!(next_wkday, sat_utc + 2 * 86_400);
+    }
 }

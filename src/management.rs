@@ -464,6 +464,170 @@ pub async fn decide(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AcceptAllRequest {
+    revision: i64,
+    #[serde(default)]
+    ids: Vec<i64>,
+}
+
+pub async fn accept_all(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Json(req): Json<AcceptAllRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    if req.ids.len() > 512 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let row = a
+        .db()
+        .query_one(
+            "WITH target AS MATERIALIZED (
+                SELECT site, host FROM monitored_hosts
+                WHERE id = $1::bigint AND revision = $2::bigint AND status = 'enabled'
+                FOR UPDATE
+             ),
+             updated AS (
+                UPDATE checks c
+                SET decision = 'active', ack = ''
+                FROM target t
+                WHERE c.site = t.site AND c.host = t.host
+                  AND c.decision = 'new' AND c.misses = 0
+                  AND (cardinality($3::bigint[]) = 0 OR c.id = ANY($3::bigint[]))
+                RETURNING c.id
+             )
+             SELECT (SELECT count(*)::bigint FROM target), (SELECT count(*)::bigint FROM updated)",
+            &[&id, &req.revision, &req.ids],
+        )
+        .await
+        .map_err(db_err)?;
+    let found: i64 = row.get(0);
+    if found == 0 {
+        return Err(Code::CONFLICT);
+    }
+    let accepted: i64 = row.get(1);
+    a.ultimate.invalidate_cache();
+    Ok(Json(serde_json::json!({ "accepted": accepted })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordObservationRequest {
+    revision: i64,
+    state: String,
+}
+
+pub async fn record_observation(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Json(req): Json<RecordObservationRequest>,
+) -> Result<Code> {
+    user.require(Role::Admin)?;
+    if !matches!(
+        req.state.as_str(),
+        "UP" | "DOWN" | "UNREACHABLE" | "UNKNOWN"
+    ) {
+        return Err(Code::BAD_REQUEST);
+    }
+    let n = a
+        .db()
+        .execute(
+            "WITH target AS MATERIALIZED (
+                SELECT id, revision FROM monitored_hosts
+                WHERE id = $1::bigint AND revision = $2::bigint AND status = 'enabled'
+                FOR UPDATE
+             )
+             INSERT INTO host_observations(host_id, revision, state, actor)
+             SELECT id, revision, $3::text, $4::text FROM target",
+            &[&id, &req.revision, &req.state, &user.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    if n == 0 {
+        return Err(Code::CONFLICT);
+    }
+    Ok(Code::NO_CONTENT)
+}
+
+pub async fn get_observations(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_opt(
+            "WITH host_info AS (
+                SELECT id, site, host, revision, host_state, status
+                FROM monitored_hosts WHERE id = $1::bigint
+             ),
+             spans AS (
+                SELECT state,
+                       greatest(0.0, extract(epoch FROM
+                         least(lead(observed_at, 1, now()) OVER (ORDER BY observed_at, id),
+                               observed_at + interval '180 seconds')
+                         - greatest(observed_at, now() - interval '24 hours')
+                       ))::double precision AS dur
+                FROM host_observations
+                WHERE host_id = $1::bigint
+                  AND observed_at BETWEEN now() - interval '24 hours 180 seconds' AND now()
+             ),
+             totals AS (
+                SELECT coalesce(sum(dur) FILTER (WHERE state = 'UP'), 0.0)::double precision AS up_s,
+                       coalesce(sum(dur) FILTER (WHERE state = 'DOWN'), 0.0)::double precision AS down_s,
+                       coalesce(sum(dur) FILTER (WHERE state = 'UNREACHABLE'), 0.0)::double precision AS unreach_s,
+                       coalesce(sum(dur) FILTER (WHERE state = 'UNKNOWN'), 0.0)::double precision AS unk_s
+                FROM spans
+             )
+             SELECT jsonb_build_object(
+                'host_id', h.id,
+                'site', h.site,
+                'host', h.host,
+                'revision', h.revision,
+                'status', h.status,
+                'sla_24h', jsonb_build_object(
+                    'window_seconds', 86400.0,
+                    'up_seconds', t.up_s,
+                    'down_seconds', t.down_s,
+                    'unreachable_seconds', t.unreach_s,
+                    'unknown_state_seconds', t.unk_s,
+                    'gap_seconds', greatest(0.0, 86400.0 - t.up_s - t.down_s - t.unreach_s - t.unk_s),
+                    'coverage_pct', ((t.up_s + t.down_s + t.unreach_s) * 100.0) / 86400.0,
+                    'availability_pct', CASE WHEN (t.up_s + t.down_s + t.unreach_s) > 0.0
+                                             THEN (t.up_s * 100.0) / (t.up_s + t.down_s + t.unreach_s)
+                                             ELSE NULL END
+                ),
+                'observations', coalesce((
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'id', o.id,
+                        'revision', o.revision,
+                        'state', o.state,
+                        'actor', o.actor,
+                        'observed_at', to_jsonb(o.observed_at)
+                    ) ORDER BY o.observed_at DESC, o.id DESC)
+                    FROM (
+                        SELECT id, revision, state, actor, observed_at
+                        FROM host_observations
+                        WHERE host_id = h.id
+                        ORDER BY observed_at DESC, id DESC
+                        LIMIT 30
+                    ) o
+                ), '[]'::jsonb)
+             )
+             FROM host_info h CROSS JOIN totals t",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Recipe {
     interval: u64,
     revision: i64,

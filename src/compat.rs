@@ -195,11 +195,40 @@ fn parse_checkmk_local_line(line: &str) -> Option<Metric> {
     })
 }
 
+fn parse_local_cached_expired(sec_header: &str, now_unix: u64) -> Option<bool> {
+    for opt in sec_header.split(':').skip(1) {
+        let opt = opt.trim();
+        if let Some(inner) = opt
+            .strip_prefix("cached(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let (stamp_s, ttl_s) = inner.split_once(',')?;
+            let stamp: u64 = stamp_s.trim().parse().ok()?;
+            let ttl: u64 = ttl_s.trim().parse().ok()?;
+            let expired =
+                stamp > now_unix.saturating_add(60) || stamp.saturating_add(ttl) < now_unix;
+            return Some(expired);
+        }
+    }
+    Some(false)
+}
+
 pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapshot> {
+    let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
+    parse_checkmk_agent_at(site, host, text, now_unix)
+}
+
+pub fn parse_checkmk_agent_at(
+    site: &str,
+    host: &str,
+    text: &str,
+    now_unix: u64,
+) -> Option<Snapshot> {
     if !valid_id(site) || !valid_id(host) {
         return None;
     }
     let mut section = "";
+    let mut local_expired = false;
     let mut cmk_ver = String::new();
     let mut agent_os = String::new();
     let mut uptime_s: Option<f64> = None;
@@ -215,6 +244,11 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
         }
         if let Some(sec) = line.strip_prefix("<<<").and_then(|s| s.strip_suffix(">>>")) {
             section = sec.split(':').next().unwrap_or("").trim();
+            local_expired = if section == "local" {
+                parse_local_cached_expired(sec, now_unix)?
+            } else {
+                false
+            };
             continue;
         }
         match section {
@@ -223,6 +257,11 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
                     cmk_ver = v.trim().to_string();
                 } else if let Some(v) = line.strip_prefix("AgentOS:") {
                     agent_os = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("Hostname:") {
+                    let reported = v.trim();
+                    if !reported.is_empty() && !reported.eq_ignore_ascii_case(host) {
+                        return None;
+                    }
                 }
             }
             "uptime" => {
@@ -276,7 +315,17 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
                 }
             }
             "local" if local_metrics.len() < 120 => {
-                if let Some(m) = parse_checkmk_local_line(line) {
+                if let Some(mut m) = parse_checkmk_local_line(line) {
+                    if local_expired {
+                        m.state_override = Some("UNKNOWN".to_string());
+                        let prefix = "[cached expired]";
+                        let prev = m.summary.take().unwrap_or_default();
+                        m.summary = Some(if prev.is_empty() {
+                            prefix.to_string()
+                        } else {
+                            clean_summary(&format!("{prefix} {prev}"))
+                        });
+                    }
                     local_metrics.push(m);
                 }
             }
@@ -732,5 +781,21 @@ MemAvailable: 2000000 kB
             .find(|m| m.id == "Storage_Health_C")
             .unwrap();
         assert_eq!(ssd.state(), "OK");
+
+        let cached_raw = concat!(
+            "<<<check_mk>>>\nHostname: bcpkdrfas-arik\nVersion: 2.5.0p14\n",
+            "<<<local:cached(1000,120):sep(0)>>>\n",
+            "0 \"Cache_Test\" count=1;5;10 Fresh cached readout\n",
+        );
+        let fresh = parse_checkmk_agent_at("kediri", "BCPKDRFAS-ARIK", cached_raw, 1050).unwrap();
+        assert_eq!(fresh.metrics[0].state(), "OK");
+        let stale = parse_checkmk_agent_at("kediri", "BCPKDRFAS-ARIK", cached_raw, 1200).unwrap();
+        assert_eq!(stale.metrics[0].state(), "UNKNOWN");
+        assert!(stale.metrics[0]
+            .summary
+            .as_deref()
+            .unwrap_or("")
+            .contains("[cached expired]"));
+        assert!(parse_checkmk_agent_at("kediri", "wrong-host", cached_raw, 1050).is_none());
     }
 }
