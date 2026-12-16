@@ -146,17 +146,19 @@ pub async fn hosts(
                       coalesce(cnt.warn_n, 0) AS warn_n,
                       coalesce(cnt.crit_n, 0) AS crit_n,
                       coalesce(cnt.unknown_n, 0) AS unknown_n,
-                      coalesce(cnt.acked_n, 0) AS acked_n
+                      coalesce(cnt.acked_n, 0) AS acked_n,
+                      coalesce(cnt.pending_n, 0) AS pending_n
                FROM monitored_hosts h
                LEFT JOIN LATERAL (
-                 SELECT count(*) AS total,
-                        count(*) FILTER (WHERE state = 'OK') AS ok_n,
-                        count(*) FILTER (WHERE state = 'WARN') AS warn_n,
-                        count(*) FILTER (WHERE state = 'CRIT') AS crit_n,
-                        count(*) FILTER (WHERE state = 'UNKNOWN') AS unknown_n,
-                        count(*) FILTER (WHERE ack <> '') AS acked_n
+                 SELECT count(*) FILTER (WHERE decision = 'active') AS total,
+                        count(*) FILTER (WHERE decision = 'active' AND state = 'OK') AS ok_n,
+                        count(*) FILTER (WHERE decision = 'active' AND state = 'WARN') AS warn_n,
+                        count(*) FILTER (WHERE decision = 'active' AND state = 'CRIT') AS crit_n,
+                        count(*) FILTER (WHERE decision = 'active' AND state = 'UNKNOWN') AS unknown_n,
+                        count(*) FILTER (WHERE decision = 'active' AND ack <> '') AS acked_n,
+                        count(*) FILTER (WHERE decision = 'new') AS pending_n
                  FROM checks c
-                 WHERE c.site = h.site AND c.host = h.host AND c.decision = 'active'
+                 WHERE c.site = h.site AND c.host = h.host
                ) cnt ON true
                WHERE h.status = 'enabled'
                  AND ($1 = '' OR h.site = $1)
@@ -196,7 +198,8 @@ pub async fn hosts(
                       'warn', warn_n,
                       'crit', crit_n,
                       'unknown', unknown_n,
-                      'acked', acked_n
+                      'acked', acked_n,
+                      'pending', pending_n
                     )), '[]'::jsonb),
                     (SELECT coalesce(jsonb_agg(DISTINCT site ORDER BY site), '[]'::jsonb) FROM monitored_hosts WHERE status='enabled')
              FROM ordered",
@@ -271,9 +274,10 @@ pub async fn host_services(
         .query_one(
             "WITH all_svcs AS (
                SELECT c.id, c.service, c.state, c.state_code, c.state_type, c.attempt, c.max_attempts,
-                      c.value, c.unit, c.seen, c.changed, c.ack, c.ack_actor, c.ack_expires_at,
+                      c.value, c.unit, c.summary, c.seen, c.changed, c.ack, c.ack_actor, c.ack_expires_at,
                       c.rule_warn, c.rule_crit, c.rule_unit, c.rule_revision, c.decision,
                       coalesce(floor(extract(epoch from now() - c.seen))::bigint, -1) AS age_s,
+                      coalesce(floor(extract(epoch from now() - c.changed))::bigint, 0) AS state_age_s,
                       EXISTS (
                         SELECT 1 FROM downtimes d
                         WHERE d.site = c.site AND d.host = c.host
@@ -287,7 +291,7 @@ pub async fn host_services(
                SELECT * FROM all_svcs
                WHERE ($3 = '' OR state = $3 OR ($3 = 'PROBLEM' AND state <> 'OK') OR ($3 = 'ACK' AND ack <> ''))
                  AND ($4 = '' OR strpos(lower(service), lower($4)) > 0)
-               ORDER BY CASE state WHEN 'CRIT' THEN 0 WHEN 'WARN' THEN 1 WHEN 'UNKNOWN' THEN 2 ELSE 3 END, service
+               ORDER BY service ASC
              )
              SELECT jsonb_build_object(
                       'total', (SELECT count(*) FROM all_svcs),
@@ -295,7 +299,8 @@ pub async fn host_services(
                       'warn', (SELECT count(*) FROM all_svcs WHERE state='WARN'),
                       'crit', (SELECT count(*) FROM all_svcs WHERE state='CRIT'),
                       'unknown', (SELECT count(*) FROM all_svcs WHERE state='UNKNOWN'),
-                      'acked', (SELECT count(*) FROM all_svcs WHERE ack <> '')
+                      'acked', (SELECT count(*) FROM all_svcs WHERE ack <> ''),
+                      'pending', (SELECT count(*) FROM checks WHERE site = $1 AND host = $2 AND decision = 'new')
                     ),
                     coalesce((SELECT jsonb_agg(filtered) FROM filtered), '[]'::jsonb),
                     coalesce((SELECT jsonb_agg(d ORDER BY d.ends_at ASC)
@@ -584,6 +589,7 @@ pub async fn search(
             "checkmk-compat",
             Role::Operator,
         ),
+        ("Setup: Users & Passwords", "view", "users", Role::Admin),
         (
             "Setup: Production Cutover & Migration",
             "view",
@@ -2078,8 +2084,10 @@ pub async fn test_checkmk_compat(
         .map(|m| {
             serde_json::json!({
                 "service": m.id,
+                "state": m.state(),
                 "value": m.value,
-                "unit": format!("{:?}", m.unit)
+                "unit": format!("{:?}", m.unit),
+                "summary": m.summary.as_deref().unwrap_or("")
             })
         })
         .collect();
@@ -2716,4 +2724,278 @@ pub async fn evaluate_cutover(
     out["decision"] = Value::String(decision.as_str().to_string());
     out["reason"] = Value::String(reason.to_string());
     Ok(Json(out))
+}
+
+fn default_user_enabled() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+pub struct SaveUserRequest {
+    username: String,
+    #[serde(default)]
+    password: String,
+    role: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default = "default_user_enabled")]
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordRequest {
+    current_password: String,
+    new_password: String,
+}
+
+pub async fn list_users(
+    State(a): Shared,
+    Extension(user): Extension<identity::User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(jsonb_build_object(
+               'id', id,
+               'username', username,
+               'role', role,
+               'display_name', display_name,
+               'email', email,
+               'enabled', enabled,
+               'created', created,
+               'updated', updated
+             ) ORDER BY id ASC), '[]'::jsonb)
+             FROM local_users",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn save_user(
+    State(a): Shared,
+    Extension(user): Extension<identity::User>,
+    Json(req): Json<SaveUserRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let uname = req.username.trim().to_ascii_lowercase();
+    if !crate::auth_local::valid_username(&uname)
+        || !matches!(req.role.as_str(), "viewer" | "operator" | "admin")
+        || req.display_name.trim().len() > 100
+        || req.email.trim().len() > 120
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+    let display = req.display_name.trim().to_string();
+    let email = req.email.trim().to_string();
+    let existing = a
+        .db()
+        .query_opt(
+            "SELECT id, role, enabled FROM local_users WHERE username = $1::text",
+            &[&uname],
+        )
+        .await
+        .map_err(db_err)?;
+
+    let row = if let Some(cur) = existing {
+        let uid: i64 = cur.get(0);
+        let cur_role: String = cur.get(1);
+        let cur_enabled: bool = cur.get(2);
+        if cur_role == "admin" && cur_enabled && (req.role != "admin" || !req.enabled) {
+            let rem: i64 = a
+                .db()
+                .query_one(
+                    "SELECT count(*) FROM local_users WHERE role = 'admin' AND enabled = true AND id <> $1::bigint",
+                    &[&uid],
+                )
+                .await
+                .map_err(db_err)?
+                .get(0);
+            if rem == 0 {
+                return Err(Code::CONFLICT);
+            }
+        }
+        if !req.password.is_empty() {
+            if !(4..=128).contains(&req.password.len()) {
+                return Err(Code::BAD_REQUEST);
+            }
+            let uuid_hex: String = a
+                .db()
+                .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
+                .await
+                .map_err(db_err)?
+                .get(0);
+            let salt =
+                crate::auth_local::hex_decode(&uuid_hex).ok_or(Code::INTERNAL_SERVER_ERROR)?;
+            let pw = req.password.clone();
+            let hash =
+                tokio::task::spawn_blocking(move || crate::auth_local::hash_password(&pw, &salt))
+                    .await
+                    .map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
+            a.db()
+                .query_one(
+                    "UPDATE local_users
+                     SET password_hash = $2::text, role = $3::text, display_name = $4::text,
+                         email = $5::text, enabled = $6::bool, updated = now()
+                     WHERE id = $1::bigint
+                     RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'enabled', enabled, 'created', created, 'updated', updated)",
+                    &[&uid, &hash, &req.role, &display, &email, &req.enabled],
+                )
+                .await
+                .map_err(db_err)?
+        } else {
+            a.db()
+                .query_one(
+                    "UPDATE local_users
+                     SET role = $2::text, display_name = $3::text,
+                         email = $4::text, enabled = $5::bool, updated = now()
+                     WHERE id = $1::bigint
+                     RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'enabled', enabled, 'created', created, 'updated', updated)",
+                    &[&uid, &req.role, &display, &email, &req.enabled],
+                )
+                .await
+                .map_err(db_err)?
+        }
+    } else {
+        if !(4..=128).contains(&req.password.len()) {
+            return Err(Code::BAD_REQUEST);
+        }
+        let uuid_hex: String = a
+            .db()
+            .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
+            .await
+            .map_err(db_err)?
+            .get(0);
+        let salt = crate::auth_local::hex_decode(&uuid_hex).ok_or(Code::INTERNAL_SERVER_ERROR)?;
+        let pw = req.password.clone();
+        let hash =
+            tokio::task::spawn_blocking(move || crate::auth_local::hash_password(&pw, &salt))
+                .await
+                .map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
+        a.db()
+            .query_one(
+                "INSERT INTO local_users(username, password_hash, role, display_name, email, enabled)
+                 VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::bool)
+                 RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'enabled', enabled, 'created', created, 'updated', updated)",
+                &[&uname, &hash, &req.role, &display, &email, &req.enabled],
+            )
+            .await
+            .map_err(db_err)?
+    };
+    if !req.enabled {
+        let _ = a
+            .db()
+            .execute(
+                "DELETE FROM user_sessions WHERE username = $1::text",
+                &[&uname],
+            )
+            .await;
+    }
+    let _ = a
+        .db()
+        .execute(
+            "INSERT INTO access_audit(actor, role, action, status) VALUES ($1::text, 'admin', $2::text, 200)",
+            &[&user.actor, &format!("POST /api/ultimate/users ({uname})")],
+        )
+        .await;
+    Ok(Json(row.get(0)))
+}
+
+pub async fn delete_user(
+    State(a): Shared,
+    Extension(user): Extension<identity::User>,
+    Path(id): Path<i64>,
+) -> Result<Code> {
+    user.require(Role::Admin)?;
+    let target = a
+        .db()
+        .query_opt(
+            "SELECT username, role, enabled FROM local_users WHERE id = $1::bigint",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let uname: String = target.get(0);
+    let role: String = target.get(1);
+    let enabled: bool = target.get(2);
+    if user.actor == format!("local/{uname}") {
+        return Err(Code::CONFLICT);
+    }
+    if role == "admin" && enabled {
+        let rem: i64 = a
+            .db()
+            .query_one(
+                "SELECT count(*) FROM local_users WHERE role = 'admin' AND enabled = true AND id <> $1::bigint",
+                &[&id],
+            )
+            .await
+            .map_err(db_err)?
+            .get(0);
+        if rem == 0 {
+            return Err(Code::CONFLICT);
+        }
+    }
+    a.db()
+        .execute("DELETE FROM local_users WHERE id = $1::bigint", &[&id])
+        .await
+        .map_err(db_err)?;
+    Ok(Code::NO_CONTENT)
+}
+
+pub async fn change_password(
+    State(a): Shared,
+    Extension(user): Extension<identity::User>,
+    Json(req): Json<ChangePasswordRequest>,
+) -> Result<Code> {
+    let Some(uname) = user.actor.strip_prefix("local/") else {
+        return Err(Code::BAD_REQUEST);
+    };
+    if req.current_password.is_empty() || !(4..=128).contains(&req.new_password.len()) {
+        return Err(Code::BAD_REQUEST);
+    }
+    let row = a
+        .db()
+        .query_opt(
+            "SELECT id, password_hash FROM local_users WHERE username = $1::text AND enabled = true",
+            &[&uname],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let uid: i64 = row.get(0);
+    let current_hash: String = row.get(1);
+    let cur_pw = req.current_password.clone();
+    let ok = tokio::task::spawn_blocking(move || {
+        crate::auth_local::verify_password(&cur_pw, &current_hash)
+    })
+    .await
+    .unwrap_or(false);
+    if !ok {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let uuid_hex: String = a
+        .db()
+        .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
+        .await
+        .map_err(db_err)?
+        .get(0);
+    let salt = crate::auth_local::hex_decode(&uuid_hex).ok_or(Code::INTERNAL_SERVER_ERROR)?;
+    let new_pw = req.new_password.clone();
+    let new_hash =
+        tokio::task::spawn_blocking(move || crate::auth_local::hash_password(&new_pw, &salt))
+            .await
+            .map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
+    a.db()
+        .execute(
+            "UPDATE local_users SET password_hash = $2::text, updated = now() WHERE id = $1::bigint",
+            &[&uid, &new_hash],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Code::NO_CONTENT)
 }

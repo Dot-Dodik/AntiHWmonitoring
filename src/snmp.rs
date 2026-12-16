@@ -65,6 +65,8 @@ pub async fn snapshot(site: &str, host: &str, addr: &str) -> Option<Snapshot> {
             value: Some(uptime(&out.stdout)?),
             unit: Unit::Seconds,
             limits: None,
+            summary: None,
+            state_override: None,
         }],
         inventory: None,
     })

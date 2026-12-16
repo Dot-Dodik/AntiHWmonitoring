@@ -174,6 +174,7 @@ Profil **Eco** (120 detik), **Balanced** (60 detik), dan **Performance** (60 det
 - [x] Tuntaskan verifikasi paritas penuh AddOn native `v8.0.0`: `src/parity.rs`, `/api/ultimate/addon-parity`, perluasan `scripts/verify-addon-parity.py` (`WIB`/`WITA`/`WIT`, CSV formula guard, 5 cakupan `.xlsx`), dan menu `#navAddonParity`.
 - [x] Sediakan modul kapasitas 10.000 host & profil biaya modul `v9.0.0`: `src/capacity.rs`, `/api/ultimate/capacity`, opsi `--batch` di `scripts/endurance.py`, dan menu `#navCapacity`.
 - [x] Tuntaskan kesiapan produksi & cutover `v10.0.0`: `src/cutover.rs`, `src/migration_21.sql`, `/api/ultimate/cutover*`, `scripts/preflight-cutover.sh`, `#navCutover`, dan dokumen penuh `PRD.md`.
+- [x] Hadirkan pengalaman Checkmk Raw `v10.1.0`: login username/password lokal (`cmkadmin` PBKDF2 + cookie `HttpOnly`), CRUD **Users & passwords**, tampilan `All hosts` 8 kolom, `Services of host` 7 kolom + grafik inline + `Perf-O-Meter`, serta parser `<<<local>>>` + `checks.summary`.
 - [ ] Eksekusi fisik 24 jam penuh (`scripts/endurance.py 24h`) di mesin lab terpisah serta perpindahan gelombang produksi sesuai persetujuan tertulis pemilik server.
 
 **Data produksi yang masih perlu divalidasi di lab** meliputi interval polling aktual, ukuran respons agen per host, jumlah metrik per layanan, kebutuhan retensi riil, jumlah operator serentak, serta kompatibilitas plugin lokal. Pengembangan navigasi, tabel, dan state machine dapat langsung dimulai memakai data sintetis.

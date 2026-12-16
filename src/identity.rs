@@ -153,14 +153,32 @@ impl User {
     }
 }
 
+fn parse_role(s: &str) -> Option<Role> {
+    match s {
+        "viewer" => Some(Role::Viewer),
+        "operator" => Some(Role::Operator),
+        "admin" => Some(Role::Admin),
+        _ => None,
+    }
+}
+
 fn bearer(h: &HeaderMap) -> Option<&str> {
     h.get("authorization")?
         .to_str()
         .ok()?
         .strip_prefix("Bearer ")
 }
+
+fn bearer_or_cookie(h: &HeaderMap) -> Option<&str> {
+    bearer(h).or_else(|| {
+        h.get("cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(crate::auth_local::extract_session_cookie)
+    })
+}
+
 async fn identify(a: &App, h: &HeaderMap) -> Result<User> {
-    let key = bearer(h).ok_or(Code::UNAUTHORIZED)?;
+    let key = bearer_or_cookie(h).ok_or(Code::UNAUTHORIZED)?;
     let is_admin = rustmon::secret_eq(key, &a.admin);
     let is_operator = a
         .operator
@@ -176,6 +194,28 @@ async fn identify(a: &App, h: &HeaderMap) -> Result<User> {
         Role::Operator
     } else if is_viewer {
         Role::Viewer
+    } else if key.starts_with("u.") && key.len() == 66 {
+        let row = a
+            .db()
+            .query_opt(
+                "SELECT u.username, u.role
+                 FROM user_sessions s
+                 JOIN local_users u ON u.id = s.user_id
+                 WHERE s.id = encode(sha256(convert_to($1, 'UTF8')), 'hex')
+                   AND s.expires > now()
+                   AND u.enabled = true",
+                &[&key],
+            )
+            .await
+            .map_err(db_err)?
+            .ok_or(Code::UNAUTHORIZED)?;
+        let name: String = row.get(0);
+        let role_str: String = row.get(1);
+        let role = parse_role(&role_str).ok_or(Code::FORBIDDEN)?;
+        return Ok(User {
+            actor: format!("local/{name}"),
+            role,
+        });
     } else {
         let directory = a.directory.as_ref().ok_or(Code::UNAUTHORIZED)?;
         if !key.starts_with("s.") || key.len() != 66 {
@@ -205,8 +245,101 @@ pub async fn login(
     State(a): Shared,
     Json(c): Json<Credentials>,
 ) -> Result<impl axum::response::IntoResponse> {
-    let directory = a.directory.as_ref().ok_or(Code::NOT_FOUND)?;
-    let name = c.username.to_ascii_lowercase();
+    let name = c.username.trim().to_ascii_lowercase();
+    if name.is_empty() || name.len() > 64 || c.password.is_empty() || c.password.len() > 128 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let local_row = a
+        .db()
+        .query_opt(
+            "SELECT id, password_hash, role, display_name, enabled FROM local_users WHERE username = $1",
+            &[&name],
+        )
+        .await
+        .map_err(db_err)?;
+    if let Some(row) = local_row {
+        let now = Instant::now();
+        let (bucket, limit) = rate_bucket(true, &name);
+        {
+            let mut guard = a
+                .local_failures
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if !rate_allowed(&mut guard, bucket, limit, now) {
+                return Err(Code::TOO_MANY_REQUESTS);
+            }
+        }
+        let uid: i64 = row.get(0);
+        let hash: String = row.get(1);
+        let role_str: String = row.get(2);
+        let display_name: String = row.get(3);
+        let enabled: bool = row.get(4);
+        let pw = c.password.clone();
+        let valid =
+            tokio::task::spawn_blocking(move || crate::auth_local::verify_password(&pw, &hash))
+                .await
+                .unwrap_or(false);
+        if !enabled || !valid {
+            let mut guard = a
+                .local_failures
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            record_failure(&mut guard, bucket, Instant::now());
+            return Err(Code::UNAUTHORIZED);
+        }
+        {
+            let mut guard = a
+                .local_failures
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            clear_failures(&mut guard, &name);
+        }
+        let token_row = a
+            .db()
+            .query_one(
+                "WITH material AS (
+                    SELECT 'u.' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '') AS token
+                 ),
+                 saved AS (
+                    INSERT INTO user_sessions(id, user_id, username, role, expires)
+                    SELECT encode(sha256(convert_to(token, 'UTF8')), 'hex'), $1::bigint, $2::text, $3::text, now() + interval '12 hours'
+                    FROM material
+                 )
+                 SELECT token FROM material",
+                &[&uid, &name, &role_str],
+            )
+            .await
+            .map_err(db_err)?;
+        let token: String = token_row.get(0);
+        let cookie =
+            crate::auth_local::build_session_cookie(&token, crate::auth_local::SESSION_TTL_SECS);
+        return Ok((
+            [
+                ("cache-control", "no-store".to_string()),
+                ("set-cookie", cookie),
+            ],
+            Json(serde_json::json!({
+                "token": token,
+                "username": name,
+                "role": role_str,
+                "display_name": display_name,
+            })),
+        ));
+    }
+
+    let Some(directory) = a.directory.as_ref() else {
+        let now = Instant::now();
+        let (bucket, limit) = rate_bucket(false, &name);
+        let mut guard = a
+            .local_failures
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !rate_allowed(&mut guard, bucket, limit, now) {
+            return Err(Code::TOO_MANY_REQUESTS);
+        }
+        record_failure(&mut guard, bucket, now);
+        return Err(Code::UNAUTHORIZED);
+    };
     let role = tokio::time::timeout(Duration::from_secs(6), directory.bind(&name, &c.password))
         .await
         .map_err(|_| Code::GATEWAY_TIMEOUT)??;
@@ -214,21 +347,38 @@ pub async fn login(
     saved AS (INSERT INTO directory_sessions(digest,username) SELECT sha256(convert_to(token,'UTF8')),$1 FROM material)
     SELECT token FROM material",&[&name]).await.map_err(db_err)?;
     let token: String = row.get(0);
+    let cookie = crate::auth_local::build_session_cookie(&token, 28_800);
     Ok((
-        [("cache-control", "no-store")],
-        Json(serde_json::json!({"token":token,"role":role.label()})),
+        [
+            ("cache-control", "no-store".to_string()),
+            ("set-cookie", cookie),
+        ],
+        Json(
+            serde_json::json!({"token":token,"username":name,"role":role.label(),"display_name":name}),
+        ),
     ))
 }
-pub async fn logout(State(a): Shared, h: HeaderMap) -> Result<Code> {
-    let key = bearer(&h).ok_or(Code::UNAUTHORIZED)?;
-    a.db()
-        .execute(
-            "DELETE FROM directory_sessions WHERE digest=sha256(convert_to($1,'UTF8'))",
-            &[&key],
-        )
-        .await
-        .map_err(db_err)?;
-    Ok(Code::NO_CONTENT)
+pub async fn logout(State(a): Shared, h: HeaderMap) -> Result<impl axum::response::IntoResponse> {
+    if let Some(key) = bearer_or_cookie(&h) {
+        a.db()
+            .execute(
+                "DELETE FROM user_sessions WHERE id = encode(sha256(convert_to($1, 'UTF8')), 'hex')",
+                &[&key],
+            )
+            .await
+            .map_err(db_err)?;
+        a.db()
+            .execute(
+                "DELETE FROM directory_sessions WHERE digest=sha256(convert_to($1,'UTF8'))",
+                &[&key],
+            )
+            .await
+            .map_err(db_err)?;
+    }
+    Ok((
+        Code::NO_CONTENT,
+        [("set-cookie", crate::auth_local::clear_session_cookie())],
+    ))
 }
 
 pub async fn guard(State(a): Shared, mut req: Request, next: Next) -> Result<Response> {

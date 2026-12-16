@@ -67,16 +67,25 @@
 </head>
 <body>
   <section id="loginBox" class="login-card">
-    <h2>RustMon Historical Excel Exporter</h2>
-    <p>Masukkan token Viewer, Operator, atau Admin untuk mengakses katalog dan unduh laporan.</p>
-    <form id="tokenForm">
-      <div class="lbl"><span>Token Akses</span></div>
-      <input id="loginToken" type="password" autocomplete="off" required placeholder="Bearer token" style="margin-bottom:10px" />
+    <h2>Checkmk Raw · Excel Exporter</h2>
+    <p>Masuk menggunakan Username dan Password Checkmk / RustMon (sesi otomatis dibagikan dari Dashboard).</p>
+    <form id="cmkExpForm">
+      <div class="lbl"><span>Username</span></div>
+      <input id="expUser" type="text" autocomplete="username" required value="cmkadmin" placeholder="cmkadmin" style="margin-bottom:8px" />
+      <div class="lbl"><span>Password</span></div>
+      <input id="expPass" type="password" autocomplete="current-password" required placeholder="••••••••" style="margin-bottom:10px" />
       <div style="display:flex;gap:8px">
-        <button class="btn-dl primary" type="submit" style="flex:1">Masuk</button>
+        <button class="btn-dl primary" type="submit" style="flex:1">Login</button>
         <a class="nav-pill" href="/" style="display:flex;align-items:center">Dashboard</a>
       </div>
     </form>
+    <details id="tokenBox" style="margin-top:12px">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--sub)">Masuk dengan API Token (opsional)</summary>
+      <form id="tokenForm" style="margin-top:8px">
+        <input id="loginToken" type="password" autocomplete="off" required placeholder="Bearer token" style="margin-bottom:8px" />
+        <button class="btn-dl primary" type="submit" style="width:100%">Masuk Token</button>
+      </form>
+    </details>
     <details id="ldapBox" hidden style="margin-top:14px">
       <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--sub)">Masuk dengan LDAP</summary>
       <form id="ldapForm" style="margin-top:10px">
@@ -250,10 +259,10 @@
       const headers = new Headers(opts.headers || {});
       const tok = getToken();
       if (tok && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + tok);
-      const res = await fetch(url, { ...opts, headers, cache: 'no-store' });
+      const res = await fetch(url, { ...opts, headers, credentials: 'same-origin', cache: 'no-store' });
       if (res.status === 401) {
         setToken('');
-        showLogin('Sesi tidak valid atau berakhir. Silakan masuk kembali.');
+        showLogin(opts.silent ? '' : 'Sesi tidak valid atau berakhir. Silakan masuk kembali.');
         throw new Error('Unauthorized');
       }
       return res;
@@ -261,7 +270,11 @@
     async function doLogout() {
       const tok = getToken();
       try {
-        if (tok.startsWith('s.')) await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
+        await fetch('/api/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: tok ? { Authorization: 'Bearer ' + tok } : {}
+        });
       } catch {}
       setToken('');
       location.reload();
@@ -511,6 +524,26 @@
     }
 
     document.getElementById('ldapBox').hidden = !(location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname));
+    document.getElementById('cmkExpForm').onsubmit = async (e) => {
+      e.preventDefault();
+      document.getElementById('loginErr').textContent = '';
+      const password = document.getElementById('expPass').value;
+      document.getElementById('expPass').value = '';
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: document.getElementById('expUser').value.trim(), password })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        setToken(data.token || '');
+        await loadCatalog();
+      } catch {
+        document.getElementById('loginErr').textContent = 'Username atau password salah.';
+      }
+    };
     document.getElementById('tokenForm').onsubmit = async (e) => {
       e.preventDefault();
       document.getElementById('loginErr').textContent = '';
@@ -525,12 +558,13 @@
       try {
         const res = await fetch('/api/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: document.getElementById('ldapUid').value.trim(), password })
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
-        setToken(data.token);
+        setToken(data.token || '');
         await loadCatalog();
       } catch {
         document.getElementById('loginErr').textContent = 'Login LDAP gagal.';
@@ -538,11 +572,7 @@
     };
 
     applyPreset(2592000, document.querySelector('[data-sec="2592000"]'));
-    if (getToken()) {
-      loadCatalog();
-    } else {
-      showLogin();
-    }
+    loadCatalog().catch(() => {});
   </script>
 </body>
 </html>

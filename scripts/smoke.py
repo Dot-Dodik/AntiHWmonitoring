@@ -440,3 +440,63 @@ wave_ready = api('ultimate/cutover', admin, dict(
 prom_res = api('ultimate/cutover/' + str(wave_ready['id']) + '/evaluate', admin, dict(drift_pct=0.2, p95_ms=95.0, duplicate_alerts=0))
 assert prom_res['decision'] == 'promote' and prom_res['notification_authority'] == 'rustmon'
 print('PASS v10.0.0 production cutover safety gates API')
+
+# Stage 12. v10.1.0 Checkmk Raw username/password login, cookie auth, user CRUD & <<<local>>> summary pipeline.
+import http.cookiejar as cj
+jar = cj.CookieJar()
+opener = u.build_opener(u.HTTPCookieProcessor(jar))
+adm_user = os.getenv('ADMIN_USER', 'cmkadmin')
+adm_pw = os.getenv('ADMIN_PASSWORD') or admin
+login_req = u.Request(
+    url + '/api/login',
+    data=json.dumps({'username': adm_user, 'password': adm_pw}).encode(),
+    method='POST',
+    headers={'Content-Type': 'application/json'},
+)
+with opener.open(login_req, timeout=10) as lres:
+    assert lres.status == 200
+    lbody = json.loads(lres.read())
+assert lbody['role'] == 'admin' and lbody['username'] == adm_user
+assert any(c.name == 'rustmon_session' for c in jar), 'missing rustmon_session cookie'
+with opener.open(u.Request(url + '/api/dashboard', method='GET'), timeout=10) as dres:
+    assert dres.status == 200 and json.loads(dres.read())['actor'] == 'local/' + adm_user
+
+users_before = api('ultimate/users')
+assert any(x['username'] == adm_user for x in users_before)
+op_name = 'op-' + uuid.uuid4().hex[:8]
+created_u = api('ultimate/users', admin, dict(
+    username=op_name,
+    password='PassWord123!',
+    role='operator',
+    display_name='Operator Checkmk',
+    enabled=True,
+))
+assert created_u['username'] == op_name and created_u['role'] == 'operator'
+op_login = api('login', admin, dict(username=op_name, password='PassWord123!'))
+api('ultimate/users/password', op_login['token'], dict(
+    current_password='PassWord123!',
+    new_password='NewPass456!',
+), expect=204)
+op_login2 = api('login', admin, dict(username=op_name, password='NewPass456!'))
+assert op_login2['role'] == 'operator'
+api('ultimate/users/' + str(created_u['id']), admin, expect=204, method='DELETE')
+
+cmk_local_res = api('ultimate/checkmk/test', admin, dict(
+    site='compat',
+    host='srv-local-01',
+    payload=(
+        "<<<check_mk>>>\nVersion: 2.5.0p14\nAgentOS: windows\n"
+        "<<<uptime>>>\n1800\n"
+        "<<<local>>>\n"
+        "0 \"Agent_Status\" - Agent: V1.3.8 | Role: Branch Client\n"
+        "1 \"RAM_Usage\" ram_pct=78.5%;75;90 RAM 78.5% Used | Peak: 80%\n"
+        "2 \"Health_Battery\" health=0%;40;20 Health: 0% | Remark: Battery Drop/Dead\n"
+    ),
+))
+assert cmk_local_res['compatible'] is True
+svcs_map = {s['service']: s for s in cmk_local_res['discovered_services']}
+assert svcs_map['Agent_Status']['state'] == 'OK'
+assert 'Branch Client' in svcs_map['Agent_Status']['summary']
+assert svcs_map['RAM_Usage']['state'] == 'WARN'
+assert svcs_map['Health_Battery']['state'] == 'CRIT'
+print('PASS v10.1.0 local auth, cookie session, user CRUD & Checkmk <<<local>>> summary pipeline')

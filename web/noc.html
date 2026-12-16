@@ -249,18 +249,32 @@
 </head>
 <body>
   <section id="loginBox" class="login-card">
-    <h2>RustMon NOC Command Center</h2>
-    <p>Masukkan token Viewer, Operator, atau Admin, atau masuk melalui LDAP jika diaktifkan server.</p>
-    <form id="tokenForm">
+    <h2>Checkmk Raw · NOC Command Center</h2>
+    <p>Masuk menggunakan Username dan Password Checkmk / RustMon (sesi otomatis dibagikan dari Dashboard).</p>
+    <form id="cmkNocForm">
+      <div class="field" style="margin-bottom:8px">
+        <label>Username</label>
+        <input id="nocUser" type="text" autocomplete="username" required value="cmkadmin" placeholder="cmkadmin" />
+      </div>
       <div class="field" style="margin-bottom:10px">
-        <label>Token Akses</label>
-        <input id="loginToken" type="password" autocomplete="off" required placeholder="Bearer token" />
+        <label>Password</label>
+        <input id="nocPass" type="password" autocomplete="current-password" required placeholder="••••••••" />
       </div>
       <div class="login-row">
-        <button class="btn btn-primary" type="submit">Masuk NOC</button>
+        <button class="btn btn-primary" type="submit">Login NOC</button>
         <a class="btn" href="/">Dashboard Utama</a>
       </div>
     </form>
+    <details id="tokenBox" style="margin-top:12px">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-sub)">Masuk dengan API Token (opsional)</summary>
+      <form id="tokenForm" style="margin-top:8px">
+        <div class="field" style="margin-bottom:8px">
+          <label>Token Akses</label>
+          <input id="loginToken" type="password" autocomplete="off" required placeholder="Bearer token" />
+        </div>
+        <button class="btn btn-primary" type="submit">Masuk Token</button>
+      </form>
+    </details>
     <details id="ldapBox" hidden style="margin-top:14px">
       <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-sub)">Masuk dengan LDAP</summary>
       <form id="ldapForm" style="margin-top:10px">
@@ -638,10 +652,10 @@
       if (tok && !headers.has('Authorization')) {
         headers.set('Authorization', 'Bearer ' + tok);
       }
-      const res = await fetch(url, { ...opts, headers, cache: 'no-store' });
+      const res = await fetch(url, { ...opts, headers, credentials: 'same-origin', cache: 'no-store' });
       if (res.status === 401) {
         setToken('');
-        showLogin('Sesi tidak valid atau sudah berakhir. Silakan masuk kembali.');
+        showLogin(opts.silent ? '' : 'Sesi tidak valid atau sudah berakhir. Silakan masuk kembali.');
         throw new Error('Unauthorized');
       }
       return res;
@@ -650,7 +664,11 @@
     async function doLogout() {
       const tok = getToken();
       try {
-        if (tok.startsWith('s.')) await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
+        await fetch('/api/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: tok ? { Authorization: 'Bearer ' + tok } : {}
+        });
       } catch {}
       setToken('');
       location.reload();
@@ -1394,6 +1412,27 @@
     }
 
     document.getElementById('ldapBox').hidden = !(location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname));
+    document.getElementById('cmkNocForm').onsubmit = async (e) => {
+      e.preventDefault();
+      document.getElementById('loginErr').textContent = '';
+      const password = document.getElementById('nocPass').value;
+      document.getElementById('nocPass').value = '';
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: document.getElementById('nocUser').value.trim(), password })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        setToken(data.token || '');
+        await fetchContacts();
+        await fetchOverview();
+      } catch {
+        document.getElementById('loginErr').textContent = 'Username atau password salah.';
+      }
+    };
     document.getElementById('tokenForm').onsubmit = async (e) => {
       e.preventDefault();
       document.getElementById('loginErr').textContent = '';
@@ -1409,12 +1448,13 @@
       try {
         const res = await fetch('/api/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: document.getElementById('ldapUid').value.trim(), password })
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
-        setToken(data.token);
+        setToken(data.token || '');
         await fetchContacts();
         await fetchOverview();
       } catch {
@@ -1426,11 +1466,7 @@
     setInterval(() => {
       document.getElementById('clockLabel').textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
     }, 1000);
-    if (getToken()) {
-      fetchContacts().then(() => fetchOverview());
-    } else {
-      showLogin();
-    }
+    fetchContacts({ silent: true }).then(() => fetchOverview()).catch(() => {});
     setPoll(10);
   </script>
 </body>

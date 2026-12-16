@@ -121,6 +121,11 @@ pub async fn store(
     let vals: Vec<_> = r.metrics.iter().map(|m| m.value).collect();
     let states: Vec<_> = r.metrics.iter().map(|m| m.state()).collect();
     let units: Vec<_> = r.metrics.iter().map(|m| m.unit.symbol()).collect();
+    let summaries: Vec<_> = r
+        .metrics
+        .iter()
+        .map(|m| m.summary.as_deref().unwrap_or(""))
+        .collect();
     let mode = if rev.is_some() { "pull" } else { "push" };
     let writer = a.writers.next();
     if replay {
@@ -147,7 +152,7 @@ pub async fn store(
             &writer.report,
             &[
                 &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units, &stamp,
-                &inv_json,
+                &inv_json, &summaries,
             ],
         )
         .await

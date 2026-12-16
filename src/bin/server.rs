@@ -15,6 +15,8 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{Client, NoTls};
 type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
+#[path = "../auth_local.rs"]
+mod auth_local;
 #[path = "../capacity.rs"]
 mod capacity;
 #[path = "../compat.rs"]
@@ -46,6 +48,7 @@ struct App {
     viewer: Option<String>,
     operator: Option<String>,
     host_tokens: std::collections::HashMap<String, String>,
+    local_failures: std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Instant>>>,
 }
 impl App {
     pub fn db(&self) -> &Client {
@@ -99,6 +102,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (19, include_str!("../migration_19.sql")),
     (20, include_str!("../migration_20.sql")),
     (21, include_str!("../migration_21.sql")),
+    (22, include_str!("../migration_22.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -482,6 +486,30 @@ async fn main() {
             }
         }
         tx.commit().await.expect("commit migration");
+        let seed_user = std::env::var("ADMIN_USER")
+            .ok()
+            .filter(|s| auth_local::valid_username(s.trim()))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| "cmkadmin".to_string());
+        let seed_pass = std::env::var("ADMIN_PASSWORD")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| admin.clone());
+        let uuid_hex: String = db
+            .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
+            .await
+            .expect("seed salt")
+            .get(0);
+        let salt = auth_local::hex_decode(&uuid_hex).expect("salt hex");
+        let pass_hash = auth_local::hash_password(&seed_pass, &salt);
+        db.execute(
+            "INSERT INTO local_users(username, password_hash, role, display_name)
+             VALUES ($1, $2, 'admin', 'Checkmk Administrator')
+             ON CONFLICT (username) DO NOTHING",
+            &[&seed_user, &pass_hash],
+        )
+        .await
+        .expect("seed admin user");
     }
     let pull = management::Pull::load();
     let host_tokens = if role == "worker" {
@@ -521,6 +549,7 @@ async fn main() {
         viewer,
         operator,
         host_tokens,
+        local_failures: std::sync::Mutex::new(std::collections::HashMap::new()),
         writers: ingestion::Writers::open().await,
         readers: ingestion::Readers::open(db, role == "worker").await,
         ultimate: ultimate::EngineState::new(),
@@ -666,6 +695,7 @@ async fn main() {
                 };
                 let purge_sql = format!(
                     "DELETE FROM directory_sessions WHERE expires<=now();
+                     DELETE FROM user_sessions WHERE expires<=now();
                      DELETE FROM access_audit WHERE ts<now()-interval '{aud_d} days';
                      DELETE FROM samples WHERE ts<now()-interval '{raw_d} days';
                      DELETE FROM samples_5m WHERE bucket<now()-interval '{m5_d} days';
@@ -792,6 +822,15 @@ async fn main() {
         .route(
             "/api/ultimate/cutover/{id}/evaluate",
             post(ultimate::evaluate_cutover),
+        )
+        .route(
+            "/api/ultimate/users",
+            get(ultimate::list_users).post(ultimate::save_user),
+        )
+        .route("/api/ultimate/users/{id}", delete(ultimate::delete_user))
+        .route(
+            "/api/ultimate/users/password",
+            post(ultimate::change_password),
         )
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),

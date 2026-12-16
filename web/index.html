@@ -3,19 +3,19 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>AntiHWmonitoring · Checkmk Ultimate Console v10.0</title>
+  /><title>Checkmk Raw · AntiHWmonitoring v10.1</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      background: #101619;
+      background: #11181d;
       color: #eef2f3;
-      font: 14px Arial, sans-serif;
-      --green: #25d798;
-      --line: #334046;
-      --panel: #20292e;
-      --panel2: #192327;
-      --muted: #afbdc4;
+      font: 13px Arial, sans-serif;
+      --green: #13d389;
+      --line: #2d3942;
+      --panel: #1c242b;
+      --panel2: #171f25;
+      --muted: #9eb0ba;
     }
     body.theme-slate {
       background: #161d24;
@@ -194,10 +194,68 @@
     .legend b { margin-left: auto; font-variant-numeric: tabular-nums; }
     .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
     .scroll { overflow: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; white-space: nowrap; }
-    td, th { padding: 9px 10px; border-bottom: 1px solid #324046; }
-    th { font-weight: 500; color: #b8c7cd; background: #1a2328; }
-    .link { color: #66dfb4; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; text-align: left; white-space: nowrap; }
+    td, th { padding: 8px 10px; border-bottom: 1px solid #28333b; vertical-align: middle; }
+    th { font-weight: 600; color: #b9c9d2; background: #182026; border-bottom: 2px solid #2e3c45; }
+    tbody tr:nth-child(odd) { background: #171f25; }
+    tbody tr:nth-child(even) { background: #1c242b; }
+    tbody tr:hover { background: #26343e; }
+    .link { color: #13d389; cursor: pointer; }
+    .cmkCount {
+      display: inline-block;
+      min-width: 28px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: bold;
+      text-align: center;
+      border: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .cmkCount.zero { background: #232d35; color: #677a85; cursor: default; }
+    .cmkSummary { white-space: normal; max-width: 520px; line-height: 1.4; color: #dce4e8; }
+    .cmkPipe { color: #13d389; font-weight: bold; padding: 0 3px; }
+    .perfMeter {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 128px;
+    }
+    .perfTrack {
+      width: 72px;
+      height: 10px;
+      background: #0e1418;
+      border: 1px solid #303e47;
+      border-radius: 2px;
+      overflow: hidden;
+      flex: none;
+    }
+    .perfFill { height: 100%; display: block; }
+    .svcGraphRow td { background: #12191f !important; padding: 12px 16px; border-bottom: 2px solid #13d38944; }
+    .iconBtn {
+      background: #232e36;
+      border: 1px solid #384853;
+      padding: 2px 6px;
+      font-size: 11px;
+      border-radius: 3px;
+      margin-right: 3px;
+    }
+    .cmkLoginCard {
+      border-top: 3px solid var(--green);
+      border-bottom: 3px solid var(--green);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    }
+    .cmkLoginBrand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      background: #171f25;
+      border-bottom: 1px solid #2b3842;
+    }
+    .cmkLoginBrand strong { color: var(--green); font-size: 16px; letter-spacing: 0.4px; }
+    .cmkLoginField { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .cmkLoginField span { font-size: 12px; color: #b9c9d2; font-weight: 600; }
     .badge {
       font-size: 11px;
       padding: 3px 7px;
@@ -290,7 +348,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v10.0</small>
+        <small style="color:#082018">v10.1</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -319,7 +377,11 @@
       <button type="button" class="sideBtn" id="navCutover" onclick="showCutover()"><span>Production cutover</span></button>
       <button type="button" class="sideBtn" id="navAgents" onclick="showAgentPackages()"><span>Agent packages</span></button>
       <button type="button" class="sideBtn" id="navWorkers" onclick="showWorkers()"><span>Poll workers</span></button>
+      <button type="button" class="sideBtn admin-only" id="navSetupUsers" onclick="showUsersSetup()"><span>Users &amp; passwords</span></button>
       <button type="button" class="sideBtn admin-only" id="navAudit" onclick="$('audit').click()"><span>Access audit</span></button>
+
+      <div class="sideGroup">User</div>
+      <button type="button" class="sideBtn" id="navMyPassword" onclick="showChangePassword()"><span>Change password</span></button>
 
       <div class="sideGroup">Customize</div>
       <button type="button" class="sideBtn" id="saveViewBtn" onclick="saveCurrentView()"><span>+ Save current view</span></button>
@@ -329,15 +391,37 @@
     </nav>
 
     <main id="appBody">
-      <article id="login">
-        <h3>AntiHWmonitoring v10.0 · Login</h3>
-        <form class="pad" id="signin">
-          <p>Masukkan token Viewer, Operator, atau Admin.</p>
-          <div class="row">
-            <input id="key" type="password" autocomplete="off" required aria-label="Token akses" />
-            <button class="green">Masuk</button>
+      <article id="login" class="cmkLoginCard">
+        <div class="cmkLoginBrand">
+          <strong>Checkmk Raw · AntiHWmonitoring</strong>
+          <small>v10.1</small>
+        </div>
+        <form class="pad" id="cmkLoginForm">
+          <p class="muted" style="margin-top:0">Masuk menggunakan Username dan Password akun Checkmk / RustMon.</p>
+          <label class="cmkLoginField">
+            <span>Username:</span>
+            <input id="cmkUser" name="username" autocomplete="username" required placeholder="cmkadmin" value="cmkadmin" />
+          </label>
+          <label class="cmkLoginField">
+            <span>Password:</span>
+            <input id="cmkPass" name="password" type="password" autocomplete="current-password" required placeholder="••••••••" />
+          </label>
+          <div class="row" style="margin-bottom:0">
+            <button type="submit" class="green" id="cmkLoginBtn" style="flex:1">Login</button>
           </div>
+          <p id="loginMsg" class="err" role="alert" style="margin:8px 0 0"></p>
         </form>
+        <form class="pad" id="signin" hidden>
+          <input id="key" type="password" autocomplete="off" aria-label="Token akses" />
+          <button class="green">Masuk</button>
+        </form>
+        <details class="pad" id="tokenFallback">
+          <summary>Masuk dengan API Token (opsional)</summary>
+          <div class="row" style="margin-bottom:0">
+            <input id="tokenManualInput" type="password" autocomplete="off" placeholder="Bearer token admin/operator/viewer" style="flex:1" />
+            <button type="button" class="chip" id="tokenManualBtn">Masuk Token</button>
+          </div>
+        </details>
         <details class="pad" id="directory" hidden>
           <summary>Masuk dengan LDAP</summary>
           <form id="directoryLogin" class="pad">
@@ -346,6 +430,9 @@
             <button class="green">Masuk LDAP</button>
           </form>
         </details>
+        <div class="pad" style="padding-top:6px;border-top:1px solid #28333b;font-size:11px;color:#8fa3ad">
+          Version: 2.5.0p14 · RustMon Engine v10.1
+        </div>
       </article>
 
       <div id="error" class="err" role="alert"></div>
@@ -435,14 +522,14 @@
                   <table>
                     <thead>
                       <tr>
-                        <th><input type="checkbox" id="uhSelectAll" aria-label="Pilih semua host di halaman"></th>
-                        <th>State</th>
+                        <th><input type="checkbox" id="uhSelectAll" aria-label="Pilih semua host di halaman"> State</th>
                         <th>Host</th>
-                        <th>Site</th>
-                        <th>Usia Data</th>
-                        <th>Ringkasan Layanan</th>
-                        <th>Inventaris</th>
-                        <th>Aksi</th>
+                        <th>Icons</th>
+                        <th>OK</th>
+                        <th>Wa</th>
+                        <th>Un</th>
+                        <th>Cr</th>
+                        <th>Pd</th>
                       </tr>
                     </thead>
                     <tbody id="uhRows"></tbody>
@@ -481,19 +568,18 @@
                   <button type="button" class="chip admin-only" onclick="openBulkDialog('service', 'max_attempts')">Set Max Attempts</button>
                 </div>
                 <article>
-                  <h3>Services of Host <small id="hsMeta"></small></h3>
+                  <h3>Services of host <small id="hsMeta"></small></h3>
                   <div class="scroll">
                     <table>
                       <thead>
                         <tr>
-                          <th><input type="checkbox" id="hsSelectAll" aria-label="Pilih semua layanan"></th>
-                          <th>State</th>
-                          <th>Tipe / Attempt</th>
+                          <th><input type="checkbox" id="hsSelectAll" aria-label="Pilih semua layanan"> State</th>
                           <th>Service</th>
-                          <th>Nilai Terakhir</th>
-                          <th>Usia Data</th>
-                          <th>ACK / Downtime</th>
-                          <th>Detail</th>
+                          <th>Icons</th>
+                          <th>Summary</th>
+                          <th>Age</th>
+                          <th>Checked</th>
+                          <th>Perf-O-Meter</th>
                         </tr>
                       </thead>
                       <tbody id="hsRows"></tbody>
@@ -564,8 +650,16 @@
               <div id="tacticalServices"></div>
             </article>
             <article>
-              <h3>Engine Telemetry</h3>
+              <h3>Service Speed-O-Meter</h3>
+              <div id="snapinSpeedometer"></div>
+            </article>
+            <article>
+              <h3>Site status</h3>
               <div id="tacticalEngine"></div>
+            </article>
+            <article>
+              <h3>Server time</h3>
+              <div class="tacRow"><span>Local clock</span><b id="snapinClock">--:--:--</b></div>
             </article>
           </aside>
         </div>
@@ -615,21 +709,53 @@
         );
       }
       async function api(path, body, methodOverride) {
+        const headers = { "Content-Type": "application/json" };
+        if (token) headers.Authorization = "Bearer " + token;
         const res = await fetch("/api/" + path, {
           method: methodOverride || (body ? "POST" : "GET"),
-          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          headers,
+          credentials: "same-origin",
           body: body ? JSON.stringify(body) : undefined,
           cache: "no-store",
         });
-        if (!res.ok)
-          throw Error(
-            res.status === 401 ? "Token tidak valid"
-              : res.status === 409 ? "Data sudah berubah, host duplikat atau mode tidak sesuai. Muat ulang."
+        if (!res.ok) {
+          const err = Error(
+            res.status === 401 ? "Username, password, atau token tidak valid"
+              : res.status === 409 ? "Data sudah berubah, host duplikat atau konflik admin terakhir. Muat ulang."
               : res.status === 422 ? "Target pull belum terdaftar di PULL_TARGETS."
+              : res.status === 429 ? "Terlalu banyak percobaan login gagal. Coba beberapa menit lagi."
               : [502, 504].includes(res.status) ? "Agen pull belum merespons. Periksa konfigurasi dan identitas host."
               : "API error " + res.status
           );
+          err.status = res.status;
+          throw err;
+        }
         if (res.status !== 204) return res.json();
+      }
+      function fmtDur(sec) {
+        if (sec == null || sec < 0) return "-";
+        sec = Math.floor(Number(sec));
+        if (sec >= 86400) return Math.floor(sec / 86400) + " d";
+        if (sec >= 3600) return Math.floor(sec / 3600) + " h";
+        if (sec >= 60) return Math.floor(sec / 60) + " m";
+        return sec + " s";
+      }
+      function renderSummary(s) {
+        const raw = (s.summary || "").trim();
+        if (!raw) return measurement(s);
+        return raw.split(/\s*(?:\||&#10072;|\u2758)\s*/).filter(Boolean).map((part) => {
+          let html = esc(part);
+          if (/\bCRIT\b/i.test(part)) html = html.replace(/\b(CRIT)\b/gi, '<span class="badge" style="min-width:0;padding:1px 4px;background:#ff4d57;color:#fff">$1</span>');
+          else if (/\bWARN\b/i.test(part)) html = html.replace(/\b(WARN)\b/gi, '<span class="badge" style="min-width:0;padding:1px 4px;background:#ffde44;color:#111b20">$1</span>');
+          return html;
+        }).join(' <span class="cmkPipe">&#10072;</span> ');
+      }
+      function renderPerfOMeter(s) {
+        if (s.value == null) return '<span class="muted">-</span>';
+        const val = Number(s.value);
+        const pct = s.unit === "%" ? Math.max(2, Math.min(100, val)) : Math.max(8, Math.min(100, val > 100 ? (val % 100) : val));
+        const fillColor = s.state === "CRIT" ? "#ff4d57" : s.state === "WARN" ? "#ffde44" : s.state === "UNKNOWN" ? "#e68b2e" : "#13d389";
+        return `<span class="perfMeter"><span class="perfTrack"><span class="perfFill" style="width:${pct.toFixed(1)}%;background:${fillColor}"></span></span><span>${measurement(s)}</span></span>`;
       }
 
       function renderBreadcrumb(parts) {
@@ -704,14 +830,30 @@
             `<div class="tacRow"><span>CRIT</span><b style="color:#ff626c">${fmt(s.crit)}</b></div>` +
             `<div class="tacRow"><span>UNKNOWN</span><b style="color:#bb91e9">${fmt(s.unknown)}</b></div>`;
           $("tacticalEngine").innerHTML =
+            `<div class="tacRow"><span>Site</span><b style="color:#13d389">local · Online</b></div>` +
             `<div class="tacRow"><span>Profile</span><b>${esc(eng.profile)}</b></div>` +
             `<div class="tacRow"><span>Ingested</span><b>${fmt(eng.ingested_reports)}</b></div>` +
-            `<div class="tacRow"><span>Cache Hits</span><b>${fmt(eng.cache_hits)}</b></div>` +
-            `<div class="tacRow"><span>Hourly Rollups</span><b>${fmt(eng.hourly_rollup_rows)}</b></div>`;
+            `<div class="tacRow"><span>Cache Hits</span><b>${fmt(eng.cache_hits)}</b></div>`;
+          const totalSvc = Math.max(1, s.services_total || 1);
+          const okPct = Math.round(((s.ok || 0) * 100) / totalSvc);
+          const angle = -90 + (okPct * 1.8);
+          if ($("snapinSpeedometer")) {
+            $("snapinSpeedometer").innerHTML =
+              `<div class="pad" style="padding:10px 14px;text-align:center">
+                <svg viewBox="0 0 120 68" style="width:120px;height:68px;background:transparent">
+                  <path d="M12 60 A48 48 0 0 1 108 60" fill="none" stroke="#2c3a44" stroke-width="8" stroke-linecap="round"/>
+                  <path d="M12 60 A48 48 0 0 1 108 60" fill="none" stroke="#13d389" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(okPct * 1.51).toFixed(1)} 160"/>
+                  <line x1="60" y1="60" x2="${(60 + 36 * Math.sin(angle * Math.PI / 180)).toFixed(1)}" y2="${(60 - 36 * Math.cos(angle * Math.PI / 180)).toFixed(1)}" stroke="#eef2f3" stroke-width="2.2" stroke-linecap="round"/>
+                  <circle cx="60" cy="60" r="3.5" fill="#13d389"/>
+                </svg>
+                <div style="font-size:12px"><strong>${okPct}% OK</strong> · <span class="muted">${fmt(s.services_total)} checks</span></div>
+              </div>`;
+          }
+          if ($("snapinClock")) $("snapinClock").textContent = new Date().toLocaleTimeString("id-ID", { hour12: false });
         } catch {}
       }
 
-      async function refresh() {
+      async function refresh(silentBoot = false) {
         if ($("monitor").hidden) return;
         const ticket = ++seq;
         const site = $("scope").value;
@@ -720,7 +862,9 @@
           if (ticket !== seq) return;
           document.body.classList.remove("loginOnly");
           document.body.dataset.role = r.role || "viewer";
-          $("role").textContent = document.body.dataset.role.toUpperCase() + (r.actor?.startsWith("ldap/") ? " · " + r.actor.slice(5) : "");
+          const roleUpper = document.body.dataset.role.toUpperCase();
+          const uname = r.actor?.startsWith("local/") ? r.actor.slice(6) : r.actor?.startsWith("ldap/") ? r.actor.slice(5) : "";
+          $("role").textContent = uname ? `${uname} (${roleUpper})` : roleUpper;
           $("login").hidden = true;
           $("panel").hidden = false;
           try { if (token) sessionStorage.setItem("rustmon_token", token); } catch {}
@@ -753,7 +897,9 @@
           ).join("");
           if (!$("breadcrumb").textContent) renderBreadcrumb([{ label: "Monitor" }, { label: "Main dashboard" }]);
         } catch (e) {
-          $("error").textContent = e.message + " · Data sebelumnya mungkin kedaluwarsa.";
+          if (!silentBoot || e.status !== 401) {
+            $("error").textContent = e.message + " · Data sebelumnya mungkin kedaluwarsa.";
+          }
         }
       }
 
@@ -803,18 +949,24 @@
           $("uhNext").disabled = (uhPage + 1) * r.limit >= r.matches;
           $("uhEmpty").hidden = r.rows.length > 0;
           $("uhRows").innerHTML = r.rows.map((h) => {
-            const ageTxt = h.age_s >= 0 ? `${h.age_s} s` : "Belum pernah";
-            const invTxt = !h.has_inventory ? '<span class="muted">Kosong</span>' : h.inventory_stale ? '<span style="color:#ffca54">Usang</span>' : '<span style="color:#24d693">Tersedia</span>';
-            const sevBtn = (lbl, n, bg) => n ? `<button type="button" class="pillBtn" style="background:${bg};color:#111b20" onclick="event.stopPropagation();openHostServices(${h.id},'${lbl}')">${n} ${lbl}</button>` : "";
+            const countBtn = (lbl, n, bg) => n
+              ? `<button type="button" class="cmkCount" style="background:${bg};color:${lbl === "CRIT" ? "#fff" : "#111b20"}" onclick="event.stopPropagation();openHostServices(${h.id},'${lbl}')">${fmt(n)}</button>`
+              : `<span class="cmkCount zero">0</span>`;
+            const pendingSpan = h.pending
+              ? `<button type="button" class="cmkCount" style="background:#3e4f5c;color:#dce4e8" onclick="event.stopPropagation();discover(${h.id})">${fmt(h.pending)}</button>`
+              : `<span class="cmkCount zero">0</span>`;
+            const invIcon = !h.has_inventory ? "" : `<button type="button" class="iconBtn" title="HW/SW Inventory" onclick="event.stopPropagation();openHostServices(${h.id},'');switchHostTab('inventory')">📦</button>`;
+            const dtIcon = h.in_downtime ? `<span class="st-DT" title="Scheduled downtime">DT</span>` : "";
+            const modeTag = `<span class="iconBtn" title="Mode: ${esc(h.mode)}">${h.mode === "pull" ? "⚡" : "➡"}</span>`;
             return `<tr data-host-id="${h.id}">
-              <td><input type="checkbox" class="uhCheck" value="${h.id}" onclick="event.stopPropagation();updateSelCount('uh')"></td>
-              <td>${hostStateBadge(h.host_state_label)}${h.in_downtime ? '<span class="st-DT">DT</span>' : ""}</td>
-              <td><strong class="link">${esc(h.host)}</strong>${h.alias ? `<br><small>${esc(h.alias)}</small>` : ""}${h.parent_host ? `<br><small>Parent: ${esc(h.parent_host)}</small>` : ""}</td>
-              <td>${esc(h.site)}</td>
-              <td>${ageTxt}</td>
-              <td>${sevBtn("CRIT", h.crit, colors[1])}${sevBtn("WARN", h.warn, colors[2])}${sevBtn("UNKNOWN", h.unknown, colors[3])}${sevBtn("OK", h.ok, colors[0])}</td>
-              <td>${invTxt}</td>
-              <td><button type="button" class="chip" onclick="event.stopPropagation();openHostServices(${h.id},'')">Services</button></td>
+              <td><input type="checkbox" class="uhCheck" value="${h.id}" onclick="event.stopPropagation();updateSelCount('uh')"> ${hostStateBadge(h.host_state_label)}</td>
+              <td><strong class="link">${esc(h.host)}</strong><br><small>${esc(h.site)}${h.alias ? " · " + esc(h.alias) : ""}${h.parent_host ? " · Parent: " + esc(h.parent_host) : ""}</small></td>
+              <td>${invIcon}${modeTag}${dtIcon}<button type="button" class="iconBtn" title="Services of host" onclick="event.stopPropagation();openHostServices(${h.id},'')">☰</button></td>
+              <td>${countBtn("OK", h.ok, "#13d389")}</td>
+              <td>${countBtn("WARN", h.warn, "#ffde44")}</td>
+              <td>${countBtn("UNKNOWN", h.unknown, "#f08c2e")}</td>
+              <td>${countBtn("CRIT", h.crit, "#ff4d57")}</td>
+              <td>${pendingSpan}</td>
             </tr>`;
           }).join("");
           $("uhSelectAll").checked = false;
@@ -889,26 +1041,30 @@
             { label: "All Hosts", onclick: returnFromHostServices },
             { label: h.site + " / " + h.host },
           ]);
-          $("hsHeaderCard").innerHTML = `<h3>${hostStateBadge(h.host_state_label)} &nbsp; ${esc(h.site)} / ${esc(h.host)}
+          $("hsHeaderCard").innerHTML = `<h3>${hostStateBadge(h.host_state_label)} &nbsp; Services of host ${esc(h.host)}
             ${h.in_downtime ? '<span class="st-DT">IN DOWNTIME</span>' : ""}
-            <small class="end">${h.alias ? esc(h.alias) + " · " : ""}Mode: ${esc(h.mode.toUpperCase())}${h.parent_host ? " · Parent: " + esc(h.parent_host) : ""}</small></h3>
+            <small class="end">${esc(h.site)}${h.alias ? " · " + esc(h.alias) : ""} · Mode: ${esc(h.mode.toUpperCase())}${h.parent_host ? " · Parent: " + esc(h.parent_host) : ""}</small></h3>
             <div class="hostMeta">
-              <span>Total: ${sum.total} layanan (OK ${sum.ok} · WARN ${sum.warn} · CRIT ${sum.crit} · UNKNOWN ${sum.unknown})</span>
-              <span class="end">Usia data host: ${h.age_s >= 0 ? h.age_s + " s" : "Belum pernah"}</span>
+              <span>OK <b>${sum.ok}</b> · WARN <b>${sum.warn}</b> · CRIT <b>${sum.crit}</b> · UNKN <b>${sum.unknown}</b> · PEND <b>${sum.pending || 0}</b></span>
+              <span class="end">Checked: ${fmtDur(h.age_s)}</span>
             </div>`;
           $("hsMeta").textContent = `${d.services.length} tampil dari ${sum.total}`;
           $("hsRows").innerHTML = d.services.length ? d.services.map((s) => `
-            <tr data-i="${s.id}">
-              <td><input type="checkbox" class="hsCheck" value="${s.id}" onclick="event.stopPropagation();updateSelCount('hs')"></td>
-              <td>${badge(s.state)}</td>
-              <td><span class="st-${s.state_type}">${esc(s.state_type)}</span> <small>${s.attempt}/${s.max_attempts}</small></td>
-              <td><strong>${esc(s.service)}</strong></td>
-              <td>${measurement(s)}</td>
-              <td>${s.age_s >= 0 ? s.age_s + " s" : "—"}</td>
-              <td>${s.ack ? `<span class="hostSvcAck">✓ ACK: ${esc(s.ack)}</span>` : ""}${s.in_downtime ? '<span class="st-DT">DT</span>' : ""}</td>
-              <td><button type="button" class="chip" onclick="event.stopPropagation();detail(${s.id})">Detail &amp; Grafik</button></td>
+            <tr data-i="${s.id}" onclick="toggleServiceGraph(this, ${s.id}, '${esc(s.unit || "%")}')">
+              <td><input type="checkbox" class="hsCheck" value="${s.id}" onclick="event.stopPropagation();updateSelCount('hs')"> ${badge(s.state)}</td>
+              <td><strong>${esc(s.service)}</strong>${s.state_type === "SOFT" ? ` <span class="st-SOFT">SOFT ${s.attempt}/${s.max_attempts}</span>` : ""}</td>
+              <td>
+                <button type="button" class="iconBtn" title="Grafik inline" onclick="event.stopPropagation();toggleServiceGraph(this.closest('tr'), ${s.id}, '${esc(s.unit || "%")}')">📈</button>
+                <button type="button" class="iconBtn" title="Detail, rule & ACK" onclick="event.stopPropagation();detail(${s.id})">⚙</button>
+                ${s.ack ? `<span class="hostSvcAck" title="${esc(s.ack)}">✓</span>` : ""}
+                ${s.in_downtime ? `<span class="st-DT">DT</span>` : ""}
+              </td>
+              <td class="cmkSummary">${renderSummary(s)}</td>
+              <td>${fmtDur(s.state_age_s ?? s.age_s)}</td>
+              <td>${fmtDur(s.age_s)}</td>
+              <td>${renderPerfOMeter(s)}</td>
             </tr>
-          `).join("") : '<tr><td colspan="8" class="muted">Tidak ada layanan yang cocok.</td></tr>';
+          `).join("") : '<tr><td colspan="7" class="muted">Tidak ada layanan yang cocok.</td></tr>';
           $("hsSelectAll").checked = false;
           updateSelCount("hs");
 
@@ -919,6 +1075,117 @@
             renderInventorySection("Perangkat Keras (Hardware)", tree.hardware) +
             renderInventorySection("Perangkat Lunak (Software)", tree.software);
         } catch (e) { $("error").textContent = e.message; }
+      }
+
+      async function toggleServiceGraph(tr, id, unit, forcedRange) {
+        if (!tr) return;
+        const next = tr.nextElementSibling;
+        if (!forcedRange && next && next.dataset.graphFor === String(id)) {
+          next.remove();
+          return;
+        }
+        let gRow = (next && next.dataset.graphFor === String(id)) ? next : null;
+        if (!gRow) {
+          gRow = document.createElement("tr");
+          gRow.className = "svcGraphRow";
+          gRow.dataset.graphFor = String(id);
+          gRow.innerHTML = `<td colspan="7"><span class="muted">Memuat grafik Checkmk...</span></td>`;
+          tr.after(gRow);
+        }
+        const range = forcedRange || "24h";
+        try {
+          const s = await api("ultimate/checks/" + id + "/series?range=" + range);
+          const st = s.stats || {};
+          const rangeBtns = ["1h", "6h", "24h", "7d", "30d"].map((r) =>
+            `<button type="button" class="chip ${r === s.range ? "active" : ""}" onclick="event.stopPropagation();toggleServiceGraph(document.querySelector('#hsRows tr[data-i=\\'${id}\\']'), ${id}, '${esc(s.unit || unit)}', '${r}')">${r}</button>`
+          ).join("");
+          gRow.innerHTML = `<td colspan="7">
+            <div class="row" style="margin:0 0 8px">
+              ${rangeBtns}
+              <small class="muted">${st.count ? `Min ${st.min} · Avg ${st.avg} · Max ${st.max} (${st.count} titik)` : "Belum ada data sampel"}</small>
+              <button type="button" class="chip end" onclick="event.stopPropagation();detail(${id})">Rule, ACK &amp; Event History</button>
+            </div>
+            <div style="max-width:720px">${chart(s.points || [], s.unit || unit || "%")}</div>
+          </td>`;
+        } catch (err) {
+          gRow.innerHTML = `<td colspan="7" class="err">${esc(err.message)}</td>`;
+        }
+      }
+
+      async function showUsersSetup() {
+        try {
+          const users = await api("ultimate/users");
+          $("content").innerHTML = `<h2>Setup: Users &amp; Passwords</h2>
+            <p class="muted">Kelola akun login Checkmk lokal (PBKDF2-HMAC-SHA256). Minimal satu admin aktif harus dipertahankan.</p>
+            <form id="userCreateForm" class="hostFields" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+              <label>Username <input id="uNewName" required minlength="2" maxlength="64" placeholder="operator1"></label>
+              <label>Password (kosong = pertahankan saat update)<input id="uNewPass" type="password" minlength="4" maxlength="128" placeholder="Minimal 4 karakter"></label>
+              <label>Role <select id="uNewRole"><option value="viewer">viewer</option><option value="operator" selected>operator</option><option value="admin">admin</option></select></label>
+              <label>Display Name <input id="uNewDisplay" maxlength="100" placeholder="Operator NOC"></label>
+              <label>Email <input id="uNewEmail" maxlength="120" placeholder="noc@example.local"></label>
+              <label>Status <select id="uNewEnabled"><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+              <button type="submit" class="green" style="grid-column:span 2">Simpan / Buat User</button>
+            </form>
+            <div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Display Name</th><th>Status</th><th>Aksi</th></tr></thead>
+            <tbody>${users.map((u) => `<tr>
+              <td><strong>${esc(u.username)}</strong></td>
+              <td>${esc(u.role)}</td>
+              <td>${esc(u.display_name || "-")}</td>
+              <td>${u.enabled ? '<span style="color:#13d389">Enabled</span>' : '<span class="err">Disabled</span>'}</td>
+              <td><button type="button" class="chip" data-del-user="${u.id}">Hapus</button></td>
+            </tr>`).join("")}</tbody></table></div>
+            <p id="usersErr" class="err"></p>`;
+          $("userCreateForm").onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await api("ultimate/users", {
+                username: $("uNewName").value.trim(),
+                password: $("uNewPass").value,
+                role: $("uNewRole").value,
+                display_name: $("uNewDisplay").value.trim(),
+                email: $("uNewEmail").value.trim(),
+                enabled: $("uNewEnabled").value === "true",
+              });
+              await showUsersSetup();
+            } catch (err) { $("usersErr").textContent = err.message; }
+          };
+          $("content").querySelectorAll("[data-del-user]").forEach((btn) => {
+            btn.onclick = async () => {
+              try {
+                await api("ultimate/users/" + btn.dataset.delUser, null, "DELETE");
+                await showUsersSetup();
+              } catch (err) { $("usersErr").textContent = err.message; }
+            };
+          });
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+
+      function showChangePassword() {
+        $("content").innerHTML = `<h2>Ubah Password Akun</h2>
+          <form id="myPassForm">
+            <label style="display:block;margin-bottom:8px">Password Saat Ini <input id="curPass" type="password" required></label>
+            <label style="display:block;margin-bottom:10px">Password Baru (min. 4 karakter) <input id="nextPass" type="password" minlength="4" maxlength="128" required></label>
+            <button type="submit" class="green">Perbarui Password</button>
+            <p id="myPassMsg" class="muted"></p>
+          </form>`;
+        $("myPassForm").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            await api("ultimate/users/password", {
+              current_password: $("curPass").value,
+              new_password: $("nextPass").value,
+            });
+            $("myPassMsg").className = "";
+            $("myPassMsg").style.color = "#13d389";
+            $("myPassMsg").textContent = "Password berhasil diperbarui.";
+            $("myPassForm").reset();
+          } catch (err) {
+            $("myPassMsg").className = "err";
+            $("myPassMsg").textContent = err.message;
+          }
+        };
+        if (!$("modal").open) $("modal").showModal();
       }
 
       async function openBulkDialog(kind, action) {
@@ -1173,8 +1440,8 @@ sh scripts/auto-update.sh --install-cron</pre>`;
               payload: $("cmkPayload").value,
             });
             $("cmkTestOut").innerHTML = `<p><strong>Kompatibel:</strong> ${res.compatible ? "Ya" : "Tidak"} · Section: <code>${(res.sections_detected || []).join(", ")}</code></p>
-              <div class="scroll"><table><thead><tr><th>Service Terdeteksi</th><th>Nilai</th><th>Unit</th></tr></thead>
-              <tbody>${(res.discovered_services || []).map((s) => `<tr><td>${esc(s.service)}</td><td>${s.value}</td><td>${esc(s.unit)}</td></tr>`).join("")}</tbody></table></div>`;
+              <div class="scroll"><table><thead><tr><th>State</th><th>Service Terdeteksi</th><th>Summary</th><th>Nilai</th><th>Unit</th></tr></thead>
+              <tbody>${(res.discovered_services || []).map((s) => `<tr><td>${badge(s.state || "OK")}</td><td>${esc(s.service)}</td><td class="cmkSummary">${esc(s.summary || "-")}</td><td>${s.value == null ? "-" : s.value}</td><td>${esc(s.unit)}</td></tr>`).join("")}</tbody></table></div>`;
           } catch (err) {
             $("cmkTestOut").innerHTML = `<p class="err">${esc(err.message)}</p>`;
           }
@@ -1499,8 +1766,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         catch { $("error").textContent = "Login gagal. Periksa akun atau ketersediaan LDAP."; }
       };
       $("logout").onclick = async () => {
-        try { if (token.startsWith("s.")) await api("logout", {}); }
-        catch { alert("Sesi belum dapat dibatalkan di server. Sesi berakhir otomatis dalam 30 menit."); }
+        try { await api("logout", {}); } catch {}
         finally { try { sessionStorage.removeItem("rustmon_token"); } catch {} token = ""; location.reload(); }
       };
       $("audit").onclick = async () => {
@@ -1512,6 +1778,28 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         } catch (e) { $("error").textContent = e.message; }
       };
       $("signin").onsubmit = (e) => { e.preventDefault(); token = $("key").value.trim(); refresh(); };
+      $("cmkLoginForm").onsubmit = async (e) => {
+        e.preventDefault();
+        $("loginMsg").textContent = "";
+        const username = $("cmkUser").value.trim();
+        const password = $("cmkPass").value;
+        $("cmkPass").value = "";
+        token = "";
+        try {
+          const res = await api("login", { username, password });
+          token = res.token || "";
+          await refresh();
+        } catch (err) {
+          $("loginMsg").textContent = err.message || "Username atau password salah.";
+        }
+      };
+      $("tokenManualBtn").onclick = () => {
+        token = $("tokenManualInput").value.trim();
+        if (token) {
+          $("key").value = token;
+          refresh();
+        }
+      };
       $("prev").onclick = () => { page--; refresh(); };
       $("next").onclick = () => { page++; refresh(); };
       $("problems").onclick = () => { $("status").value = $("status").value === "PROBLEM" ? "" : "PROBLEM"; $("status").onchange(); };
@@ -1564,6 +1852,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                   else if (t === "pending-changes") showPendingChanges();
                   else if (t === "snmp-rules") showSnmpRules();
                   else if (t === "checkmk-compat") showCheckmkCompat();
+                  else if (t === "users") showUsersSetup();
                   else if (t === "agents") showAgentPackages();
                   else if (t === "workers") showWorkers();
                   else if (t === "audit") $("audit").click();
@@ -1751,7 +2040,11 @@ sh scripts/auto-update.sh --install-cron</pre>`;
       $("hostStatus").onchange = () => { hPage = 0; hosts(); };
       $("hostPrev").onclick = () => { hPage--; hosts(); };
       $("hostNext").onclick = () => { hPage++; hosts(); };
-      try { const saved = sessionStorage.getItem("rustmon_token"); if (saved) { token = saved; refresh(); } } catch {}
+      setInterval(() => {
+        if ($("snapinClock")) $("snapinClock").textContent = new Date().toLocaleTimeString("id-ID", { hour12: false });
+      }, 1000);
+      try { const saved = sessionStorage.getItem("rustmon_token"); if (saved) token = saved; } catch {}
+      refresh(true);
     </script>
   </body>
 </html>

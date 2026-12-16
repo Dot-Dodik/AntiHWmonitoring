@@ -1,6 +1,6 @@
-# Product Requirements Document (PRD): AntiHWmonitoring (RustMon v10.0.0)
+# Product Requirements Document (PRD): AntiHWmonitoring (RustMon v10.1.0)
 
-Status dokumen: rilis kode v10.0.0 (16 Desember 2026) | Repositori: `Dot-Dodik/AntiHWmonitoring` | Lisensi: mengikuti ketentuan repositori.
+Status dokumen: rilis kode v10.1.0 (16 Desember 2026) | Repositori: `Dot-Dodik/AntiHWmonitoring` | Lisensi: mengikuti ketentuan repositori.
 
 ## 1. Tujuan produk dan batas operasi
 
@@ -25,8 +25,9 @@ Seluruh runtime inti ditulis ulang dalam bahasa pemrograman modern tanpa depende
 | Agen Windows (`x64`) | Rust (`agent` + `win_service`) | `windows-sys` (Win32 API + SCM + TaskDialog/Wizard + static CRT) | Layanan Windows Service `AntiHWmonitoringAgent`, sensor native Win32 tanpa WMI/PowerShell, installer `.msi` WiX |
 | Agen Android (`arm64-v8a`) | Java + Rust (JNI `hwandroid`) | `jni`, Android SDK 35 (`ActivityManager`, `StatFs`, `BatteryManager`, `HttpsURLConnection`) | Pengumpul telemetri perangkat PDA & APK signed |
 | Database & Agregasi | SQL (PostgreSQL 16) | Query terparameter, BRIN index, `FOR UPDATE SKIP LOCKED`, advisory lock, trigger outbox | Penyimpanan state terkini, sampel mentah, rollup `5m`/`1h`/`1d`, audit log, dan antrean webhook |
-| Antarmuka Web | HTML, CSS, JavaScript | Tanpa framework eksternal; grafik `<svg>` & `<canvas>` tertanam via `include_str!` | Halaman `/` (`web/index.html`), `/noc` (`web/noc.html`), `/export` (`web/export.html`) |
-| Otomasi & Pengujian | Python 3.11+, POSIX Shell, Node.js | `scripts/*.py`, `scripts/*.sh`, `tests/dashboard.cjs` (`jsdom`) | Smoke test 11 tahap, uji upgrade `v1.0.0` sampai `v9.0.0`, simulator 68/1.000/5.000 host, preflight & auto-update |
+| Antarmuka Web | HTML, CSS, JavaScript | Tanpa framework eksternal; tema Checkmk Raw (`#11181d`/`#13d389`), grafik `<svg>` & `<canvas>` tertanam via `include_str!` | Halaman `/` (`web/index.html`), `/noc` (`web/noc.html`), `/export` (`web/export.html`) dengan sesi cookie HttpOnly |
+| Autentikasi Lokal | Rust std (`src/auth_local.rs`) | RFC 6234 SHA-256 + PBKDF2-HMAC-SHA256 `60.000` putaran + HttpOnly `rustmon_session` cookie | Akun lokal PostgreSQL (`cmkadmin` & pengguna RBAC) dan fallback LDAP |
+| Otomasi & Pengujian | Python 3.11+, POSIX Shell, Node.js | `scripts/*.py`, `scripts/*.sh`, `tests/dashboard.cjs` (`jsdom`) | Smoke test 12 tahap, uji upgrade `v1.0.0` sampai `v10.0.0`, simulator 68/1.000/5.000 host, preflight & auto-update |
 
 ### Topologi biner tunggal
 
@@ -161,7 +162,7 @@ Kontrol keamanan berikut diterapkan langsung pada kode sumber dan konfigurasi de
 6. **Observabilitas & logging aman**:
    - Logging memakai format JSON satu baris (`rustmon::log_event`) ke stdout/stderr dengan stempel `ts_ms`, `level`, `component`, dan `msg`, tanpa mencetak nilai bearer token, password LDAP, atau secret `.env`.
 
-## 6. Roadmap lengkap dari v1.0.0 sampai v10.0.0
+## 6. Roadmap lengkap dari v1.0.0 sampai v10.1.0
 
 | Versi | Ruang lingkup utama | Artefak kunci di repositori | Bukti verifikasi |
 |---|---|---|---|
@@ -176,3 +177,4 @@ Kontrol keamanan berikut diterapkan langsung pada kode sumber dan konfigurasi de
 | `v8.0.0` | Verifikasi menyeluruh paritas AddOn native NOC & Excel Exporter terhadap `AddOn-cmk-Rust` tanpa proses eksternal | `src/parity.rs`, `/api/ultimate/addon-parity`, perluasan `scripts/verify-addon-parity.py` | Unit test `-D warnings` di `src/parity.rs`, uji `WIB`/`WITA`/`WIT` & CSV formula guard, `smoke.py` Tahap 9, baseline `v7.0.0` |
 | `v9.0.0` | Model kapasitas 10.000 host satu server, klasifikasi tier hardware (batas OMV vs lab terdedikasi), profil biaya modul, mode `--batch` endurance | `src/capacity.rs`, `/api/ultimate/capacity`, `scripts/endurance.py --batch` | Unit test `-D warnings` di `src/capacity.rs`, `smoke.py` Tahap 10, baseline `v8.0.0`; uji fisik 24h tetap di lab terpisah |
 | `v10.0.0` | Gerbang cutover produksi bertahap, pengaman otoritas notifikasi tunggal (`checkmk` vs `rustmon`), preflight Ubuntu/OMV, dan dokumentasi PRD utuh | `src/cutover.rs`, `src/migration_21.sql`, `/api/ultimate/cutover*`, `scripts/preflight-cutover.sh`, `PRD.md` | Unit test `-D warnings` di `src/cutover.rs`, `smoke.py` Tahap 11, baseline `v9.0.0` ke rev 21, `release-check.py 10.0.0` |
+| `v10.1.0` | Login Checkmk Raw (`cmkadmin`/password + HttpOnly cookie), tabel 8 kolom `All hosts`, tabel 7 kolom `Services of host` + grafik inline + `Perf-O-Meter`, CRUD User, dan parser `<<<local>>>` | `src/auth_local.rs`, `src/migration_22.sql`, `/api/ultimate/users*`, `src/compat.rs`, `web/{index,noc,export}.html` | 5 unit test `-D warnings` di `src/auth_local.rs`, `compat.rs` test `<<<local>>>`, `smoke.py` Tahap 12, baseline `v10.0.0` ke rev 22 |

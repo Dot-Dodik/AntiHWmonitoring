@@ -114,6 +114,8 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
         unit: Unit::Seconds,
         value: Some(seconds),
         limits: None,
+        summary: None,
+        state_override: None,
     });
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: status is a writable output buffer.
@@ -128,6 +130,8 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
                 warn: 25.,
                 crit: 10.,
             }),
+            summary: None,
+            state_override: None,
         });
     }
     if env::var("AGENT_INVENTORY").as_deref() != Ok("0") {

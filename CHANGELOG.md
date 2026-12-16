@@ -1,5 +1,11 @@
 # Changelog
 
+## v10.1.0 · Login Username/Password Gaya Checkmk Raw, Tampilan `All hosts` 8 Kolom, `Services of host` 7 Kolom, dan Parser `<<<local>>>`
+
+- **Autentikasi pengguna lokal PBKDF2 & sesi cookie HttpOnly (`src/auth_local.rs`, `src/migration_22.sql`, `src/identity.rs`, `src/bin/server.rs`, `src/ultimate.rs`)**: skema revisi 22 menambah tabel `local_users`, `user_sessions`, dan kolom `checks.summary`; startup otomatis menyiapkan akun awal `cmkadmin` (kata sandi dari `ADMIN_PASSWORD` atau fallback `ADMIN_TOKEN`); `POST /api/login` menerbitkan cookie `rustmon_session` berbatas 12 jam lintas `/`, `/noc`, dan `/export`; serta endpoint `/api/ultimate/users*` untuk CRUD akun RBAC dengan proteksi admin aktif terakhir dan ganti password mandiri.
+- **Tampilan Checkmk Raw 2.5.0p14 & grafik inline (`web/index.html`, `web/noc.html`, `web/export.html`)**: halaman login username/password tanpa memaksa token (token API opsional tersembunyi untuk kompatibilitas otomasi), tabel `All hosts` 8 kolom (`State | Host | Icons | OK | Wa | Un | Cr | Pd`), tabel `Services of host` 7 kolom (`State | Service | Icons | Summary | Age | Checked | Perf-O-Meter`) dengan pemisah pipa Checkmk dan grafik `<svg>` inline yang dapat dibuka langsung per baris, serta snapin kanan (`Tactical Overview`, `Service Speed-O-Meter`, `Site status`, `Server time`).
+- **Kompatibilitas plugin `<<<local>>>` Checkmk (`src/lib.rs`, `src/protocol.rs`, `src/compat.rs`, `src/report.sql`, `src/management.rs`)**: batas metrik per snapshot dinaikkan menjadi 128 layanan, nama layanan mendukung spasi/titik dua/garis miring lewat `valid_service_id`, serta parser `<<<local>>>` mengekstrak status, perfdata, dan teks ringkasan ke `checks.summary`.
+
 ## v10.0.0 · Kesiapan Produksi, Gerbang Cutover Bertahap, dan PRD Sistem Lengkap
 
 - **Skema revisi 21 (`src/migration_21.sql`) dan gerbang keputusan cutover (`src/cutover.rs`)**: tabel `cutover_batches` beserta fungsi evaluasi `evaluate_cutover_gate` yang menahan perpindahan (`hold`) bila cadangan `pg_dump` atau persetujuan pemilik server belum terisi, serta membatalkan otomatis (`abort_rollback`) bila ditemukan notifikasi ganda, selisih status `> 1,0%`, atau latensi p95 `> 500 ms`.

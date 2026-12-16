@@ -1,5 +1,5 @@
 //! Shared wire format. No OS, network or database dependencies.
-use crate::{valid_id, Report};
+use crate::{valid_id, valid_service_id, Report};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -58,6 +58,10 @@ pub struct Metric {
     pub unit: Unit,
     pub value: Option<f64>,
     pub limits: Option<Limits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_override: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,9 +79,19 @@ impl Metric {
                 warn: 80.,
                 crit: 95.,
             }),
+            summary: None,
+            state_override: None,
         }
     }
     pub fn state(&self) -> &'static str {
+        if let Some(s) = self.state_override.as_deref() {
+            return match s {
+                "OK" => "OK",
+                "WARN" => "WARN",
+                "CRIT" => "CRIT",
+                _ => "UNKNOWN",
+            };
+        }
         let Some(v) = self.value else {
             return "UNKNOWN";
         };
@@ -89,13 +103,21 @@ impl Metric {
         }
     }
     fn valid(&self) -> bool {
-        (valid_id(&self.id) || self.id == "Filesystem /")
+        valid_service_id(&self.id)
             && (!matches!(self.id.as_str(), "CPU" | "Memory" | "Filesystem /")
                 || self.unit == Unit::Percent)
             && self.value.is_none_or(|v| self.unit.accepts(v))
             && self.limits.as_ref().is_none_or(|l| {
                 l.warn != l.crit && self.unit.accepts(l.warn) && self.unit.accepts(l.crit)
             })
+            && self
+                .summary
+                .as_deref()
+                .is_none_or(|s| s.len() <= 512 && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
+            && self
+                .state_override
+                .as_deref()
+                .is_none_or(|s| matches!(s, "OK" | "WARN" | "CRIT" | "UNKNOWN"))
     }
 }
 impl Snapshot {
@@ -104,7 +126,7 @@ impl Snapshot {
         self.version == 2
             && valid_id(&self.site)
             && valid_id(&self.host)
-            && (1..=67).contains(&self.metrics.len())
+            && (1..=128).contains(&self.metrics.len())
             && self.metrics.iter().all(|m| m.valid() && ids.insert(&m.id))
             && self.inventory.as_ref().is_none_or(|v| {
                 v.is_object() && serde_json::to_string(v).is_ok_and(|s| s.len() <= 8192)

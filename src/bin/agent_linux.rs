@@ -158,6 +158,8 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
         unit: Unit::Seconds,
         value: seconds,
         limits: None,
+        summary: None,
+        state_override: None,
     });
     let mut inode = Metric::usage("Inodes.root", 0.);
     inode.value = root_disk(true).ok().filter(|v| (0.0..=100.).contains(v));

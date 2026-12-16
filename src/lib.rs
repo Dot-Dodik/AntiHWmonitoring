@@ -18,6 +18,13 @@ pub fn valid_id(v: &str) -> bool {
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
+pub fn valid_service_id(v: &str) -> bool {
+    (1..=100).contains(&v.len())
+        && !v.starts_with(' ')
+        && !v.ends_with(' ')
+        && v.bytes()
+            .all(|b| (0x20..=0x7e).contains(&b) && !matches!(b, b'<' | b'>' | b'"' | b'\'' | b'\\'))
+}
 impl Report {
     pub fn valid(&self) -> bool {
         valid_id(&self.host)

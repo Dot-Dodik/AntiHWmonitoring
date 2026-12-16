@@ -3,7 +3,7 @@
 
 use rustmon::{
     protocol::{Limits, Metric, Snapshot, Unit},
-    valid_id,
+    valid_id, valid_service_id,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -32,6 +32,169 @@ fn sanitize_id(raw: &str, prefix: &str) -> String {
     out.chars().take(100).collect()
 }
 
+fn clean_summary(s: &str) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    for ch in s.trim().chars() {
+        let safe = match ch {
+            '<' | '>' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        };
+        if safe == ' ' {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+            }
+            prev_space = true;
+        } else {
+            out.push(safe);
+            prev_space = false;
+        }
+        if out.len() >= 480 {
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn clean_service_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if (0x20..=0x7e).contains(&(c as u32)) && !matches!(c, '<' | '>' | '"' | '\'' | '\\') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(100)
+        .collect();
+    cleaned.trim().to_string()
+}
+
+fn parse_perf_num(token: &str) -> Option<(f64, Option<Unit>)> {
+    let t = token.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let (num_str, unit) = if let Some(s) = t.strip_suffix("ms") {
+        (s, Some(Unit::Ms))
+    } else if let Some(s) = t.strip_suffix("dBm") {
+        (s, Some(Unit::Dbm))
+    } else if let Some(s) = t.strip_suffix('%') {
+        (s, Some(Unit::Percent))
+    } else if let Some(s) = t.strip_suffix("°C") {
+        (s, Some(Unit::Celsius))
+    } else if let Some(s) = t.strip_suffix('C') {
+        (s, Some(Unit::Celsius))
+    } else if let Some(s) = t.strip_suffix('s') {
+        (s, Some(Unit::Seconds))
+    } else {
+        let stripped = t.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        (stripped, None)
+    };
+    num_str.parse::<f64>().ok().map(|v| (v, unit))
+}
+
+fn parse_perfdata_first(perf: &str, svc: &str) -> (Option<f64>, Unit, Option<Limits>) {
+    let first = perf.split('|').next().unwrap_or("").trim();
+    if first.is_empty() || first == "-" {
+        return (None, Unit::Seconds, None);
+    }
+    let Some((_, rhs)) = first.split_once('=') else {
+        return (None, Unit::Seconds, None);
+    };
+    let parts: Vec<&str> = rhs.split(';').collect();
+    let Some((val, parsed_unit)) = parse_perf_num(parts.first().copied().unwrap_or("")) else {
+        return (None, Unit::Seconds, None);
+    };
+    let lower_svc = svc.to_ascii_lowercase();
+    let unit = parsed_unit.unwrap_or_else(|| {
+        if lower_svc.contains("temp") {
+            Unit::Celsius
+        } else if lower_svc.contains("ping") || lower_svc.contains("rtt") {
+            Unit::Ms
+        } else if lower_svc.contains("cpu")
+            || lower_svc.contains("ram")
+            || lower_svc.contains("memory")
+            || lower_svc.contains("storage")
+            || lower_svc.contains("battery")
+            || lower_svc.contains("health")
+            || lower_svc.contains("fan")
+        {
+            Unit::Percent
+        } else {
+            Unit::Seconds
+        }
+    });
+    let value = unit.accepts(val).then_some((val * 100.0).round() / 100.0);
+    let warn = parts.get(1).and_then(|s| parse_perf_num(s)).map(|x| x.0);
+    let crit = parts.get(2).and_then(|s| parse_perf_num(s)).map(|x| x.0);
+    let limits = match (warn, crit) {
+        (Some(w), Some(c)) if w != c && unit.accepts(w) && unit.accepts(c) => {
+            Some(Limits { warn: w, crit: c })
+        }
+        _ => None,
+    };
+    (value, unit, limits)
+}
+
+fn parse_checkmk_local_line(line: &str) -> Option<Metric> {
+    let mut rest = line.trim_start();
+    let status_end = rest.find(char::is_whitespace)?;
+    let status_tok = &rest[..status_end];
+    rest = rest[status_end..].trim_start();
+    let (svc_raw, after_svc) = if let Some(after_quote) = rest.strip_prefix('"') {
+        if let Some(q_end) = after_quote.find('"') {
+            (&after_quote[..q_end], after_quote[q_end + 1..].trim_start())
+        } else {
+            let end = after_quote
+                .find(char::is_whitespace)
+                .unwrap_or(after_quote.len());
+            (&after_quote[..end], after_quote[end..].trim_start())
+        }
+    } else {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        (&rest[..end], rest[end..].trim_start())
+    };
+    let id = clean_service_name(svc_raw);
+    if !valid_service_id(&id) {
+        return None;
+    }
+    let (perf_tok, summary_raw) = match after_svc.find(char::is_whitespace) {
+        Some(idx) => (&after_svc[..idx], after_svc[idx..].trim()),
+        None => (after_svc.trim(), ""),
+    };
+    let (value, unit, limits) = parse_perfdata_first(perf_tok, &id);
+    let state_label = match status_tok {
+        "0" => "OK",
+        "1" => "WARN",
+        "2" => "CRIT",
+        "3" => "UNKNOWN",
+        "P" | "p" => match (value, &limits) {
+            (Some(v), Some(l)) => {
+                if l.warn < l.crit {
+                    rustmon::severity(v, l.warn, l.crit)
+                } else {
+                    rustmon::severity(-v, -l.warn, -l.crit)
+                }
+            }
+            _ => "OK",
+        },
+        _ => return None,
+    };
+    let summary = clean_summary(summary_raw);
+    Some(Metric {
+        id,
+        unit,
+        value,
+        limits,
+        summary: (!summary.is_empty()).then_some(summary),
+        state_override: Some(state_label.to_string()),
+    })
+}
+
 pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapshot> {
     if !valid_id(site) || !valid_id(host) {
         return None;
@@ -43,6 +206,7 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
     let mut disk_pct: Option<f64> = None;
     let mut mem_kb: BTreeMap<String, f64> = BTreeMap::new();
     let mut cpu_pct: Option<f64> = None;
+    let mut local_metrics: Vec<Metric> = Vec::new();
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -111,6 +275,13 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
                     }
                 }
             }
+            "local" => {
+                if local_metrics.len() < 120 {
+                    if let Some(m) = parse_checkmk_local_line(line) {
+                        local_metrics.push(m);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -130,22 +301,44 @@ pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapsho
         });
 
     let mut metrics = Vec::new();
+    let mut seen_ids = HashSet::new();
     if let Some(v) = cpu_pct {
-        metrics.push(Metric::usage("CPU", (v * 100.0).round() / 100.0));
+        let mut m = Metric::usage("CPU", (v * 100.0).round() / 100.0);
+        m.summary = Some(format!("Total utilization: {:.1}%", v));
+        seen_ids.insert(m.id.clone());
+        metrics.push(m);
     }
     if let Some(v) = mem_pct {
-        metrics.push(Metric::usage("Memory", (v * 100.0).round() / 100.0));
+        let mut m = Metric::usage("Memory", (v * 100.0).round() / 100.0);
+        m.summary = Some(format!("RAM used: {:.1}%", v));
+        seen_ids.insert(m.id.clone());
+        metrics.push(m);
     }
     if let Some(v) = disk_pct {
-        metrics.push(Metric::usage("Filesystem /", v));
+        let mut m = Metric::usage("Filesystem /", v);
+        m.summary = Some(format!("Used: {:.1}% of /", v));
+        seen_ids.insert(m.id.clone());
+        metrics.push(m);
     }
     if let Some(v) = uptime_s {
-        metrics.push(Metric {
+        let m = Metric {
             id: "Uptime".into(),
             unit: Unit::Seconds,
             value: Some(v),
             limits: None,
-        });
+            summary: Some(format!("Up for {:.0} seconds", v)),
+            state_override: None,
+        };
+        seen_ids.insert(m.id.clone());
+        metrics.push(m);
+    }
+    for m in local_metrics {
+        if metrics.len() >= 128 {
+            break;
+        }
+        if seen_ids.insert(m.id.clone()) {
+            metrics.push(m);
+        }
     }
     if metrics.is_empty() {
         return None;
@@ -249,6 +442,8 @@ pub fn parse_prometheus_text(site: &str, host: &str, text: &str) -> Option<Snaps
             unit,
             value: Some(val),
             limits,
+            summary: None,
+            state_override: None,
         };
         metrics.push(m);
         if metrics.len() >= 64 {
@@ -371,6 +566,8 @@ pub fn parse_otlp_json(body: &Value) -> Vec<Snapshot> {
                         unit,
                         value: Some(v),
                         limits: None,
+                        summary: None,
+                        state_override: None,
                     });
                     if metrics.len() >= 64 {
                         break;
@@ -503,5 +700,39 @@ MemAvailable: 2000000 kB
         assert_eq!(os.len(), 1);
         assert_eq!(os[0].host, "vm-orders-01");
         assert_eq!(os[0].metrics[0].value, Some(33.2));
+
+        let cmk_local = concat!(
+            "<<<check_mk>>>\nVersion: 2.5.0p14\nAgentOS: windows\n",
+            "<<<uptime>>>\n3600\n",
+            "<<<local>>>\n",
+            "0 \"Agent_Status\" - Agent: V1.3.8 | Role: Branch Client | Build: 2026\n",
+            "1 \"RAM_Usage\" ram_pct=78.5%;75;90 RAM 78.5% Used (25.1 / 32.0 GB)\n",
+            "2 \"Health_Battery\" health=0%;40;20 Health: 0% | Remark: Battery Drop/Dead\n",
+            "P \"Storage_Health_C\" health=96%;80;70 Health: 96% | Temp: 36C\n",
+        );
+        let ls = parse_checkmk_agent("kediri", "BCPKDRFAS-ARIK", cmk_local).unwrap();
+        assert!(ls.valid());
+        assert_eq!(ls.metrics.len(), 5);
+        let agent = ls.metrics.iter().find(|m| m.id == "Agent_Status").unwrap();
+        assert_eq!(agent.state(), "OK");
+        assert_eq!(
+            agent.summary.as_deref(),
+            Some("Agent: V1.3.8 | Role: Branch Client | Build: 2026")
+        );
+        let ram = ls.metrics.iter().find(|m| m.id == "RAM_Usage").unwrap();
+        assert_eq!(ram.state(), "WARN");
+        assert_eq!(ram.value, Some(78.5));
+        let bat = ls
+            .metrics
+            .iter()
+            .find(|m| m.id == "Health_Battery")
+            .unwrap();
+        assert_eq!(bat.state(), "CRIT");
+        let ssd = ls
+            .metrics
+            .iter()
+            .find(|m| m.id == "Storage_Health_C")
+            .unwrap();
+        assert_eq!(ssd.state(), "OK");
     }
 }

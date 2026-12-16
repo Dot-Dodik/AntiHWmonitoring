@@ -8,7 +8,7 @@ on:
       tag:
         description: Release tag matching Cargo.toml version
         required: true
-        default: v10.0.0
+        default: v10.1.0
 
 permissions:
   contents: read

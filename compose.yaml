@@ -14,7 +14,7 @@ services:
       retries: 20
     restart: unless-stopped
   server:
-    image: rustmon:10.0.0
+    image: rustmon:10.1.0
     build: .
     depends_on:
       db:
@@ -36,6 +36,8 @@ services:
       VIEWER_TOKEN: ${VIEWER_TOKEN:-}
       OPERATOR_TOKEN: ${OPERATOR_TOKEN:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Generate .env first}
+      ADMIN_USER: ${ADMIN_USER:-cmkadmin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
       PULL_TARGETS: ${PULL_TARGETS:-}
       PULL_TOKEN: ${PULL_TOKEN:-}
@@ -51,7 +53,7 @@ services:
     cap_drop: [ALL]
   poller:
     profiles: ["distributed"]
-    image: rustmon:10.0.0
+    image: rustmon:10.1.0
     pull_policy: never
     depends_on:
       server:
@@ -67,7 +69,7 @@ services:
     cap_drop: [ALL]
     restart: unless-stopped
   collector:
-    image: rustmon:10.0.0
+    image: rustmon:10.1.0
     pull_policy: never
     command: ["agent"]
     depends_on:
@@ -84,7 +86,7 @@ services:
     cap_drop: [ALL]
   pull-demo:
     profiles: ["pull-demo"]
-    image: rustmon:10.0.0
+    image: rustmon:10.1.0
     pull_policy: never
     command: ["agent"]
     environment:
