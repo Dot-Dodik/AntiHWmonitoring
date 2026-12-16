@@ -394,3 +394,12 @@ assert sched['config']['concurrency'] >= 1 and sched['config']['retry_base_secs'
 assert 'polls_attempted' in sched['stats'] and 'recoveries' in sched['stats']
 assert sched['state_machine']['services_total'] >= 1 and isinstance(sched['failing_hosts'], list)
 print('PASS v6.0.0 scheduler telemetry & state machine API')
+
+# Stage 8. v7.0.0 Long-term SLA aggregation & retention policy management.
+sla_30 = api('ultimate/sla?window=30d')
+assert 0.0 <= sla_30['fleet_sla_pct'] <= 100.0 and sla_30['rollup_source'] == 'samples_hourly'
+ret_before = api('ultimate/retention')
+assert ret_before['policy']['raw_days'] >= 1 and ret_before['projection_10k_hosts']['hosts'] == 10000
+ret_saved = api('ultimate/retention', admin, dict(raw_days=7, m5_days=30, hourly_days=365, daily_days=1465, audit_days=90))
+assert ret_saved['policy']['daily_days'] == 1465
+print('PASS v7.0.0 multi-range SLA aggregation & retention policy APIs')

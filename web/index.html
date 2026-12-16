@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>AntiHWmonitoring · Checkmk Ultimate Console v6.0</title>
+  /><title>AntiHWmonitoring · Checkmk Ultimate Console v7.0</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -290,7 +290,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v6.0</small>
+        <small style="color:#082018">v7.0</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -303,6 +303,7 @@
       <button type="button" class="sideBtn" id="navProblems" onclick="openMode('problems')"><span>Service problems</span><small id="sideProbBadge"></small></button>
       <button type="button" class="sideBtn" id="navDowntimes" onclick="showDowntimes()"><span>Downtimes</span></button>
       <button type="button" class="sideBtn" id="navScheduler" onclick="showScheduler()"><span>Scheduler</span></button>
+      <button type="button" class="sideBtn" id="navSlaRetention" onclick="showSlaRetention()"><span>SLA &amp; Retention</span></button>
       <button type="button" class="sideBtn" id="navCompliance" onclick="showCompliance()"><span>Storage &amp; Compliance</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/noc'"><span>NOC Command</span></button>
       <button type="button" class="sideBtn" onclick="location.href='/export'"><span>Excel Exporter</span></button>
@@ -326,7 +327,7 @@
 
     <main id="appBody">
       <article id="login">
-        <h3>AntiHWmonitoring v6.0 · Login</h3>
+        <h3>AntiHWmonitoring v7.0 · Login</h3>
         <form class="pad" id="signin">
           <p>Masukkan token Viewer, Operator, atau Admin.</p>
           <div class="row">
@@ -1025,17 +1026,17 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v6.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v7.0.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-6.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-6.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-7.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-7.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-6.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-7.0.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-6.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <p>Unduh <code>hwmonitoring-agent-7.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
           <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
           <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
 cmk:192.168.55.10:6556
@@ -1196,6 +1197,60 @@ sh scripts/auto-update.sh --install-cron</pre>`;
             <h3>Host dalam Antrean Retry / Backoff (${fh.length})</h3>
             <div class="scroll"><table><thead><tr><th>Site / Host</th><th>Failures</th><th>Last Poll Error</th><th>Next Retry</th></tr></thead>
             <tbody>${fh.length ? fh.map((h) => `<tr><td>${esc(h.site)} / <strong>${esc(h.host)}</strong></td><td>${fmt(h.consecutive_failures)}</td><td><code>${esc(h.last_poll_error || "-")}</code></td><td>${h.next_poll ? new Date(h.next_poll).toLocaleString() : "-"}</td></tr>`).join("") : '<tr><td colspan="4" class="muted">Seluruh host pull/hybrid dalam kondisi sehat (0 retry aktif).</td></tr>'}</tbody></table></div>`;
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function showSlaRetention(win = "30d") {
+        try {
+          const [sla, ret] = await Promise.all([
+            api("ultimate/sla?" + new URLSearchParams({ window: win })),
+            api("ultimate/retention"),
+          ]);
+          const p = ret.projection_10k_hosts || {};
+          const pol = ret.policy || {};
+          const mb = (b) => (Number(b || 0) / (1024 * 1024)).toFixed(1) + " MiB";
+          const gb = (b) => (Number(b || 0) / (1024 * 1024 * 1024)).toFixed(2) + " GiB";
+          $("content").innerHTML = `<h2>Long-Term SLA &amp; Retention Policy</h2>
+            <div class="row" style="margin-top:0">
+              <label>Jendela SLA <select id="slaWinSelect" onchange="showSlaRetention(this.value)">
+                ${["7d", "30d", "90d", "365d"].map((w) => `<option value="${w}" ${w === win ? "selected" : ""}>${w}</option>`).join("")}
+              </select></label>
+              <span>Fleet SLA (${esc(sla.rollup_source || "rollup")}): <strong>${sla.fleet_sla_pct}%</strong> (${fmt(sla.checks_evaluated)} checks)</span>
+            </div>
+            <h3>Proyeksi Disk PostgreSQL untuk 10.000 Host (25 service/host)</h3>
+            <p class="muted">Raw ${pol.raw_days}d (${gb(p.raw_bytes)}) · Rollup 5m ${pol.m5_days}d (${gb(p.m5_bytes)}) · Hourly ${pol.hourly_days}d (${gb(p.hourly_bytes)}) · Daily ${pol.daily_days}d (${mb(p.daily_bytes)}) · Total proyeksi: <strong>${gb(p.total_bytes)}</strong></p>
+            <form id="retForm" class="admin-only" style="margin-bottom:12px">
+              <div class="hostFields">
+                <label>Raw (hari)<input id="retRaw" type="number" min="1" max="90" value="${pol.raw_days || 7}" required></label>
+                <label>Rollup 5m (hari)<input id="retM5" type="number" min="7" max="180" value="${pol.m5_days || 30}" required></label>
+              </div>
+              <div class="hostFields">
+                <label>Hourly (hari)<input id="retHourly" type="number" min="30" max="1465" value="${pol.hourly_days || 365}" required></label>
+                <label>Daily (hari)<input id="retDaily" type="number" min="90" max="3650" value="${pol.daily_days || 1465}" required></label>
+              </div>
+              <div class="hostFields">
+                <label>Audit Log (hari)<input id="retAudit" type="number" min="30" max="1465" value="${pol.audit_days || 90}" required></label>
+                <div style="display:flex;align-items:end"><button type="submit" class="green">Simpan Kebijakan Retensi</button></div>
+              </div>
+            </form>
+            <h3>Layanan dengan SLA Terendah (${(sla.worst_services || []).length})</h3>
+            <div class="scroll"><table><thead><tr><th>Site / Host</th><th>Service</th><th>SLA (%)</th><th>Sampel</th></tr></thead>
+            <tbody>${(sla.worst_services || []).map((s) => `<tr><td>${esc(s.site)} / <strong>${esc(s.host)}</strong></td><td>${esc(s.service)}</td><td>${s.sla_pct}%</td><td>${fmt(s.samples)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">Belum ada data rollup SLA.</td></tr>'}</tbody></table></div>`;
+          if ($("retForm")) {
+            $("retForm").onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                await api("ultimate/retention", {
+                  raw_days: Number($("retRaw").value),
+                  m5_days: Number($("retM5").value),
+                  hourly_days: Number($("retHourly").value),
+                  daily_days: Number($("retDaily").value),
+                  audit_days: Number($("retAudit").value),
+                });
+                await showSlaRetention(win);
+              } catch (err) { $("error").textContent = err.message; }
+            };
+          }
           if (!$("modal").open) $("modal").showModal();
         } catch (e) { $("error").textContent = e.message; }
       }
@@ -1419,6 +1474,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                   else if (t === "problems") openMode("problems");
                   else if (t === "downtimes") showDowntimes();
                   else if (t === "scheduler") showScheduler();
+                  else if (t === "sla-retention") showSlaRetention();
                   else if (t === "setup-hosts") showHosts(true);
                   else if (t === "pending-changes") showPendingChanges();
                   else if (t === "snmp-rules") showSnmpRules();

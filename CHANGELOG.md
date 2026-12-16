@@ -1,5 +1,11 @@
 # Changelog
 
+## v7.0.0 · Histori Jangka Panjang, Rollup 5m/1h/1d, SLA Multi-Rentang, dan Kebijakan Retensi
+
+- **Skema revisi 20 (`src/migration_20.sql`)**: menambahkan tabel konfigurasi `retention_policies` (`raw_days`, `m5_days`, `hourly_days`, `daily_days`, `audit_days`) serta indeks BRIN pada `samples_5m`, `samples_hourly`, dan `samples_daily`.
+- **Modul retensi & proyeksi kapasitas disk (`src/retention.rs`, `src/bin/server.rs`)**: validasi urutan retensi antar tier, estimasi ukuran PostgreSQL untuk armada aktif maupun proyeksi 10.000 host (25 layanan per host), serta pembersihan otomatis berbasis kebijakan retensi di loop maintenance.
+- **Kueri seri `5m`, SLA multi-rentang, dan tampilan UI (`src/ultimate.rs`, `web/index.html`)**: endpoint `GET /api/ultimate/sla` (jendela `7d`/`30d`/`90d`/`365d`), `GET/POST /api/ultimate/retention`, pengaktifan tier `samples_5m` serta rentang `4y` pada grafik seri, dan menu **SLA & Retention** (`#navSlaRetention`).
+
 ## v6.0.0 · Mesin Scheduler & State Machine Rust Mandiri (Skala 5.000 Host)
 
 - **Modul scheduler mandiri & backoff eksponensial (`src/scheduler.rs`)**: mendukung profil `eco`/`balanced`/`performance`, batas konkurensi terukur (`POLL_CONCURRENCY`), timeout adaptif (`POLL_TIMEOUT_SECS`), ukuran batch klaim dinamis (`POLL_BATCH_SIZE`), telemetri atomik bebas-kunci (`polls_attempted`, `polls_succeeded`, `polls_timed_out`, `polls_failed`, `retries_scheduled`, `recoveries`, `in_flight`), serta helper murni transisi `SOFT`/`HARD`/`OK` dan `UP`/`DOWN`/`UNREACHABLE` tanpa ketergantungan Nagios.

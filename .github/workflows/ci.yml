@@ -32,7 +32,7 @@ jobs:
           cargo +1.88.0 fmt --check
           cargo +1.88.0 clippy --locked --all-targets -- -D warnings
           cargo +1.88.0 test --locked
-          python3 scripts/release-check.py 6.0.0
+          python3 scripts/release-check.py 7.0.0
 
       - name: Configure Compose
         id: configure

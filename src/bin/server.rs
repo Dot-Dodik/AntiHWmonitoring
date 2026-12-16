@@ -21,6 +21,8 @@ mod compat;
 mod ingestion;
 #[path = "../management.rs"]
 mod management;
+#[path = "../retention.rs"]
+mod retention;
 #[path = "../rules.rs"]
 mod rules;
 #[path = "../scheduler.rs"]
@@ -91,6 +93,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (17, include_str!("../migration_17.sql")),
     (18, include_str!("../migration_18.sql")),
     (19, include_str!("../migration_19.sql")),
+    (20, include_str!("../migration_20.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -560,22 +563,10 @@ async fn main() {
             }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        let daily_keep = retention_days.max(365).min(1465);
-        let m5_keep = retention_days.min(14);
-        let purge_sql = format!(
-            "DELETE FROM directory_sessions WHERE expires<=now();
-             DELETE FROM access_audit WHERE ts<now()-interval '90 days';
-             DELETE FROM samples WHERE ts<now()-interval '{retention_days} days';
-             DELETE FROM samples_5m WHERE bucket<now()-interval '{m5_keep} days';
-             DELETE FROM samples_hourly WHERE bucket<now()-interval '{retention_days} days';
-             DELETE FROM samples_daily WHERE bucket<now()-interval '{daily_keep} days';
-             DELETE FROM downtimes WHERE ends_at<now()-interval '30 days';
-             DELETE FROM bulk_operations WHERE created_at<now()-interval '7 days';
-             DELETE FROM events WHERE ts<now()-interval '{retention_days} days';
-             DELETE FROM notifications WHERE ts<now()-interval '30 days';
-             DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
-             DELETE FROM noc_logs WHERE id NOT IN (SELECT id FROM noc_logs ORDER BY id DESC LIMIT 200)"
-        );
+        let daily_keep_def = retention_days.max(365).min(1465) as i32;
+        let m5_keep_def = retention_days.min(14) as i32;
+        let raw_keep_def = retention_days.min(90) as i32;
+        let hourly_keep_def = retention_days.min(1465) as i32;
         let rollup_sql = "
             INSERT INTO samples_5m(check_id,bucket,min_val,avg_val,max_val,count_n,ok_n,warn_n,crit_n)
             SELECT check_id,
@@ -650,6 +641,36 @@ async fn main() {
                 }
             }
             if ticks == 0 {
+                let (raw_d, m5_d, hr_d, dy_d, aud_d) = match maintenance
+                    .query_opt(
+                        "SELECT raw_days, m5_days, hourly_days, daily_days, audit_days FROM retention_policies WHERE singleton = true",
+                        &[],
+                    )
+                    .await
+                {
+                    Ok(Some(r)) => (
+                        r.get::<_, i32>(0).clamp(1, 90),
+                        r.get::<_, i32>(1).clamp(7, 180),
+                        r.get::<_, i32>(2).clamp(30, 1465),
+                        r.get::<_, i32>(3).clamp(90, 3650),
+                        r.get::<_, i32>(4).clamp(30, 1465),
+                    ),
+                    _ => (raw_keep_def, m5_keep_def, hourly_keep_def, daily_keep_def, 90),
+                };
+                let purge_sql = format!(
+                    "DELETE FROM directory_sessions WHERE expires<=now();
+                     DELETE FROM access_audit WHERE ts<now()-interval '{aud_d} days';
+                     DELETE FROM samples WHERE ts<now()-interval '{raw_d} days';
+                     DELETE FROM samples_5m WHERE bucket<now()-interval '{m5_d} days';
+                     DELETE FROM samples_hourly WHERE bucket<now()-interval '{hr_d} days';
+                     DELETE FROM samples_daily WHERE bucket<now()-interval '{dy_d} days';
+                     DELETE FROM downtimes WHERE ends_at<now()-interval '30 days';
+                     DELETE FROM bulk_operations WHERE created_at<now()-interval '7 days';
+                     DELETE FROM events WHERE ts<now()-interval '{raw_d} days';
+                     DELETE FROM notifications WHERE ts<now()-interval '30 days';
+                     DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
+                     DELETE FROM noc_logs WHERE id NOT IN (SELECT id FROM noc_logs ORDER BY id DESC LIMIT 200)"
+                );
                 if let Err(e) = maintenance.batch_execute(&purge_sql).await {
                     db_err(e);
                 }
@@ -750,6 +771,11 @@ async fn main() {
             post(ultimate::test_checkmk_compat),
         )
         .route("/api/ultimate/scheduler", get(ultimate::scheduler_status))
+        .route("/api/ultimate/sla", get(ultimate::sla_report))
+        .route(
+            "/api/ultimate/retention",
+            get(ultimate::get_retention).post(ultimate::save_retention),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

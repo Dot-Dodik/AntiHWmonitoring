@@ -347,6 +347,7 @@ fn range_spec(range: &str) -> (&'static str, i64, &'static str) {
         "30d" => ("30d", 30 * 86_400, "hourly"),
         "90d" => ("90d", 90 * 86_400, "daily"),
         "365d" => ("365d", 365 * 86_400, "daily"),
+        "4y" => ("4y", 1460 * 86_400, "daily"),
         _ => ("24h", 86_400, "5m"),
     }
 }
@@ -414,6 +415,30 @@ pub async fn check_series(
                        SELECT * FROM rollup
                        UNION ALL
                        SELECT l.* FROM live_hour l WHERE NOT EXISTS (SELECT 1 FROM rollup r WHERE r.ts = l.ts)
+                     ) merged ORDER BY ts ASC",
+                    &[&id, &(span_s as f64), &unit],
+                )
+                .await
+                .map_err(db_err)?
+        }
+        "5m" => {
+            a.db()
+                .query(
+                    "WITH rollup AS (
+                       SELECT extract(epoch from bucket)::bigint AS ts, avg_val AS v, min_val AS lo, max_val AS hi
+                       FROM samples_5m
+                       WHERE check_id = $1 AND bucket >= now() - make_interval(secs => $2::double precision)
+                     ), live_5m AS (
+                       SELECT (floor(extract(epoch from ts) / 300.0)::bigint * 300) AS ts,
+                              avg(value) AS v, min(value) AS lo, max(value) AS hi
+                       FROM samples
+                       WHERE check_id = $1 AND unit = $3 AND ts >= now() - interval '15 minutes'
+                       GROUP BY 1
+                     )
+                     SELECT ts, v, lo, hi FROM (
+                       SELECT * FROM rollup
+                       UNION ALL
+                       SELECT l.* FROM live_5m l WHERE NOT EXISTS (SELECT 1 FROM rollup r WHERE r.ts = l.ts)
                      ) merged ORDER BY ts ASC",
                     &[&id, &(span_s as f64), &unit],
                 )
@@ -513,6 +538,12 @@ pub async fn search(
             "Monitor: Scheduler & State Machine",
             "view",
             "scheduler",
+            Role::Viewer,
+        ),
+        (
+            "Monitor: SLA & Retention Policy",
+            "view",
+            "sla-retention",
             Role::Viewer,
         ),
         ("Monitor: NOC Command Center", "link", "/noc", Role::Viewer),
@@ -2096,4 +2127,248 @@ pub async fn scheduler_status(
         "in_flight": snap.in_flight
     });
     Ok(Json(out))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct SlaQuery {
+    site: String,
+    window: String,
+}
+
+pub async fn sla_report(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Query(q): Query<SlaQuery>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let site = q.site.trim();
+    if !site.is_empty() && !valid_id(site) {
+        return Err(Code::BAD_REQUEST);
+    }
+    let (win_label, span_s, table) = match q.window.trim() {
+        "7d" => ("7d", 7.0 * 86_400.0, "samples_hourly"),
+        "90d" => ("90d", 90.0 * 86_400.0, "samples_daily"),
+        "365d" => ("365d", 365.0 * 86_400.0, "samples_daily"),
+        _ => ("30d", 30.0 * 86_400.0, "samples_hourly"),
+    };
+    let agg_sql = format!(
+        "SELECT c.site, c.host, c.service,
+                coalesce(sum(s.ok_n), 0)::bigint AS ok_n,
+                coalesce(sum(s.warn_n), 0)::bigint AS warn_n,
+                coalesce(sum(s.crit_n), 0)::bigint AS crit_n
+         FROM checks c
+         LEFT JOIN {table} s ON s.check_id = c.id AND s.bucket >= now() - make_interval(secs => $2::double precision)
+         WHERE c.decision = 'active' AND ($1::text = '' OR c.site = $1::text)
+         GROUP BY c.site, c.host, c.service, c.state"
+    );
+    let rows = a
+        .db()
+        .query(&agg_sql, &[&site, &span_s])
+        .await
+        .map_err(db_err)?;
+
+    let mut total_ok = 0u64;
+    let mut total_warn = 0u64;
+    let mut total_crit = 0u64;
+    let mut site_totals: std::collections::BTreeMap<String, (u64, u64, u64)> =
+        std::collections::BTreeMap::new();
+    let mut svc_scores: Vec<(f64, Value)> = Vec::with_capacity(rows.len());
+
+    for r in &rows {
+        let s_name: String = r.get(0);
+        let h_name: String = r.get(1);
+        let svc_name: String = r.get(2);
+        let ok_n = u64::try_from(r.get::<_, i64>(3).max(0)).unwrap_or(0);
+        let warn_n = u64::try_from(r.get::<_, i64>(4).max(0)).unwrap_or(0);
+        let crit_n = u64::try_from(r.get::<_, i64>(5).max(0)).unwrap_or(0);
+        total_ok += ok_n;
+        total_warn += warn_n;
+        total_crit += crit_n;
+        let entry = site_totals.entry(s_name.clone()).or_insert((0, 0, 0));
+        entry.0 += ok_n;
+        entry.1 += warn_n;
+        entry.2 += crit_n;
+        let pct = crate::retention::compute_sla_pct(ok_n, warn_n, crit_n);
+        svc_scores.push((
+            pct,
+            serde_json::json!({
+                "site": s_name,
+                "host": h_name,
+                "service": svc_name,
+                "sla_pct": pct,
+                "samples": ok_n + warn_n + crit_n
+            }),
+        ));
+    }
+
+    let fleet_sla_pct = if total_ok + total_warn + total_crit > 0 {
+        crate::retention::compute_sla_pct(total_ok, total_warn, total_crit)
+    } else {
+        let live = a
+            .db()
+            .query_one(
+                "SELECT count(*) FILTER (WHERE state='OK')::bigint,
+                        count(*) FILTER (WHERE state='WARN')::bigint,
+                        count(*) FILTER (WHERE state='CRIT')::bigint
+                 FROM checks WHERE decision='active' AND ($1::text='' OR site=$1::text)",
+                &[&site],
+            )
+            .await
+            .map_err(db_err)?;
+        crate::retention::compute_sla_pct(
+            u64::try_from(live.get::<_, i64>(0).max(0)).unwrap_or(0),
+            u64::try_from(live.get::<_, i64>(1).max(0)).unwrap_or(0),
+            u64::try_from(live.get::<_, i64>(2).max(0)).unwrap_or(0),
+        )
+    };
+
+    svc_scores.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let worst_services: Vec<Value> = svc_scores.into_iter().take(15).map(|(_, v)| v).collect();
+    let by_site: Vec<Value> = site_totals
+        .into_iter()
+        .map(|(s, (ok, w, c))| {
+            serde_json::json!({
+                "site": s,
+                "sla_pct": crate::retention::compute_sla_pct(ok, w, c),
+                "samples": ok + w + c
+            })
+        })
+        .collect();
+
+    Ok(Json(serde_json::json!({
+        "window": win_label,
+        "site": site,
+        "rollup_source": table,
+        "fleet_sla_pct": fleet_sla_pct,
+        "checks_evaluated": rows.len(),
+        "by_site": by_site,
+        "worst_services": worst_services
+    })))
+}
+
+pub async fn get_retention(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT r.raw_days, r.m5_days, r.hourly_days, r.daily_days, r.audit_days, r.updated_by, r.updated_at,
+                    (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled'),
+                    (SELECT count(*)::bigint FROM checks WHERE decision='active')
+             FROM retention_policies r WHERE r.singleton = true",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    let raw_d: i32 = row.get(0);
+    let m5_d: i32 = row.get(1);
+    let hr_d: i32 = row.get(2);
+    let dy_d: i32 = row.get(3);
+    let aud_d: i32 = row.get(4);
+    let hosts_n = u64::try_from(row.get::<_, i64>(7).max(0)).unwrap_or(0);
+    let checks_n = u64::try_from(row.get::<_, i64>(8).max(0)).unwrap_or(0);
+    let avg_svc = if hosts_n == 0 {
+        25
+    } else {
+        (checks_n / hosts_n).max(1)
+    };
+
+    let cur_proj = crate::retention::estimate_storage_bytes(
+        hosts_n,
+        avg_svc,
+        raw_d as u64,
+        m5_d as u64,
+        hr_d as u64,
+        dy_d as u64,
+    );
+    let scale_proj = crate::retention::estimate_storage_bytes(
+        10_000,
+        25,
+        raw_d as u64,
+        m5_d as u64,
+        hr_d as u64,
+        dy_d as u64,
+    );
+
+    Ok(Json(serde_json::json!({
+        "policy": {
+            "raw_days": raw_d,
+            "m5_days": m5_d,
+            "hourly_days": hr_d,
+            "daily_days": dy_d,
+            "audit_days": aud_d,
+            "updated_by": row.get::<_, String>(5),
+            "updated_at": row.get::<_, Value>(6)
+        },
+        "projection_current": {
+            "hosts": hosts_n,
+            "raw_bytes": cur_proj.0,
+            "m5_bytes": cur_proj.1,
+            "hourly_bytes": cur_proj.2,
+            "daily_bytes": cur_proj.3,
+            "total_bytes": cur_proj.4
+        },
+        "projection_10k_hosts": {
+            "hosts": 10000,
+            "services_per_host": 25,
+            "raw_bytes": scale_proj.0,
+            "m5_bytes": scale_proj.1,
+            "hourly_bytes": scale_proj.2,
+            "daily_bytes": scale_proj.3,
+            "total_bytes": scale_proj.4
+        }
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveRetentionRequest {
+    raw_days: i32,
+    m5_days: i32,
+    hourly_days: i32,
+    daily_days: i32,
+    audit_days: i32,
+}
+
+pub async fn save_retention(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<SaveRetentionRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    if !crate::retention::validate_tiers(
+        req.raw_days,
+        req.m5_days,
+        req.hourly_days,
+        req.daily_days,
+        req.audit_days,
+    ) {
+        return Err(Code::BAD_REQUEST);
+    }
+    a.db()
+        .execute(
+            "WITH upd AS (
+               UPDATE retention_policies
+               SET raw_days=$1::int, m5_days=$2::int, hourly_days=$3::int,
+                   daily_days=$4::int, audit_days=$5::int, updated_by=$6::text, updated_at=now()
+               WHERE singleton = true
+               RETURNING raw_days
+             )
+             INSERT INTO access_audit(actor, role, action, status)
+             VALUES ($6::text, 'admin', 'POST /api/ultimate/retention', 200)",
+            &[
+                &req.raw_days,
+                &req.m5_days,
+                &req.hourly_days,
+                &req.daily_days,
+                &req.audit_days,
+                &user.actor,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    get_retention(State(a), Extension(user)).await
 }
