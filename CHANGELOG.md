@@ -1,5 +1,11 @@
 # Changelog
 
+## v10.0.0 · Kesiapan Produksi, Gerbang Cutover Bertahap, dan PRD Sistem Lengkap
+
+- **Skema revisi 21 (`src/migration_21.sql`) dan gerbang keputusan cutover (`src/cutover.rs`)**: tabel `cutover_batches` beserta fungsi evaluasi `evaluate_cutover_gate` yang menahan perpindahan (`hold`) bila cadangan `pg_dump` atau persetujuan pemilik server belum terisi, serta membatalkan otomatis (`abort_rollback`) bila ditemukan notifikasi ganda, selisih status `> 1,0%`, atau latensi p95 `> 500 ms`.
+- **API, skrip preflight, dan UI Cutover (`src/ultimate.rs`, `scripts/preflight-cutover.sh`, `web/index.html`)**: endpoint `GET/POST /api/ultimate/cutover` dan `POST /api/ultimate/cutover/{id}/evaluate` dengan jejak `access_audit`, skrip pemeriksaan hanya-baca Ubuntu/OMV `scripts/preflight-cutover.sh`, menu sidebar `#navCutover` (**Production cutover**), serta Tahap 11 di `scripts/smoke.py`.
+- **Dokumen spesifikasi penuh (`PRD.md`)**: dokumentasi utuh mencakup tujuan, topologi satu biner, daftar bahasa dan dependensi, syarat minimum perangkat keras per skala, seluruh aturan teknis dari ingest hingga pemulihan bencana, 15 lapisan keamanan, dan roadmap `v1.0.0` sampai `v10.0.0`.
+
 ## v9.0.0 · Model Kapasitas 10.000 Host, Profil Biaya Modul, dan Protokol Uji Ketahanan 24 Jam
 
 - **Modul kapasitas & profil biaya modul (`src/capacity.rs`, `src/ultimate.rs`, `src/bin/server.rs`)**: endpoint `GET /api/ultimate/capacity` menyediakan proyeksi beban kerja (`68` replika, `10.000 x 25` target utama, dan `10.000 x 50` kepadatan tinggi), perbandingan profil biaya `core-ingest`/`core+rollups`/`core+noc`/`full-ultimate`, klasifikasi hardware (`entry-coexistence` maksimal `1.500` host untuk OMV `i3-7100` vs lab terdedikasi minimal `12 vCPU / 16 GiB RAM`), dan status eksplisit gerbang ketahanan fisik 24 jam (`verified_in_repo: false`).

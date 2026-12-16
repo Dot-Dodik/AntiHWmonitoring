@@ -45,9 +45,9 @@ Berbeda dari cabang pembanding `HWMonitoring`, repo `AntiHWmonitoring` sudah mem
 
 ### Matriks status fitur saat ini (baseline v2.1.0)
 
-| Domain fitur | Status saat rilis v9.0.0 | Keterangan |
+| Domain fitur | Status saat rilis v10.0.0 | Keterangan |
 |---|---|---|
-| Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji CI | Migrasi idempoten dari revisi 9 sampai 19 ke revisi 20. |
+| Core API Axum + PostgreSQL 16 + RBAC token + LDAP | Teruji CI | Migrasi idempoten dari revisi 9 sampai 20 ke revisi 21. |
 | Auto-update GHCR nol-kompilasi + backup/restore PostgreSQL | Tersedia di v4.0.0 sampai v6.0.0 | `.github/workflows/ghcr.yml`, `compose.ghcr.yaml`, `scripts/auto-update.sh`, dan `scripts/restore-backup.sh`. |
 | NOC Command Center & Excel `.xlsx` Exporter native (`v8.0.0`) | Teruji paritas menyeluruh (`verify-addon-parity.py`) | Berjalan native di `/noc` dan `/export` (16 kapabilitas terverifikasi di `src/parity.rs`, nol container AddOn terpisah). |
 | Antarmuka Checkmk Ultimate (`All Hosts -> Services of Host -> Detail & Grafik` multi-rentang, HW/SW tree, Saved Views) | Tersedia & teruji DOM | Diimplementasikan pada `web/index.html` dan `src/ultimate.rs`. |
@@ -59,7 +59,7 @@ Berbeda dari cabang pembanding `HWMonitoring`, repo `AntiHWmonitoring` sudah mem
 | Installer agen native (`.msi` GUI+Silent, `.deb`/`.rpm` `postinst`, signed `.apk`) | Tersedia di workflow rilis v6.0.0 | `src/bin/win_service.rs`, `hwmonitoring-agent.wxs`, `scripts/package-agent.py`, dan `.github/workflows/release.yml`. |
 | Rollup multi-tier (`5m`/`1h`/`1d`), kebijakan retensi BRIN & SLA jangka panjang (`v7.0.0`) | Tersedia & teruji unit + smoke | `src/retention.rs`, `src/migration_20.sql`, `/api/ultimate/sla`, `/api/ultimate/retention`, dan seri `5m`/`4y`. |
 | Uji kapasitas 10.000 host, biaya modul & batas hardware OMV (`v9.0.0`) | Model teruji unit; uji fisik 24h di lab | `src/capacity.rs`, `/api/ultimate/capacity`, `--batch` di `endurance.py`; klaim 10.000 host fisik tetap menuntut eksekusi 24h di lab terpisah. |
-| Kesiapan cutover produksi bertahap Checkmk -> AntiHWmonitoring | Menunggu tahap `v10.0` & persetujuan pemilik | Memerlukan cadangan PostgreSQL terverifikasi dan persetujuan pemilik server. |
+| Gerbang cutover produksi, otoritas notifikasi tunggal & preflight Ubuntu/OMV (`v10.0.0`) | Tersedia & teruji unit + smoke | `src/cutover.rs`, `src/migration_21.sql`, `/api/ultimate/cutover*`, `scripts/preflight-cutover.sh`, dan `PRD.md`. Eksekusi produksi tetap menunggu persetujuan pemilik server. |
 
 ## 3. Temuan produksi pada 15 Desember 2026
 
@@ -173,7 +173,8 @@ Profil **Eco** (120 detik), **Balanced** (60 detik), dan **Performance** (60 det
 - [x] Tuntaskan histori jangka panjang & kebijakan retensi `v7.0.0`: `src/retention.rs`, `src/migration_20.sql`, indeks BRIN rollup `5m`/`1h`/`1d`, `/api/ultimate/sla`, dan `/api/ultimate/retention`.
 - [x] Tuntaskan verifikasi paritas penuh AddOn native `v8.0.0`: `src/parity.rs`, `/api/ultimate/addon-parity`, perluasan `scripts/verify-addon-parity.py` (`WIB`/`WITA`/`WIT`, CSV formula guard, 5 cakupan `.xlsx`), dan menu `#navAddonParity`.
 - [x] Sediakan modul kapasitas 10.000 host & profil biaya modul `v9.0.0`: `src/capacity.rs`, `/api/ultimate/capacity`, opsi `--batch` di `scripts/endurance.py`, dan menu `#navCapacity`.
-- [ ] Jalankan uji fisik 24 jam penuh (`scripts/endurance.py 24h`) di mesin lab terpisah dan siapkan gerbang cutover produksi bertahap (`v10.0`).
+- [x] Tuntaskan kesiapan produksi & cutover `v10.0.0`: `src/cutover.rs`, `src/migration_21.sql`, `/api/ultimate/cutover*`, `scripts/preflight-cutover.sh`, `#navCutover`, dan dokumen penuh `PRD.md`.
+- [ ] Eksekusi fisik 24 jam penuh (`scripts/endurance.py 24h`) di mesin lab terpisah serta perpindahan gelombang produksi sesuai persetujuan tertulis pemilik server.
 
 **Data produksi yang masih perlu divalidasi di lab** meliputi interval polling aktual, ukuran respons agen per host, jumlah metrik per layanan, kebutuhan retensi riil, jumlah operator serentak, serta kompatibilitas plugin lokal. Pengembangan navigasi, tabel, dan state machine dapat langsung dimulai memakai data sintetis.
 

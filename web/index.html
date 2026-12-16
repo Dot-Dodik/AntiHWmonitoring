@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>AntiHWmonitoring · Checkmk Ultimate Console v9.0</title>
+  /><title>AntiHWmonitoring · Checkmk Ultimate Console v10.0</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -290,7 +290,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v9.0</small>
+        <small style="color:#082018">v10.0</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -316,6 +316,7 @@
       <button type="button" class="sideBtn" id="navSnmpRules" onclick="showSnmpRules()"><span>SNMP rules</span></button>
       <button type="button" class="sideBtn operator-only" id="navCheckmkCompat" onclick="showCheckmkCompat()"><span>Checkmk compat</span></button>
       <button type="button" class="sideBtn" id="navRollouts" onclick="showRollouts()"><span>Rollout waves</span></button>
+      <button type="button" class="sideBtn" id="navCutover" onclick="showCutover()"><span>Production cutover</span></button>
       <button type="button" class="sideBtn" id="navAgents" onclick="showAgentPackages()"><span>Agent packages</span></button>
       <button type="button" class="sideBtn" id="navWorkers" onclick="showWorkers()"><span>Poll workers</span></button>
       <button type="button" class="sideBtn admin-only" id="navAudit" onclick="$('audit').click()"><span>Access audit</span></button>
@@ -329,7 +330,7 @@
 
     <main id="appBody">
       <article id="login">
-        <h3>AntiHWmonitoring v9.0 · Login</h3>
+        <h3>AntiHWmonitoring v10.0 · Login</h3>
         <form class="pad" id="signin">
           <p>Masukkan token Viewer, Operator, atau Admin.</p>
           <div class="row">
@@ -1028,17 +1029,17 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v9.0.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v10.0.0)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-9.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-9.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-10.0.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-10.0.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-9.0.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-10.0.0-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-9.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <p>Unduh <code>hwmonitoring-agent-10.0.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
           <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
           <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
 cmk:192.168.55.10:6556
@@ -1290,6 +1291,51 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           if (!$("modal").open) $("modal").showModal();
         } catch (e) { $("error").textContent = e.message; }
       }
+      async function showCutover() {
+        try {
+          const rows = await api("ultimate/cutover");
+          $("content").innerHTML = `<h2>Production Cutover &amp; Migration Waves (Checkmk -&gt; AntiHWmonitoring)</h2>
+            <p class="muted">Perpindahan bertahap per kelompok host dengan satu otoritas pengirim notifikasi aktif, cadangan pg_dump terverifikasi, dan evaluasi drift sebelum promosi.</p>
+            <form id="cutoverForm" class="admin-only" style="margin-bottom:12px">
+              <div class="hostFields">
+                <label>Nama Gelombang<input id="cutWave" required maxlength="100" placeholder="mis. pilot-cabang-barat"></label>
+                <label>Site Target<input id="cutSite" maxlength="100" placeholder="cabang-barat"></label>
+              </div>
+              <div class="hostFields">
+                <label>Jumlah Host<input id="cutCount" type="number" min="1" max="10000" value="10" required></label>
+                <label>Berkas Cadangan pg_dump<input id="cutBackup" maxlength="200" placeholder="backups/pre-v10.sql.gz"></label>
+              </div>
+              <div class="hostFields">
+                <label>Disetujui Oleh (Pemilik Server)<input id="cutApprover" maxlength="100" placeholder="nama admin/pemilik"></label>
+                <div style="display:flex;align-items:end"><button type="submit" class="green">Simpan Gelombang Cutover</button></div>
+              </div>
+            </form>
+            <div class="scroll"><table><thead><tr><th>Gelombang</th><th>Host</th><th>Pengirim Notifikasi</th><th>Status</th><th>Drift / Duplikat</th><th>Aksi Gate</th></tr></thead>
+            <tbody>${rows.length ? rows.map((r) => `<tr><td><strong>${esc(r.wave_name)}</strong><br><small>${esc(r.site || "*")}</small></td><td>${fmt(r.host_count)}</td><td><code>${esc(r.notification_authority)}</code></td><td>${badge(r.status === "promoted" ? "OK" : r.status === "aborted" ? "CRIT" : "WARN")} <small>${esc(r.status)}</small></td><td>${Number(r.drift_pct || 0).toFixed(2)}% / ${fmt(r.duplicate_alerts)}</td><td><button type="button" class="chip admin-only" onclick="evalCutoverWave(${r.id})">Evaluasi Gate</button></td></tr>`).join("") : '<tr><td colspan="6" class="muted">Belum ada gelombang cutover tercatat. Jalankan scripts/preflight-cutover.sh terlebih dahulu.</td></tr>'}</tbody></table></div>`;
+          if ($("cutoverForm")) {
+            $("cutoverForm").onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                await api("ultimate/cutover", {
+                  wave_name: $("cutWave").value.trim(),
+                  site: $("cutSite").value.trim(),
+                  host_count: Number($("cutCount").value || 10),
+                  backup_snapshot: $("cutBackup").value.trim(),
+                  approved_by: $("cutApprover").value.trim(),
+                });
+                await showCutover();
+              } catch (err) { $("error").textContent = err.message; }
+            };
+          }
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      async function evalCutoverWave(id) {
+        try {
+          await api("ultimate/cutover/" + id + "/evaluate", { drift_pct: 0.1, p95_ms: 85.0, duplicate_alerts: 0 });
+          await showCutover();
+        } catch (e) { $("error").textContent = e.message; }
+      }
       async function showCompliance() {
         try {
           const [st, comp] = await Promise.all([api("ultimate/storage"), api("ultimate/compliance")]);
@@ -1513,6 +1559,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                   else if (t === "sla-retention") showSlaRetention();
                   else if (t === "addon-parity") showAddonParity();
                   else if (t === "capacity") showCapacity();
+                  else if (t === "cutover") showCutover();
                   else if (t === "setup-hosts") showHosts(true);
                   else if (t === "pending-changes") showPendingChanges();
                   else if (t === "snmp-rules") showSnmpRules();

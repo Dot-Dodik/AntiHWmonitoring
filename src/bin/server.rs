@@ -19,6 +19,8 @@ type Result<T> = std::result::Result<T, Code>;
 mod capacity;
 #[path = "../compat.rs"]
 mod compat;
+#[path = "../cutover.rs"]
+mod cutover;
 #[path = "../ingestion.rs"]
 mod ingestion;
 #[path = "../management.rs"]
@@ -96,6 +98,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (18, include_str!("../migration_18.sql")),
     (19, include_str!("../migration_19.sql")),
     (20, include_str!("../migration_20.sql")),
+    (21, include_str!("../migration_21.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -782,6 +785,14 @@ async fn main() {
         )
         .route("/api/ultimate/addon-parity", get(ultimate::addon_parity))
         .route("/api/ultimate/capacity", get(ultimate::capacity_report))
+        .route(
+            "/api/ultimate/cutover",
+            get(ultimate::list_cutover).post(ultimate::save_cutover),
+        )
+        .route(
+            "/api/ultimate/cutover/{id}/evaluate",
+            post(ultimate::evaluate_cutover),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,

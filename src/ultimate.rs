@@ -585,6 +585,12 @@ pub async fn search(
             Role::Operator,
         ),
         (
+            "Setup: Production Cutover & Migration",
+            "view",
+            "cutover",
+            Role::Viewer,
+        ),
+        (
             "Setup: Agent Packages (.msi/.deb/.rpm/.apk)",
             "view",
             "agents",
@@ -2523,4 +2529,191 @@ pub async fn capacity_report(
             "note": "Uji ketahanan fisik 24 jam penuh (7.200.000 sampai 14.400.000 laporan) wajib dijalankan di mesin lab terpisah sebelum mengklaim kapasitas 10.000 host."
         }
     })))
+}
+
+pub async fn list_cutover(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+) -> Result<Json<Value>> {
+    user.require(Role::Viewer)?;
+    let row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
+               SELECT id, wave_name, site, host_count, notification_authority,
+                      status, drift_pct, duplicate_alerts, backup_snapshot,
+                      approved_by, notes, created_at, updated_at
+               FROM cutover_batches
+               ORDER BY id DESC
+               LIMIT 100
+             ) x",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveCutoverRequest {
+    wave_name: String,
+    #[serde(default)]
+    site: String,
+    #[serde(default = "default_cutover_hosts")]
+    host_count: i32,
+    #[serde(default)]
+    backup_snapshot: String,
+    #[serde(default)]
+    approved_by: String,
+    #[serde(default)]
+    notes: String,
+}
+
+fn default_cutover_hosts() -> i32 {
+    10
+}
+
+pub async fn save_cutover(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<SaveCutoverRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let wave = req.wave_name.trim();
+    let site = req.site.trim();
+    if wave.is_empty()
+        || wave.len() > 100
+        || (!site.is_empty() && !valid_id(site))
+        || !(1..=10_000).contains(&req.host_count)
+        || req.backup_snapshot.len() > 200
+        || req.approved_by.len() > 100
+        || req.notes.len() > 400
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+    let row = a
+        .db()
+        .query_one(
+            "INSERT INTO cutover_batches(
+               wave_name, site, host_count, notification_authority, status,
+               backup_snapshot, approved_by, notes, updated_at
+             )
+             VALUES ($1::text, $2::text, $3::int, 'checkmk', 'pilot', $4::text, $5::text, $6::text, now())
+             ON CONFLICT (wave_name) DO UPDATE SET
+               site = excluded.site,
+               host_count = excluded.host_count,
+               backup_snapshot = excluded.backup_snapshot,
+               approved_by = excluded.approved_by,
+               notes = excluded.notes,
+               updated_at = now()
+             RETURNING jsonb_build_object(
+               'id', id,
+               'wave_name', wave_name,
+               'site', site,
+               'host_count', host_count,
+               'notification_authority', notification_authority,
+               'status', status,
+               'drift_pct', drift_pct,
+               'duplicate_alerts', duplicate_alerts,
+               'backup_snapshot', backup_snapshot,
+               'approved_by', approved_by,
+               'notes', notes,
+               'created_at', created_at,
+               'updated_at', updated_at
+             )",
+            &[
+                &wave,
+                &site,
+                &req.host_count,
+                &req.backup_snapshot.trim(),
+                &req.approved_by.trim(),
+                &req.notes.trim(),
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvaluateCutoverRequest {
+    drift_pct: f64,
+    p95_ms: f64,
+    duplicate_alerts: i32,
+}
+
+pub async fn evaluate_cutover(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Json(req): Json<EvaluateCutoverRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    if req.drift_pct < 0.0 || req.p95_ms < 0.0 || req.duplicate_alerts < 0 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let cur = a
+        .db()
+        .query_opt(
+            "SELECT backup_snapshot, approved_by FROM cutover_batches WHERE id = $1::bigint",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let backup: String = cur.get(0);
+    let approver: String = cur.get(1);
+
+    let (decision, reason) = crate::cutover::evaluate_cutover_gate(
+        req.drift_pct,
+        req.p95_ms,
+        req.duplicate_alerts,
+        !backup.trim().is_empty(),
+        !approver.trim().is_empty(),
+    );
+    let next_status = decision.next_status();
+    let authority = crate::cutover::recommended_authority(next_status);
+
+    let updated = a
+        .db()
+        .query_one(
+            "WITH upd AS (
+               UPDATE cutover_batches
+               SET status = $2::text,
+                   notification_authority = $3::text,
+                   drift_pct = $4::float8,
+                   duplicate_alerts = $5::int,
+                   updated_at = now()
+               WHERE id = $1::bigint
+               RETURNING id, wave_name, status, notification_authority, drift_pct, duplicate_alerts
+             ),
+             aud AS (
+               INSERT INTO access_audit(actor, role, action, status)
+               VALUES ($6::text, 'admin', 'POST /api/ultimate/cutover/evaluate', 200)
+             )
+             SELECT jsonb_build_object(
+               'id', id,
+               'wave_name', wave_name,
+               'status', status,
+               'notification_authority', notification_authority,
+               'drift_pct', drift_pct,
+               'duplicate_alerts', duplicate_alerts
+             ) FROM upd",
+            &[
+                &id,
+                &next_status,
+                &authority,
+                &req.drift_pct,
+                &req.duplicate_alerts,
+                &user.actor,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    let mut out: Value = updated.get(0);
+    out["decision"] = Value::String(decision.as_str().to_string());
+    out["reason"] = Value::String(reason.to_string());
+    Ok(Json(out))
 }

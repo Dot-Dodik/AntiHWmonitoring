@@ -18,6 +18,7 @@ BASELINES = (
     ("v6.0.0", "7df4fc4f82c125bb2e370c9626eccf5d9c5110c036d4e33aa7d6e45779d48605", 19),
     ("v7.0.0", "f1c218312c9c93ddf0cd8ca09b8164ccd2d76b1c081d11898c3135a69edc11b6", 20),
     ("v8.0.0", "b452056383bb4d443bc6b883e3bd209bca179141fc645c3849aa01b964d4aeae", 20),
+    ("v9.0.0", "ed61704b9bdd48eef13be6613ee04fb0ebdef06db566b68b2110288004d1b6c5", 20),
 )
 
 
@@ -103,8 +104,8 @@ def verify(port, token, admin, sql, server, revision):
     expected = "2" if revision == 9 else "1"
     if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (9,13)") != expected:
         raise RuntimeError("missing migrations")
-    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (17, 18, 19, 20)") != "4":
-        raise RuntimeError("missing migration 17, 18, 19, or 20")
+    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (17, 18, 19, 20, 21)") != "5":
+        raise RuntimeError("missing migration 17, 18, 19, 20, or 21")
     if revision >= 15 and sql("SELECT device_type FROM noc_contacts WHERE host_name='legacy'") != "INFRA":
         raise RuntimeError("NOC contact changed")
     if sql("SELECT count(*) FROM webhook_queue") != "0":

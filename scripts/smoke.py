@@ -416,3 +416,27 @@ assert cap_info['hardware_tiers']['omv_reference']['recommended_max_hosts'] <= 1
 assert any(p['scenario'] == 'target-10k-25svc' and p['reports_per_day'] == 14400000 for p in cap_info['projections'])
 assert cap_info['endurance_24h_gate']['verified_in_repo'] is False
 print('PASS v9.0.0 capacity projections & module cost API')
+
+# Stage 11. v10.0.0 Production cutover waves & single notification authority gates.
+wave = api('ultimate/cutover', admin, dict(
+    wave_name='smoke-wave-01',
+    site='compat',
+    host_count=5,
+    backup_snapshot='',
+    approved_by='',
+))
+assert wave['status'] == 'pilot' and wave['notification_authority'] == 'checkmk'
+hold_res = api('ultimate/cutover/' + str(wave['id']) + '/evaluate', admin, dict(drift_pct=0.1, p95_ms=80.0, duplicate_alerts=0))
+assert hold_res['decision'] == 'hold' and hold_res['notification_authority'] == 'checkmk'
+abort_res = api('ultimate/cutover/' + str(wave['id']) + '/evaluate', admin, dict(drift_pct=0.0, p95_ms=80.0, duplicate_alerts=1))
+assert abort_res['decision'] == 'abort_rollback' and abort_res['notification_authority'] == 'checkmk'
+wave_ready = api('ultimate/cutover', admin, dict(
+    wave_name='smoke-wave-01',
+    site='compat',
+    host_count=5,
+    backup_snapshot='backups/smoke.sql.gz',
+    approved_by='admin-owner',
+))
+prom_res = api('ultimate/cutover/' + str(wave_ready['id']) + '/evaluate', admin, dict(drift_pct=0.2, p95_ms=95.0, duplicate_alerts=0))
+assert prom_res['decision'] == 'promote' and prom_res['notification_authority'] == 'rustmon'
+print('PASS v10.0.0 production cutover safety gates API')
