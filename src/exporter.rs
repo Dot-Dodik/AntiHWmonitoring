@@ -121,9 +121,16 @@ pub async fn page() -> impl IntoResponse {
     )
 }
 
+/// Ceiling of current Unix time in whole seconds so PostgreSQL `now()`
+/// fractional timestamps written during the active second are not excluded by
+/// `<= to_timestamp($2)`.
+fn now_unix_ceil() -> i64 {
+    rustmon::now_unix().saturating_add(1)
+}
+
 fn clamp_range(start: Option<i64>, end: Option<i64>, default_window: i64) -> (i64, i64) {
-    let now = rustmon::now_unix();
-    let e = end.unwrap_or(now).clamp(60, now + 300);
+    let now_ceil = now_unix_ceil();
+    let e = end.unwrap_or(now_ceil).clamp(60, now_ceil + 300);
     let max_span = 130_000_000i64;
     let s = start
         .unwrap_or(e - default_window)
@@ -1642,8 +1649,8 @@ pub async fn check_xlsx(
         a.ultimate.record_export_rejected();
         Code::TOO_MANY_REQUESTS
     })?;
-    let now = rustmon::now_unix();
-    let start = (now - span_secs).max(0);
+    let end = now_unix_ceil();
+    let start = (end - span_secs).max(0);
     let db = open_repeatable_read_client().await?;
     let (bytes, fname, overflow) = render_report_bytes(
         &db,
@@ -1659,7 +1666,7 @@ pub async fn check_xlsx(
                 service_filter: String::new(),
                 selected_services: Vec::new(),
                 start,
-                end: now,
+                end,
             },
             redact_notes: user.role < Role::Operator,
             include_hourly_sla: span_secs <= 86_400,
@@ -1900,7 +1907,8 @@ async fn generate_and_save_schedule(
     weekdays_only: bool,
 ) -> Result<i32> {
     let now = rustmon::now_unix();
-    let start = (now - i64::from(window_days) * 86_400).max(0);
+    let end = now_unix_ceil();
+    let start = (end - i64::from(window_days) * 86_400).max(0);
     let permit = EXPORT_SLOTS
         .try_acquire()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
@@ -1919,7 +1927,7 @@ async fn generate_and_save_schedule(
                 service_filter: String::new(),
                 selected_services: Vec::new(),
                 start,
-                end: now,
+                end,
             },
             redact_notes: true,
             include_hourly_sla: false,
@@ -2121,5 +2129,15 @@ mod tests {
         let next_wkday = next_schedule_due_unix(sat_utc - 60, 7, 7, 0, true);
         // Monday 2026-12-21 00:00:00 UTC = 07:00 WIB
         assert_eq!(next_wkday, sat_utc + 2 * 86_400);
+    }
+
+    #[test]
+    fn clamp_range_default_end_covers_current_subsecond_samples() {
+        let before = rustmon::now_unix();
+        let (start, end) = clamp_range(None, None, 3600);
+        let after = rustmon::now_unix();
+        assert!(end > before && end <= after + 1);
+        assert_eq!(end - start, 3600);
+        assert_eq!(clamp_range(Some(100), Some(200), 3600), (100, 200));
     }
 }
