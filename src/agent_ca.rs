@@ -992,8 +992,7 @@ fn write_restricted_file(path: &Path, content: &[u8]) -> Result<(), String> {
             .open(path)
             .map_err(|e| format!("failed opening restricted CA file {}: {e}", path.display()))?;
         f.write_all(content)
-            .map_err(|e| format!("failed writing CA file {}: {e}", path.display()))?;
-        return Ok(());
+            .map_err(|e| format!("failed writing CA file {}: {e}", path.display()))
     }
     #[cfg(not(unix))]
     {
@@ -1035,9 +1034,8 @@ fn verify_file_permissions(path: &Path) -> Result<(), String> {
             & 0o777;
         if mode & 0o077 != 0 {
             return Err(format!(
-                "refusing overly permissive CA key file {} (mode {:03o})",
+                "refusing overly permissive CA key file {} (mode {mode:03o})",
                 path.display(),
-                mode
             ));
         }
     }
