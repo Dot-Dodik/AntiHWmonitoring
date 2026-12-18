@@ -5,17 +5,25 @@ set -eu
 umask 077
 dbdir=$(mktemp -d)
 initdb -D "$dbdir" -A trust -U postgres >/dev/null
-postgres -D "$dbdir" -p 55644 -k '' -h 127.0.0.1 >"$dbdir/log" 2>&1 &
-db=$!
+pg_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 cleanup() {
-  kill "$db" ${srv:-} ${pull:-} ${w1:-} ${w2:-} 2>/dev/null || true
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ -f "$dbdir/log" ] && cat "$dbdir/log" >&2 || true
+    [ -f "$dbdir/server.log" ] && cat "$dbdir/server.log" >&2 || true
+  fi
+  for p in ${srv:-} ${pull:-} ${w1:-} ${w2:-}; do
+    kill "$p" 2>/dev/null || true
+  done
   wait || true
+  if [ -f "$dbdir/postmaster.pid" ]; then
+    pg_ctl -D "$dbdir" -m immediate stop >/dev/null 2>&1 || true
+  fi
   rm -rf -- "$dbdir"
 }
 trap cleanup EXIT
-sleep 1
-kill -0 "$db"
-export PGPORT=55644 PGHOST=127.0.0.1 PGUSER=postgres DATABASE_URL=postgresql://postgres@127.0.0.1:55644/postgres SITE=lab ADMIN_TOKEN=$(openssl rand -hex 24) PULL_TOKEN=$(openssl rand -hex 24) AGENT_TOKEN=$(openssl rand -hex 24) PULL_TARGETS=lab/pull-demo=127.0.0.1:9878
+pg_ctl -D "$dbdir" -l "$dbdir/log" -o "-p $pg_port -k '' -h 127.0.0.1" -w start >/dev/null
+export PGPORT="$pg_port" PGHOST=127.0.0.1 PGUSER=postgres DATABASE_URL="postgresql://postgres@127.0.0.1:$pg_port/postgres" SITE=lab ADMIN_TOKEN=$(openssl rand -hex 24) PULL_TOKEN=$(openssl rand -hex 24) AGENT_TOKEN=$(openssl rand -hex 24) PULL_TARGETS=lab/pull-demo=127.0.0.1:9878
 POLL_ROLE=central BIND_ADDR=127.0.0.1:8082 target/debug/server >"$dbdir/server.log" 2>&1 &
 srv=$!
 PULL_BIND=127.0.0.1:9878 MONITOR_HOST=pull-demo AGENT_MODE=pull target/debug/agent &
