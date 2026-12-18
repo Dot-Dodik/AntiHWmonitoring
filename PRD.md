@@ -31,7 +31,7 @@ Seluruh runtime inti ditulis ulang dalam bahasa pemrograman modern tanpa depende
 
 ### Topologi biner tunggal
 
-1. Proses `server` membaca konfigurasi lingkungan, menjalankan migrasi idempoten (`MIGRATIONS` revisi `13` sampai `25`) di bawah transaksi `pg_advisory_xact_lock(78462001)`, lalu melayani HTTP API dan aset HTML di `BIND_ADDR` (bawaan container `0.0.0.0:8080`) serta listener TLS Agent Receiver opsional pada `AGENT_RECEIVER_BIND` (bawaan port `8001`).
+1. Proses `server` membaca konfigurasi lingkungan, menjalankan migrasi idempoten (`MIGRATIONS` revisi `13` sampai `26`) di bawah transaksi `pg_advisory_xact_lock(78462001)`, lalu melayani HTTP API dan aset HTML di `BIND_ADDR` (bawaan container `0.0.0.0:8080`) serta listener TLS Agent Receiver opsional pada `AGENT_RECEIVER_BIND` (bawaan port `8001`).
 2. Pool koneksi dipisah menjadi `DB_WRITERS` (bawaan `4`, rentang `1..=16`) untuk jalur ingest dan penulisan, serta `DB_READERS` (bawaan `2` pada API dan `1` pada worker) untuk query dashboard, detail layanan, sesi LDAP, dan audit.
 3. Tiga worker latar belakang berjalan di dalam biner yang sama sesuai peran `POLL_ROLE`:
    - Penjadwal polling (`management::schedule`) pada mode `embedded` atau `worker`.

@@ -578,3 +578,20 @@ ca_backup = api('agent/ca/backup', admin, dict(passphrase='smoke-ca-passphrase-2
 restored_ca = api('agent/ca/restore', admin, dict(passphrase='smoke-ca-passphrase-2026', backup=ca_backup))
 assert restored_ca['ca_id'] == rotated_ca['ca_id']
 print('PASS mTLS Agent CA, registration token, rotation & encrypted backup/restore')
+
+# Stage 15. Native 2FA TOTP toggle, Google OIDC toggle, Auditor/Superadmin RBAC, and contact-gated reset.
+with u.urlopen(url + '/api/auth/providers', timeout=8) as pr:
+    pdata = json.loads(pr.read().decode())
+    assert pdata['local_login_enabled'] is True and 'auditor' in pdata['roles'] and 'superadmin' in pdata['roles']
+aud_name = 'auditor-' + uuid.uuid4().hex[:6]
+aud_u = api('ultimate/users', admin, dict(username=aud_name, password='PassWord123!', role='auditor', display_name='Auditor', email='aud@example.local', whatsapp='+628111111111', enabled=True))
+assert aud_u['role'] == 'auditor' and aud_u['whatsapp'] == '+628111111111'
+aud_login = api('login', admin, dict(username=aud_name, password='PassWord123!'))
+api('audit', aud_login['token'])
+api('hosts', aud_login['token'], dict(site='ci', host='aud-deny', alias='No', mode='push', status='enabled'), 403)
+api('auth/settings', admin, dict(totp_enabled=True, google_login_enabled=False, password_reset_enabled=True, google_client_id='', google_client_secret='', google_hosted_domain='', google_public_origin=''))
+enr = api('auth/2fa/enroll', aud_login['token'], dict(current_password='PassWord123!'))
+assert len(enr['secret_base32']) >= 16 and '<svg' in enr['qr_svg'] and len(enr['backup_codes']) == 10
+api('auth/settings', admin, dict(totp_enabled=False, google_login_enabled=False, password_reset_enabled=True, google_client_id='', google_client_secret='', google_hosted_domain='', google_public_origin=''))
+api('ultimate/users/' + str(aud_u['id']), admin, expect=204, method='DELETE')
+print('PASS auth toggles (2FA/Google), Auditor/Superadmin RBAC, contact & 2FA enrollment')

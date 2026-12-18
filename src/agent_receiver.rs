@@ -1288,7 +1288,7 @@ pub async fn api_ca_status(
     Extension(user): Extension<crate::User>,
     State(a): State<Arc<crate::App>>,
 ) -> std::result::Result<Json<CaSummary>, StatusCode> {
-    user.require(crate::Role::Viewer)?;
+    user.require_audit_read()?;
     Ok(Json(build_ca_summary(&a.agent_receiver)))
 }
 
@@ -1355,7 +1355,7 @@ pub async fn api_list_registrations(
     Extension(user): Extension<crate::User>,
     State(a): State<Arc<crate::App>>,
 ) -> std::result::Result<Json<Vec<RegistrationRecord>>, StatusCode> {
-    user.require(crate::Role::Viewer)?;
+    user.require_audit_read()?;
     Ok(Json(a.agent_receiver.list_registrations()))
 }
 

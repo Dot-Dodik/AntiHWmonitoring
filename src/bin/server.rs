@@ -21,6 +21,8 @@ mod agent_ca;
 mod agent_receiver;
 #[path = "../auth_local.rs"]
 mod auth_local;
+#[path = "../auth_plugin.rs"]
+mod auth_plugin;
 #[path = "../capacity.rs"]
 mod capacity;
 #[path = "../cmk_mtls.rs"]
@@ -58,6 +60,7 @@ struct App {
     operator: Option<String>,
     host_tokens: std::collections::HashMap<String, String>,
     local_failures: std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Instant>>>,
+    reset_failures: std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Instant>>>,
 }
 impl App {
     pub fn db(&self) -> &Client {
@@ -115,12 +118,15 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (23, include_str!("../migration_23.sql")),
     (24, include_str!("../migration_24.sql")),
     (25, include_str!("../migration_25.sql")),
+    (26, include_str!("../migration_26.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
     Viewer,
+    Auditor,
     Operator,
     Admin,
+    Superadmin,
 }
 
 #[path = "../delivery.rs"]
@@ -626,6 +632,7 @@ async fn main() {
         operator,
         host_tokens,
         local_failures: std::sync::Mutex::new(std::collections::HashMap::new()),
+        reset_failures: std::sync::Mutex::new(std::collections::HashMap::new()),
         writers: ingestion::Writers::open().await,
         readers: ingestion::Readers::open(db, role == "worker").await,
         ultimate: ultimate::EngineState::new(),
@@ -955,6 +962,22 @@ async fn main() {
             "/api/ultimate/users/password",
             post(ultimate::change_password),
         )
+        .route(
+            "/api/ultimate/users/{id}/reset-2fa",
+            post(auth_plugin::admin_reset_user_2fa),
+        )
+        .route(
+            "/api/auth/settings",
+            get(auth_plugin::get_settings).post(auth_plugin::save_settings),
+        )
+        .route("/api/auth/profile", get(auth_plugin::get_profile))
+        .route(
+            "/api/auth/profile/contact",
+            post(auth_plugin::update_profile_contact),
+        )
+        .route("/api/auth/2fa/enroll", post(auth_plugin::enroll_totp))
+        .route("/api/auth/2fa/confirm", post(auth_plugin::confirm_totp))
+        .route("/api/auth/2fa/disable", post(auth_plugin::disable_totp))
         .route("/api/agent/ca", get(agent_receiver::api_ca_status))
         .route("/api/agent/ca/rotate", post(agent_receiver::api_ca_rotate))
         .route("/api/agent/ca/backup", post(agent_receiver::api_ca_backup))
@@ -980,6 +1003,24 @@ async fn main() {
             get(agent_receiver::api_discover_receiver),
         )
         .route("/api/login", post(identity::login))
+        .route("/api/auth/providers", get(auth_plugin::providers))
+        .route(
+            "/api/auth/2fa/verify-login",
+            post(auth_plugin::verify_two_factor_login),
+        )
+        .route(
+            "/api/auth/forgot-password",
+            post(auth_plugin::forgot_password),
+        )
+        .route(
+            "/api/auth/reset-password",
+            post(auth_plugin::reset_password),
+        )
+        .route("/api/auth/google/start", get(auth_plugin::google_start))
+        .route(
+            "/api/auth/google/callback",
+            get(auth_plugin::google_callback),
+        )
         .route("/noc", get(noc::page))
         .route("/export", get(exporter::page))
         .route(

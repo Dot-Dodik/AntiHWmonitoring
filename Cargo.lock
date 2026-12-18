@@ -1084,6 +1084,7 @@ dependencies = [
  "ldap3",
  "ring",
  "rustls",
+ "rustls-native-certs",
  "rustls-pki-types",
  "rustls-webpki",
  "serde",

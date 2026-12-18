@@ -78,8 +78,10 @@ impl Directory {
         for pair in std::env::var("LDAP_ROLES").expect("LDAP_ROLES").split(',') {
             let (user, name) = pair.split_once('=').expect("expected uid=role");
             let role = match name {
+                "superadmin" => Role::Superadmin,
                 "admin" => Role::Admin,
                 "operator" => Role::Operator,
+                "auditor" => Role::Auditor,
                 "viewer" => Role::Viewer,
                 _ => panic!("invalid directory role"),
             };
@@ -146,11 +148,13 @@ pub struct User {
 }
 
 impl Role {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Viewer => "viewer",
+            Self::Auditor => "auditor",
             Self::Operator => "operator",
             Self::Admin => "admin",
+            Self::Superadmin => "superadmin",
         }
     }
 }
@@ -161,13 +165,23 @@ impl User {
         }
         Ok(self.role.label())
     }
+    /// Allows audit-log visibility only for dedicated Auditor, Admin, and Superadmin roles.
+    pub fn require_audit_read(&self) -> Result<&'static str> {
+        if matches!(self.role, Role::Auditor | Role::Admin | Role::Superadmin) {
+            Ok(self.role.label())
+        } else {
+            Err(Code::FORBIDDEN)
+        }
+    }
 }
 
 fn parse_role(s: &str) -> Option<Role> {
     match s {
         "viewer" => Some(Role::Viewer),
+        "auditor" => Some(Role::Auditor),
         "operator" => Some(Role::Operator),
         "admin" => Some(Role::Admin),
+        "superadmin" => Some(Role::Superadmin),
         _ => None,
     }
 }
@@ -254,7 +268,8 @@ pub struct Credentials {
 pub async fn login(
     State(a): Shared,
     Json(c): Json<Credentials>,
-) -> Result<impl axum::response::IntoResponse> {
+) -> Result<axum::response::Response> {
+    use axum::response::IntoResponse;
     let name = c.username.trim().to_ascii_lowercase();
     if name.len() > 64 || c.password.len() > 128 {
         return Err(Code::BAD_REQUEST);
@@ -265,7 +280,7 @@ pub async fn login(
     let local_row = a
         .db()
         .query_opt(
-            "SELECT id, password_hash, role, display_name, enabled FROM local_users WHERE username = $1",
+            "SELECT id, password_hash, role, display_name, enabled, two_factor_enabled FROM local_users WHERE username = $1",
             &[&name],
         )
         .await
@@ -292,6 +307,7 @@ pub async fn login(
         let role_str: String = row.get(2);
         let display_name: String = row.get(3);
         let enabled: bool = row.get(4);
+        let two_factor_enabled: bool = row.get(5);
         let pw = c.password.clone();
         let valid =
             tokio::task::spawn_blocking(move || crate::auth_local::verify_password(&pw, &hash))
@@ -312,6 +328,21 @@ pub async fn login(
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             clear_failures(&mut guard, &name);
+        }
+        if let Some(challenge_token) =
+            crate::auth_plugin::maybe_create_2fa_challenge(&a, uid, two_factor_enabled, "password")
+                .await?
+        {
+            return Ok((
+                [("cache-control", "no-store".to_string())],
+                Json(serde_json::json!({
+                    "requires_two_factor": true,
+                    "challenge_token": challenge_token,
+                    "methods": ["totp", "backup_code"],
+                    "username": name,
+                })),
+            )
+                .into_response());
         }
         let token_row = a
             .db()
@@ -343,7 +374,8 @@ pub async fn login(
                 "role": role_str,
                 "display_name": display_name,
             })),
-        ));
+        )
+            .into_response());
     }
 
     let Some(directory) = a.directory.as_ref() else {
@@ -377,7 +409,8 @@ pub async fn login(
         Json(
             serde_json::json!({"token":token,"username":name,"role":role.label(),"display_name":name}),
         ),
-    ))
+    )
+        .into_response())
 }
 pub async fn logout(State(a): Shared, h: HeaderMap) -> Result<impl axum::response::IntoResponse> {
     if let Some(key) = bearer_or_cookie(&h) {
@@ -449,7 +482,7 @@ pub async fn guard(State(a): Shared, mut req: Request, next: Next) -> Result<Res
     Ok(response)
 }
 pub async fn audit(State(a): Shared, Extension(user): Extension<User>) -> Result<Json<Value>> {
-    user.require(Role::Admin)?;
+    user.require_audit_read()?;
     let row=a.db().query_one("SELECT coalesce(jsonb_agg(e ORDER BY id DESC),'[]') FROM (SELECT * FROM access_audit ORDER BY id DESC LIMIT 100)e",&[]).await.map_err(db_err)?;
     Ok(Json(row.get(0)))
 }
@@ -491,5 +524,35 @@ mod tests {
             record_failure(&mut map, u_bucket, start);
         }
         assert!(!rate_allowed(&mut map, u_bucket, u_limit, start));
+    }
+
+    #[test]
+    fn rbac_hierarchy_enforces_auditor_and_superadmin_boundaries() {
+        let mk = |r| User {
+            actor: "local/u".into(),
+            role: r,
+        };
+        assert!(mk(Role::Viewer).require(Role::Viewer).is_ok());
+        assert!(mk(Role::Viewer).require_audit_read().is_err());
+
+        // Auditor can read Viewer views and Audit logs, but cannot operate or admin.
+        assert!(mk(Role::Auditor).require(Role::Viewer).is_ok());
+        assert!(mk(Role::Auditor).require_audit_read().is_ok());
+        assert!(mk(Role::Auditor).require(Role::Operator).is_err());
+
+        // Operator can operate, but cannot read Audit logs or perform Admin actions.
+        assert!(mk(Role::Operator).require(Role::Operator).is_ok());
+        assert!(mk(Role::Operator).require_audit_read().is_err());
+        assert!(mk(Role::Operator).require(Role::Admin).is_err());
+
+        // Admin passes Admin + Audit, blocked from Superadmin-only checks.
+        assert!(mk(Role::Admin).require(Role::Admin).is_ok());
+        assert!(mk(Role::Admin).require_audit_read().is_ok());
+        assert!(mk(Role::Admin).require(Role::Superadmin).is_err());
+
+        // Superadmin passes all hierarchy gates.
+        assert!(mk(Role::Superadmin).require(Role::Admin).is_ok());
+        assert!(mk(Role::Superadmin).require(Role::Superadmin).is_ok());
+        assert!(mk(Role::Superadmin).require_audit_read().is_ok());
     }
 }

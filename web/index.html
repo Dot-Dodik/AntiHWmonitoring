@@ -324,8 +324,10 @@
     .invTree li { margin: 4px 0; font-size: 13px; }
     pre.cmd { background: #11191d; border: 1px solid #334249; border-radius: 4px; padding: 10px; overflow-x: auto; font-size: 12px; }
 
-    body:not([data-role="admin"]) :is(#addHost, [data-edit], #editHost, #inventory button, .admin-only),
-    body[data-role="viewer"] :is(#ack, #undo, #poll, [data-read], .operator-only) { display: none !important; }
+    body:not([data-role="admin"]):not([data-role="superadmin"]) :is(#addHost, [data-edit], #editHost, #inventory button, .admin-only),
+    body:not([data-role="admin"]):not([data-role="superadmin"]):not([data-role="auditor"]) :is(#audit, #navAudit, .auditor-only),
+    body[data-role="viewer"] :is(#ack, #undo, #poll, [data-read], .operator-only),
+    body[data-role="auditor"] :is(#ack, #undo, #poll, [data-read], .operator-only) { display: none !important; }
 
     @media (max-width: 1150px) {
       #shellLayout { grid-template-columns: 100%; }
@@ -379,9 +381,11 @@
       <button type="button" class="sideBtn" id="navAgents" onclick="showAgentPackages()"><span>Agent packages</span></button>
       <button type="button" class="sideBtn" id="navWorkers" onclick="showWorkers()"><span>Poll workers</span></button>
       <button type="button" class="sideBtn admin-only" id="navSetupUsers" onclick="showUsersSetup()"><span>Users &amp; passwords</span></button>
-      <button type="button" class="sideBtn admin-only" id="navAudit" onclick="$('audit').click()"><span>Access audit</span></button>
+      <button type="button" class="sideBtn admin-only" id="navSetupAuth" onclick="showAuthSettings()"><span>Auth &amp; Login toggles</span></button>
+      <button type="button" class="sideBtn auditor-only" id="navAudit" onclick="$('audit').click()"><span>Access audit</span></button>
 
       <div class="sideGroup">User</div>
+      <button type="button" class="sideBtn" id="navMySecurity" onclick="showProfileSecurity()"><span>Profil, 2FA &amp; Kontak</span></button>
       <button type="button" class="sideBtn" id="navMyPassword" onclick="showChangePassword()"><span>Change password</span></button>
 
       <div class="sideGroup">Customize</div>
@@ -409,8 +413,29 @@
           </label>
           <div class="row" style="margin-bottom:0">
             <button type="submit" class="green" id="cmkLoginBtn" style="flex:1">Login</button>
+            <button type="button" class="chip" id="forgotPassLink" onclick="showForgotPasswordModal()">Lupa password?</button>
+          </div>
+          <div id="googleLoginWrap" hidden style="margin-top:8px">
+            <a id="googleLoginBtn" href="/api/auth/google/start" class="chip" style="display:flex;justify-content:center;align-items:center;gap:6px;padding:7px 10px;text-decoration:none;border-color:#4285f4;color:#e6f0ff">
+              <span>Masuk dengan Google</span>
+            </a>
           </div>
           <p id="loginMsg" class="err" role="alert" style="margin:8px 0 0"></p>
+        </form>
+        <form class="pad" id="twoFactorForm" hidden>
+          <p class="muted" style="margin-top:0">Verifikasi 2FA diperlukan. Masukkan kode 6 digit dari aplikasi Authenticator atau Backup Code.</p>
+          <label class="cmkLoginField">
+            <span>Kode 2FA / Backup:</span>
+            <input id="twoFactorCode" autocomplete="one-time-code" required maxlength="24" placeholder="123456 atau XXXXX-XXXXX" />
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:12px">
+            <input type="checkbox" id="twoFactorUseBackup" /> Gunakan 1x Backup Code
+          </label>
+          <div class="row" style="margin-bottom:0">
+            <button type="submit" class="green" style="flex:1">Verifikasi 2FA</button>
+            <button type="button" class="chip" onclick="cancelTwoFactor()">Batal</button>
+          </div>
+          <p id="twoFactorErr" class="err" role="alert" style="margin:8px 0 0"></p>
         </form>
         <form class="pad" id="signin" hidden>
           <input id="key" type="password" autocomplete="off" aria-label="Token akses" />
@@ -445,7 +470,7 @@
           <button id="showHosts" class="active" onclick="showHosts($('hostView').hidden)">Hosts</button>
           <button id="openNoc" onclick="location.href='/noc'">NOC</button>
           <button id="openExport" onclick="location.href='/export'">Excel</button>
-          <button class="admin-only" id="audit">Audit</button>
+          <button class="auditor-only" id="audit">Audit</button>
           <button id="inbox" onclick="inbox(true)">Notifikasi</button>
           <small id="role"></small><span class="demo">LIVE</span><small id="stamp" class="end"></small>
           <button id="logout">Keluar</button>
@@ -1165,23 +1190,25 @@
         try {
           const users = await api("ultimate/users");
           $("content").innerHTML = `<h2>Setup: Users &amp; Passwords</h2>
-            <p class="muted">Kelola akun login Checkmk lokal (PBKDF2-HMAC-SHA256). Minimal satu admin aktif harus dipertahankan.</p>
+            <p class="muted">Kelola akun login lokal (PBKDF2-HMAC-SHA256). Role mendukung viewer, auditor, operator, admin, dan superadmin.</p>
             <form id="userCreateForm" class="hostFields" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
               <label>Username <input id="uNewName" required minlength="2" maxlength="64" placeholder="operator1"></label>
-              <label>Password (kosong = pertahankan saat update)<input id="uNewPass" type="password" minlength="4" maxlength="128" placeholder="Minimal 4 karakter"></label>
-              <label>Role <select id="uNewRole"><option value="viewer">viewer</option><option value="operator" selected>operator</option><option value="admin">admin</option></select></label>
+              <label>Password (kosong = pertahankan saat update)<input id="uNewPass" type="password" minlength="8" maxlength="128" placeholder="Minimal 8 karakter"></label>
+              <label>Role <select id="uNewRole"><option value="viewer">viewer</option><option value="auditor">auditor</option><option value="operator" selected>operator</option><option value="admin">admin</option><option value="superadmin">superadmin</option></select></label>
               <label>Display Name <input id="uNewDisplay" maxlength="100" placeholder="Operator NOC"></label>
               <label>Email <input id="uNewEmail" maxlength="120" placeholder="noc@example.local"></label>
+              <label>Nomor WhatsApp <input id="uNewWa" maxlength="20" placeholder="+6281234567890"></label>
               <label>Status <select id="uNewEnabled"><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
-              <button type="submit" class="green" style="grid-column:span 2">Simpan / Buat User</button>
+              <button type="submit" class="green">Simpan / Buat User</button>
             </form>
-            <div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Display Name</th><th>Status</th><th>Aksi</th></tr></thead>
+            <div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Email / WhatsApp</th><th>2FA</th><th>Status</th><th>Aksi</th></tr></thead>
             <tbody>${users.map((u) => `<tr>
-              <td><strong>${esc(u.username)}</strong></td>
+              <td><strong>${esc(u.username)}</strong><br><small>${esc(u.display_name || "-")}</small></td>
               <td>${esc(u.role)}</td>
-              <td>${esc(u.display_name || "-")}</td>
+              <td><small>${esc(u.email || "-")}<br>${esc(u.whatsapp || "-")}</small></td>
+              <td>${u.two_factor_enabled ? '<span style="color:#13d389">TOTP On</span>' : '<span class="muted">Off</span>'}</td>
               <td>${u.enabled ? '<span style="color:#13d389">Enabled</span>' : '<span class="err">Disabled</span>'}</td>
-              <td><button type="button" class="chip" data-del-user="${u.id}">Hapus</button></td>
+              <td>${u.two_factor_enabled ? `<button type="button" class="chip" data-reset-2fa="${u.id}">Reset 2FA</button> ` : ""}<button type="button" class="chip" data-del-user="${u.id}">Hapus</button></td>
             </tr>`).join("")}</tbody></table></div>
             <p id="usersErr" class="err"></p>`;
           $("userCreateForm").onsubmit = async (e) => {
@@ -1193,11 +1220,20 @@
                 role: $("uNewRole").value,
                 display_name: $("uNewDisplay").value.trim(),
                 email: $("uNewEmail").value.trim(),
+                whatsapp: $("uNewWa").value.trim(),
                 enabled: $("uNewEnabled").value === "true",
               });
               await showUsersSetup();
             } catch (err) { $("usersErr").textContent = err.message; }
           };
+          $("content").querySelectorAll("[data-reset-2fa]").forEach((btn) => {
+            btn.onclick = async () => {
+              try {
+                await api("ultimate/users/" + btn.dataset.reset2fa + "/reset-2fa", {});
+                await showUsersSetup();
+              } catch (err) { $("usersErr").textContent = err.message; }
+            };
+          });
           $("content").querySelectorAll("[data-del-user]").forEach((btn) => {
             btn.onclick = async () => {
               try {
@@ -1210,11 +1246,186 @@
         } catch (e) { $("error").textContent = e.message; }
       }
 
+      async function showAuthSettings() {
+        try {
+          const s = await api("auth/settings");
+          $("content").innerHTML = `<h2>Setup: Auth, Google Login &amp; 2FA Toggles</h2>
+            <p class="muted">Aktifkan atau matikan Google OAuth2 dan 2FA TOTP kapan saja tanpa mematikan login lokal standar.</p>
+            <form id="authSettingsForm" class="hostFields" style="display:grid;grid-template-columns:1fr;gap:10px">
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="asTotpOn" ${s.totp_enabled ? "checked" : ""}> <strong>Aktifkan 2FA TOTP Global</strong> (TOTP Authenticator + Backup Codes)</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="asGoogleOn" ${s.google_login_enabled ? "checked" : ""}> <strong>Aktifkan Google Login (OIDC)</strong> (wajib Origin HTTPS &amp; akun terdaftar)</label>
+              <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="asResetOn" ${s.password_reset_enabled ? "checked" : ""}> <strong>Aktifkan Lupa Password Mandiri</strong> (syarat wajib Email / WhatsApp terdaftar)</label>
+              <label>Google Client ID <input id="asGClientId" maxlength="256" value="${esc(s.google_client_id || "")}" placeholder="123456.apps.googleusercontent.com"></label>
+              <label>Google Client Secret <input id="asGSecret" type="password" maxlength="256" value="${s.has_google_secret ? "••••••••" : ""}" placeholder="Biarkan •••••••• untuk mempertahankan"></label>
+              <label>Public HTTPS Origin <input id="asGOrigin" maxlength="256" value="${esc(s.google_public_origin || "")}" placeholder="https://monitor.perusahaan.co.id"></label>
+              <label>Workspace Hosted Domain (hd, opsional) <input id="asGHd" maxlength="128" value="${esc(s.google_hosted_domain || "")}" placeholder="perusahaan.co.id atau *"></label>
+              <button type="submit" class="green">Simpan Pengaturan Auth</button>
+              <p id="authSettingsMsg" class="muted"></p>
+            </form>`;
+          $("authSettingsForm").onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await api("auth/settings", {
+                totp_enabled: $("asTotpOn").checked,
+                google_login_enabled: $("asGoogleOn").checked,
+                password_reset_enabled: $("asResetOn").checked,
+                google_client_id: $("asGClientId").value.trim(),
+                google_client_secret: $("asGSecret").value.trim(),
+                google_public_origin: $("asGOrigin").value.trim(),
+                google_hosted_domain: $("asGHd").value.trim(),
+              });
+              $("authSettingsMsg").className = "";
+              $("authSettingsMsg").style.color = "#13d389";
+              $("authSettingsMsg").textContent = "Pengaturan Auth tersimpan.";
+              loadAuthProviders();
+            } catch (err) {
+              $("authSettingsMsg").className = "err";
+              $("authSettingsMsg").textContent = err.message;
+            }
+          };
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+
+      async function showProfileSecurity() {
+        try {
+          const p = await api("auth/profile");
+          const canReset = p.has_contact;
+          let twoFaHtml = !p.is_local
+            ? '<p class="muted">Akun token API/LDAP eksternal tidak memakai TOTP lokal.</p>'
+            : !p.totp_feature_enabled
+            ? '<p class="muted">Toggle global 2FA TOTP sedang <strong>OFF</strong> (diatur oleh Admin).</p>'
+            : p.two_factor_enabled
+            ? `<p style="color:#13d389"><strong>2FA TOTP Aktif</strong> · Sisa Backup Code: ${p.backup_codes_remaining}</p>
+               <form id="totpDisableForm" class="hostFields" style="display:grid;gap:8px">
+                 <label>Password Saat Ini <input id="totpDisPass" type="password" required></label>
+                 <label>Kode 6 Digit TOTP <input id="totpDisCode" required maxlength="6" placeholder="123456"></label>
+                 <button type="submit" class="chip">Matikan 2FA</button>
+               </form>`
+            : `<p class="muted">2FA TOTP belum aktif di akun Anda.</p>
+               <form id="totpEnrollForm" class="row"><input id="totpEnrPass" type="password" required placeholder="Password saat ini untuk aktivasi 2FA" style="flex:1"><button type="submit" class="green">Aktifkan 2FA TOTP</button></form>
+               <div id="totpEnrollOut"></div>`;
+          $("content").innerHTML = `<h2>Profil, 2FA &amp; Kontak (${esc(p.role)})</h2>
+            ${p.is_local ? `<p class="muted">Status Lupa Password: ${canReset ? '<span style="color:#13d389">Siap (Email/WA terdaftar)</span>' : '<span class="err">Isi Email atau WhatsApp dulu agar bisa memakai fitur Lupa Password</span>'}</p>
+            <form id="profileContactForm" class="hostFields" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px">
+              <label>Display Name <input id="profDisplay" maxlength="100" value="${esc(p.display_name || "")}"></label>
+              <label>Password Saat Ini (wajib) <input id="profPass" type="password" required></label>
+              <label>Email <input id="profEmail" maxlength="120" value="${esc(p.email || "")}" placeholder="nama@perusahaan.co.id"></label>
+              <label>Nomor WhatsApp <input id="profWa" maxlength="20" value="${esc(p.whatsapp || "")}" placeholder="+6281234567890"></label>
+              <button type="submit" class="green" style="grid-column:span 2">Simpan Kontak &amp; Profil</button>
+              <p id="profMsg" class="muted" style="grid-column:span 2;margin:0"></p>
+            </form><hr>` : ""}
+            <h3>Two-Factor Authentication (TOTP)</h3>
+            <div id="totpSection">${twoFaHtml}</div>
+            <p id="totpErr" class="err"></p>`;
+          if ($("profileContactForm")) {
+            $("profileContactForm").onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                await api("auth/profile/contact", {
+                  current_password: $("profPass").value,
+                  display_name: $("profDisplay").value.trim(),
+                  email: $("profEmail").value.trim(),
+                  whatsapp: $("profWa").value.trim(),
+                });
+                $("profPass").value = "";
+                $("profMsg").className = "";
+                $("profMsg").style.color = "#13d389";
+                $("profMsg").textContent = "Kontak profil berhasil disimpan.";
+              } catch (err) {
+                $("profMsg").className = "err";
+                $("profMsg").textContent = err.message;
+              }
+            };
+          }
+          if ($("totpEnrollForm")) {
+            $("totpEnrollForm").onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                const res = await api("auth/2fa/enroll", { current_password: $("totpEnrPass").value });
+                $("totpEnrPass").value = "";
+                $("totpEnrollOut").innerHTML = `<div class="row" style="align-items:flex-start;margin-top:10px">
+                  <div>${res.qr_svg}</div>
+                  <div style="flex:1">
+                    <p style="margin-top:0">Scan QR dengan Google Authenticator / Aegis / 2FAS, atau masukkan Secret Base32:<br><code>${esc(res.secret_base32)}</code></p>
+                    <p><strong>Simpan 10 Backup Codes sekali pakai berikut:</strong><br><code>${(res.backup_codes || []).map(esc).join(" · ")}</code></p>
+                    <form id="totpConfirmForm" class="row"><input id="totpConfirmCode" required maxlength="6" placeholder="Kode 6 digit"><button type="submit" class="green">Konfirmasi &amp; Aktifkan</button></form>
+                  </div></div>`;
+                $("totpConfirmForm").onsubmit = async (ce) => {
+                  ce.preventDefault();
+                  try {
+                    await api("auth/2fa/confirm", { code: $("totpConfirmCode").value.trim() });
+                    await showProfileSecurity();
+                  } catch (err) { $("totpErr").textContent = err.message; }
+                };
+              } catch (err) { $("totpErr").textContent = err.message; }
+            };
+          }
+          if ($("totpDisableForm")) {
+            $("totpDisableForm").onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                await api("auth/2fa/disable", {
+                  current_password: $("totpDisPass").value,
+                  code: $("totpDisCode").value.trim(),
+                });
+                await showProfileSecurity();
+              } catch (err) { $("totpErr").textContent = err.message; }
+            };
+          }
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+
+      function showForgotPasswordModal() {
+        $("content").innerHTML = `<h2>Lupa Password Mandiri</h2>
+          <p class="muted">Berlaku untuk seluruh level jabatan (Viewer, Auditor, Operator, Admin, Superadmin) yang sudah memiliki Email atau Nomor WhatsApp terdaftar.</p>
+          <form id="forgotReqForm" class="hostFields" style="display:grid;gap:8px;margin-bottom:12px">
+            <label>Username / Email / No. WhatsApp <input id="fpIdent" required maxlength="120" placeholder="misal: operator1 atau +62812..."></label>
+            <label>Kanal Pengiriman OTP <select id="fpChan"><option value="email">Email</option><option value="whatsapp">WhatsApp</option></select></label>
+            <button type="submit" class="green">Kirim Kode OTP Reset</button>
+          </form>
+          <form id="forgotResetForm" class="hostFields" style="display:grid;gap:8px">
+            <label>Kode OTP (8 digit dari Email/WA) <input id="fpOtp" required maxlength="16" placeholder="12345678"></label>
+            <label>Password Baru (min. 8 karakter) <input id="fpNewPass" type="password" required minlength="8" maxlength="128"></label>
+            <button type="submit" class="green">Reset Password &amp; Cabut Sesi Lama</button>
+          </form>
+          <p id="fpMsg" class="muted"></p>`;
+        $("forgotReqForm").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const res = await api("auth/forgot-password", {
+              username_or_contact: $("fpIdent").value.trim(),
+              channel: $("fpChan").value,
+            });
+            $("fpMsg").className = "";
+            $("fpMsg").style.color = "#13d389";
+            $("fpMsg").textContent = res.message || "Permintaan diproses.";
+          } catch (err) { $("fpMsg").className = "err"; $("fpMsg").textContent = err.message; }
+        };
+        $("forgotResetForm").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            await api("auth/reset-password", {
+              username_or_contact: $("fpIdent").value.trim(),
+              channel: $("fpChan").value,
+              otp_code: $("fpOtp").value.trim(),
+              new_password: $("fpNewPass").value,
+            });
+            $("fpMsg").className = "";
+            $("fpMsg").style.color = "#13d389";
+            $("fpMsg").textContent = "Password berhasil direset. Silakan tutup dan login dengan password baru.";
+            $("forgotResetForm").reset();
+          } catch (err) { $("fpMsg").className = "err"; $("fpMsg").textContent = err.message; }
+        };
+        if (!$("modal").open) $("modal").showModal();
+      }
+
       function showChangePassword() {
         $("content").innerHTML = `<h2>Ubah Password Akun</h2>
           <form id="myPassForm">
             <label style="display:block;margin-bottom:8px">Password Saat Ini <input id="curPass" type="password" required></label>
-            <label style="display:block;margin-bottom:10px">Password Baru (min. 4 karakter) <input id="nextPass" type="password" minlength="4" maxlength="128" required></label>
+            <label style="display:block;margin-bottom:10px">Password Baru (min. 8 karakter) <input id="nextPass" type="password" minlength="8" maxlength="128" required></label>
             <button type="submit" class="green">Perbarui Password</button>
             <p id="myPassMsg" class="muted"></p>
           </form>`;
@@ -1888,6 +2099,29 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           $("modal").showModal();
         } catch (e) { $("error").textContent = e.message; }
       };
+      let pending2faChallenge = "";
+      function showTwoFactorPrompt(ch) {
+        pending2faChallenge = ch;
+        $("cmkLoginForm").hidden = true;
+        $("twoFactorForm").hidden = false;
+        $("twoFactorErr").textContent = "";
+        $("twoFactorCode").focus();
+      }
+      function cancelTwoFactor() {
+        pending2faChallenge = "";
+        $("twoFactorForm").hidden = true;
+        $("cmkLoginForm").hidden = false;
+        $("twoFactorErr").textContent = "";
+      }
+      async function loadAuthProviders() {
+        try {
+          const res = await fetch("/api/auth/providers");
+          if (!res.ok) return;
+          const p = await res.json();
+          if ($("googleLoginWrap")) $("googleLoginWrap").hidden = !p.google_login_enabled;
+          if ($("forgotPassLink")) $("forgotPassLink").hidden = p.password_reset_enabled === false;
+        } catch {}
+      }
       $("signin").onsubmit = (e) => { e.preventDefault(); token = $("key").value.trim(); refresh(); };
       $("cmkLoginForm").onsubmit = async (e) => {
         e.preventDefault();
@@ -1898,10 +2132,33 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         token = "";
         try {
           const res = await api("login", { username, password });
+          if (res.requires_two_factor && res.challenge_token) {
+            showTwoFactorPrompt(res.challenge_token);
+            return;
+          }
           token = res.token || "";
           await refresh();
         } catch (err) {
           $("loginMsg").textContent = err.message || "Username atau password salah.";
+        }
+      };
+      $("twoFactorForm").onsubmit = async (e) => {
+        e.preventDefault();
+        $("twoFactorErr").textContent = "";
+        try {
+          const res = await api("auth/2fa/verify-login", {
+            challenge_token: pending2faChallenge,
+            code: $("twoFactorCode").value.trim(),
+            use_backup_code: $("twoFactorUseBackup").checked,
+          });
+          pending2faChallenge = "";
+          $("twoFactorCode").value = "";
+          $("twoFactorForm").hidden = true;
+          $("cmkLoginForm").hidden = false;
+          token = res.token || "";
+          await refresh();
+        } catch (err) {
+          $("twoFactorErr").textContent = err.message || "Kode 2FA tidak valid.";
         }
       };
       $("tokenManualBtn").onclick = () => {
@@ -1964,6 +2221,8 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                   else if (t === "snmp-rules") showSnmpRules();
                   else if (t === "checkmk-compat") showCheckmkCompat();
                   else if (t === "users") showUsersSetup();
+                  else if (t === "auth-settings") showAuthSettings();
+                  else if (t === "profile-security") showProfileSecurity();
                   else if (t === "agents") showAgentPackages();
                   else if (t === "workers") showWorkers();
                   else if (t === "audit") $("audit").click();
@@ -2213,6 +2472,12 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         if ($("snapinClock")) $("snapinClock").textContent = new Date().toLocaleTimeString("id-ID", { hour12: false });
       }, 1000);
       try { const saved = sessionStorage.getItem("rustmon_token"); if (saved) token = saved; } catch {}
+      try {
+        const sp = new URLSearchParams(location.search);
+        if (sp.get("two_factor_challenge")) showTwoFactorPrompt(sp.get("two_factor_challenge"));
+        if (sp.get("auth_error")) $("loginMsg").textContent = "SSO Google ditolak: " + sp.get("auth_error");
+      } catch {}
+      loadAuthProviders();
       refresh(true);
     </script>
   </body>

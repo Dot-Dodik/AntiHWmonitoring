@@ -119,7 +119,6 @@ fn hmac_with_states(ipad_state: [u32; 8], opad_state: [u32; 8], msg: &[u8]) -> [
     finalize_with_prefix(opad_state, 64, &inner_hash)
 }
 
-#[cfg(test)]
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let (ipad_state, opad_state) = precompute_hmac_states(key);
     hmac_with_states(ipad_state, opad_state, msg)
@@ -253,6 +252,221 @@ pub fn clear_session_cookie() -> String {
     format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
 }
 
+/// Pure-Rust SHA-1 digest (used exclusively for RFC 6238 TOTP compatibility).
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [
+        0x6745_2301,
+        0xefcd_ab89,
+        0x98ba_dcfe,
+        0x1032_5476,
+        0xc3d2_e1f0,
+    ];
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    let mut w = [0u32; 80];
+    for chunk in msg.as_chunks::<64>().0 {
+        for (i, word) in w.iter_mut().enumerate().take(16) {
+            let j = i * 4;
+            *word = u32::from_be_bytes([chunk[j], chunk[j + 1], chunk[j + 2], chunk[j + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, &word) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5a82_7999u32),
+                20..=39 => (b ^ c ^ d, 0x6ed9_eba1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc_u32),
+                _ => (b ^ c ^ d, 0xca62_c1d6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+pub fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = sha1(key);
+        k_block[..20].copy_from_slice(&hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Vec::with_capacity(64 + msg.len());
+    let mut outer = [0u8; 84];
+    for &b in &k_block {
+        inner.push(b ^ 0x36);
+    }
+    inner.extend_from_slice(msg);
+    let inner_hash = sha1(&inner);
+    for i in 0..64 {
+        outer[i] = k_block[i] ^ 0x5c;
+    }
+    outer[64..84].copy_from_slice(&inner_hash);
+    sha1(&outer)
+}
+
+const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+pub fn base32_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity((bytes.len() * 8).div_ceil(5));
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for &b in bytes {
+        buf = (buf << 8) | u32::from(b);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            let idx = ((buf >> bits) & 0x1f) as usize;
+            out.push(char::from(BASE32_ALPHABET[idx]));
+        }
+    }
+    if bits > 0 {
+        let idx = ((buf << (5 - bits)) & 0x1f) as usize;
+        out.push(char::from(BASE32_ALPHABET[idx]));
+    }
+    out
+}
+
+pub fn base32_decode(raw: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(raw.len() * 5 / 8);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for ch in raw.bytes() {
+        if matches!(ch, b' ' | b'-' | b'=') {
+            continue;
+        }
+        let val = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a',
+            b'2'..=b'7' => ch - b'2' + 26,
+            _ => return Err("invalid Base32 character".to_string()),
+        };
+        buf = (buf << 5) | u32::from(val);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub fn totp_code_at(secret: &[u8], step: u64, digits: u32) -> String {
+    let digest = hmac_sha1(secret, &step.to_be_bytes());
+    let off = usize::from(digest[19] & 0x0f);
+    let bin = ((u32::from(digest[off]) & 0x7f) << 24)
+        | (u32::from(digest[off + 1]) << 16)
+        | (u32::from(digest[off + 2]) << 8)
+        | u32::from(digest[off + 3]);
+    let modulo = 10u32.pow(digits);
+    let val = bin % modulo;
+    format!("{:0width$}", val, width = digits as usize)
+}
+
+/// Verifies a 6-digit TOTP code across `[-1, 0, +1]` 30s steps and prevents
+/// same-window replay by requiring `matched_step > last_used_step`.
+pub fn verify_totp_step(
+    secret: &[u8],
+    code: &str,
+    now_unix: i64,
+    last_used_step: i64,
+) -> Option<u64> {
+    let clean: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    if clean.len() != 6 || !clean.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let current_step = now_unix.max(0) / 30;
+    let mut matched: Option<u64> = None;
+    for delta in [-1i64, 0, 1] {
+        let candidate = current_step + delta;
+        if candidate < 0 || candidate <= last_used_step {
+            continue;
+        }
+        let step_u64 = candidate as u64;
+        let expected = totp_code_at(secret, step_u64, 6);
+        if const_eq(clean.as_bytes(), expected.as_bytes()) && matched.is_none() {
+            matched = Some(step_u64);
+        }
+    }
+    matched
+}
+
+/// Normalizes a WhatsApp phone number into canonical `+digits` or `digits` (`8..=16` digits).
+pub fn normalize_whatsapp(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Some(String::new());
+    }
+    let has_plus = s.starts_with('+');
+    let mut digits = String::with_capacity(s.len());
+    for (idx, ch) in s.chars().enumerate() {
+        if idx == 0 && ch == '+' {
+            continue;
+        }
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if matches!(ch, ' ' | '-' | '(' | ')') {
+            continue;
+        } else {
+            return None;
+        }
+    }
+    if !(8..=16).contains(&digits.len()) {
+        return None;
+    }
+    if has_plus {
+        Some(format!("+{digits}"))
+    } else {
+        Some(digits)
+    }
+}
+
+pub fn normalize_email_opt(raw: &str) -> Option<String> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return Some(String::new());
+    }
+    if s.len() > 120
+        || s.bytes()
+            .any(|b| b <= 0x20 || matches!(b, b'<' | b'>' | b'"' | b'\'' | b'\\' | b','))
+    {
+        return None;
+    }
+    let (local, domain) = s.split_once('@')?;
+    if local.is_empty() || domain.len() < 3 || !domain.contains('.') || domain.starts_with('.') {
+        return None;
+    }
+    Some(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,5 +524,36 @@ mod tests {
             Some("u.abc123")
         );
         assert_eq!(extract_session_cookie("theme=dark"), None);
+    }
+
+    #[test]
+    fn totp_rfc6238_base32_anti_replay_and_contact_normalization() {
+        // RFC 6238 official SHA-1 test seed "12345678901234567890"
+        let seed = b"12345678901234567890";
+        assert_eq!(totp_code_at(seed, 59 / 30, 8), "94287082");
+        assert_eq!(totp_code_at(seed, 1_111_111_109 / 30, 8), "07081804");
+
+        let b32 = base32_encode(seed);
+        assert_eq!(base32_decode(&b32).unwrap(), seed);
+
+        let now = 1_760_000_000i64;
+        let step = (now / 30) as u64;
+        let code = totp_code_at(seed, step, 6);
+        // First verification succeeds and returns step
+        let matched = verify_totp_step(seed, &code, now, -1).unwrap();
+        assert_eq!(matched, step);
+        // Replaying the same TOTP code in the same step (last_used_step == step) must fail!
+        assert!(verify_totp_step(seed, &code, now, step as i64).is_none());
+
+        assert_eq!(
+            normalize_whatsapp("+62 812-3456-7890"),
+            Some("+6281234567890".to_string())
+        );
+        assert!(normalize_whatsapp("123").is_none());
+        assert_eq!(
+            normalize_email_opt("Admin@Example.COM "),
+            Some("admin@example.com".to_string())
+        );
+        assert!(normalize_email_opt("bad email@x.com").is_none());
     }
 }

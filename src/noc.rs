@@ -2308,6 +2308,63 @@ pub async fn send_host(
     ))
 }
 
+pub(crate) async fn reset_channel_availability(db: &Client) -> (bool, bool) {
+    let Ok(cfg) = load_settings_only(db).await else {
+        return (false, false);
+    };
+    let email_ok = cfg.smtp.enabled && !cfg.smtp.host.trim().is_empty() && cfg.smtp.port > 0;
+    let wa_ok = cfg.whatsapp.enabled && !cfg.whatsapp.webhook_url.trim().is_empty();
+    (email_ok, wa_ok)
+}
+
+pub(crate) async fn deliver_auth_otp(
+    db: &Client,
+    channel: &str,
+    target: &str,
+    username: &str,
+    otp: &str,
+) -> std::result::Result<(), String> {
+    let cfg = load_settings_only(db)
+        .await
+        .map_err(|_| "pengaturan kanal notifikasi tidak tersedia".to_string())?;
+    let body = format!(
+        "AntiHWmonitoring - Reset Password\nAkun: {username}\nKode OTP: {otp}\n\
+         Kode berlaku 10 menit dan hanya untuk satu kali pakai. Abaikan jika Anda tidak meminta reset."
+    );
+    let (chan_label, res) = match channel {
+        "email" => {
+            if !cfg.smtp.enabled {
+                return Err("kanal SMTP belum diaktifkan di NOC Settings".to_string());
+            }
+            (
+                "EMAIL",
+                send_smtp_email(&cfg.smtp, target, "[RustMon] Kode Reset Password", &body).await,
+            )
+        }
+        "whatsapp" => {
+            if !cfg.whatsapp.enabled {
+                return Err("kanal WhatsApp belum diaktifkan di NOC Settings".to_string());
+            }
+            (
+                "WHATSAPP",
+                send_whatsapp_webhook(&cfg.whatsapp, target, &body).await,
+            )
+        }
+        _ => return Err("kanal pengiriman tidak dikenal".to_string()),
+    };
+    let entry = NotificationLogEntry {
+        timestamp: rustmon::format_utc_rfc3339(rustmon::now_unix()),
+        channel: chan_label.into(),
+        role: "AUTH_RESET".into(),
+        host_name: username.to_string(),
+        recipient: target.to_string(),
+        status: if res.is_ok() { "SENT" } else { "FAILED" }.into(),
+        error: res.as_ref().err().cloned(),
+    };
+    append_log(db, &entry).await;
+    res
+}
+
 fn is_alert_eligible(alert: &AlertItem, rules: &AlertRulesConfig) -> bool {
     if alert.acknowledged || alert.in_downtime {
         return false;

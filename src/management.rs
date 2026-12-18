@@ -454,7 +454,7 @@ pub async fn host_history(
     Extension(user): Extension<User>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
-    user.require(Role::Admin)?;
+    user.require_audit_read()?;
     let host_row = a
         .db()
         .query_opt(

@@ -2,6 +2,13 @@
 
 ## [10.2.0] - 2026-12-17
 
+- **Plugin Autentikasi Native 2FA TOTP, Google OIDC Toggle, RBAC 5 Role & Lupa Password Email/WhatsApp (`src/migration_26.sql`, `src/auth_plugin.rs`, `src/auth_local.rs`, `src/identity.rs`, `src/ultimate.rs`, `src/noc.rs`, `web/index.html`)**:
+  - Menambahkan `auth_settings` berisi tombol ON/OFF runtime untuk **2FA TOTP Global**, **Google Login OIDC**, dan **Lupa Password Mandiri** melalui `GET/POST /api/auth/settings` sambil tetap mempertahankan login username/password, token Bearer, dan LDAP yang sudah ada.
+  - Menerapkan TOTP RFC 6238 SHA-1 (beserta generator QR SVG offline tanpa layanan luar), challenge single-use anti-race, anti-replay `last_totp_step`, lockout akun 10 kegagalan / 15 menit, rahasia TOTP/Google terenkripsi AES-256-GCM at-rest, serta 10 Backup Codes (`bch1$...`) ber-hash HMAC-SHA256 sekali pakai.
+  - Memperluas hierarki RBAC lokal & direktori menjadi 5 level (`viewer`, `auditor`, `operator`, `admin`, `superadmin`) dengan akses audit terpisah untuk `auditor` tanpa hak tulis dan isolasi privilege `superadmin`.
+  - Menambahkan kolom `whatsapp` + manajemen profil/kontak mandiri (`/api/auth/profile/contact`) dan fitur **Lupa Password** (`/api/auth/forgot-password` & `/api/auth/reset-password`) bagi seluruh role bersyarat memiliki Email atau nomor WhatsApp terdaftar serta kanal pengiriman aktif di NOC, beserta pencabutan sesi lama atomik.
+  - Menambahkan Google OAuth2/OIDC strict (`PKCE S256`, `state`, `nonce`, fetch anti-redirect `rustls`, verifikasi RS256 JWKS, cek `email_verified` & Workspace `hd`, tanpa auto-signup dan tanpa pemberian `admin` otomatis).
+
 - **Integrasi mTLS agen `cmkagent-rust` Tahap A–D (`docs/mTLS_Protocol_Audit.md`, `src/migration_25.sql`, `src/agent_ca.rs`, `src/agent_receiver.rs`, `src/cmk_mtls.rs`, `src/management.rs`, `src/bin/server.rs`)**:
   - **Tahap A (Audit Protokol)**: mendokumentasikan wire header `"16"`, prefix payload TLS `\x00\x00\x01` + zlib, pemetaan SNI huruf kecil UUID, validasi `CnNoUuidClientVerifier`, dan endpoint receiver/renew di `docs/mTLS_Protocol_Audit.md`.
   - **Tahap B (Agent CA Mandiri)**: membangkitkan Agent CA ECDSA P-256 mandiri terpisah dari CA Caddy/Checkmk lengkap dengan verifikasi tanda tangan CSR PKCS#10 v1, ekstensi AKI/SAN, penyimpanan terbatas (`0o700`/`0o600`), enkripsi DB (`AES-256-GCM`), rotasi CA berjendela overlap, dan backup/restore terenkripsi PBKDF2 + AES-GCM.

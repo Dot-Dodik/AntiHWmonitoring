@@ -110,8 +110,8 @@ def verify(port, token, admin, sql, server, revision):
     expected = "2" if revision == 9 else "1"
     if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (9,13)") != expected:
         raise RuntimeError("missing migrations")
-    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (17, 18, 19, 20, 21, 22, 23, 24, 25)") != "9":
-        raise RuntimeError("missing migration 17, 18, 19, 20, 21, 22, 23, 24, or 25")
+    if sql("SELECT count(*) FROM rustmon_migrations WHERE revision IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26)") != "10":
+        raise RuntimeError("missing migration 17, 18, 19, 20, 21, 22, 23, 24, 25, or 26")
     if revision >= 15 and sql("SELECT device_type FROM noc_contacts WHERE host_name='legacy'") != "INFRA":
         raise RuntimeError("NOC contact changed")
     if sql("SELECT count(*) FROM webhook_queue") != "0":

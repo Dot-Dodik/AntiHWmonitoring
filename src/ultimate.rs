@@ -637,6 +637,18 @@ pub async fn search(
         ),
         ("Setup: Users & Passwords", "view", "users", Role::Admin),
         (
+            "Setup: Auth, Google Login & 2FA Toggles",
+            "view",
+            "auth-settings",
+            Role::Admin,
+        ),
+        (
+            "User: Profil, 2FA & Kontak Email/WA",
+            "view",
+            "profile-security",
+            Role::Viewer,
+        ),
+        (
             "Setup: Production Cutover & Migration",
             "view",
             "cutover",
@@ -649,12 +661,17 @@ pub async fn search(
             Role::Viewer,
         ),
         ("Setup: Poll Workers", "view", "workers", Role::Viewer),
-        ("Setup: Access Audit", "view", "audit", Role::Admin),
+        ("Setup: Access Audit", "view", "audit", Role::Auditor),
     ];
     let navigation: Vec<Value> = nav_items
         .iter()
-        .filter(|(label, _, _, min_role)| {
-            user.role >= *min_role && (needle.is_empty() || label.to_ascii_lowercase().contains(&needle))
+        .filter(|(label, _, kind_target, min_role)| {
+            let ok = if *kind_target == "audit" {
+                user.require_audit_read().is_ok()
+            } else {
+                user.role >= *min_role
+            };
+            ok && (needle.is_empty() || label.to_ascii_lowercase().contains(&needle))
         })
         .map(|(label, kind, target, _)| {
             serde_json::json!({"label": label, "kind": kind, "target": target})
@@ -2798,6 +2815,8 @@ pub struct SaveUserRequest {
     display_name: String,
     #[serde(default)]
     email: String,
+    #[serde(default)]
+    whatsapp: String,
     #[serde(default = "default_user_enabled")]
     enabled: bool,
 }
@@ -2812,7 +2831,7 @@ pub async fn list_users(
     State(a): Shared,
     Extension(user): Extension<identity::User>,
 ) -> Result<Json<Value>> {
-    user.require(Role::Admin)?;
+    user.require_audit_read()?;
     let row = a
         .db()
         .query_one(
@@ -2822,6 +2841,8 @@ pub async fn list_users(
                'role', role,
                'display_name', display_name,
                'email', email,
+               'whatsapp', whatsapp,
+               'two_factor_enabled', two_factor_enabled,
                'enabled', enabled,
                'created', created,
                'updated', updated
@@ -2841,15 +2862,26 @@ pub async fn save_user(
 ) -> Result<Json<Value>> {
     user.require(Role::Admin)?;
     let uname = req.username.trim().to_ascii_lowercase();
+    let role_clean = req.role.trim().to_ascii_lowercase();
+    let Some(email) = crate::auth_local::normalize_email_opt(&req.email) else {
+        return Err(Code::BAD_REQUEST);
+    };
+    let Some(whatsapp) = crate::auth_local::normalize_whatsapp(&req.whatsapp) else {
+        return Err(Code::BAD_REQUEST);
+    };
     if !crate::auth_local::valid_username(&uname)
-        || !matches!(req.role.as_str(), "viewer" | "operator" | "admin")
+        || !matches!(
+            role_clean.as_str(),
+            "viewer" | "auditor" | "operator" | "admin" | "superadmin"
+        )
         || req.display_name.trim().len() > 100
-        || req.email.trim().len() > 120
     {
         return Err(Code::BAD_REQUEST);
     }
+    if role_clean == "superadmin" && user.role < Role::Superadmin {
+        return Err(Code::FORBIDDEN);
+    }
     let display = req.display_name.trim().to_string();
-    let email = req.email.trim().to_string();
     let existing = a
         .db()
         .query_opt(
@@ -2863,11 +2895,16 @@ pub async fn save_user(
         let uid: i64 = cur.get(0);
         let cur_role: String = cur.get(1);
         let cur_enabled: bool = cur.get(2);
-        if cur_role == "admin" && cur_enabled && (req.role != "admin" || !req.enabled) {
+        if cur_role == "superadmin" && user.role < Role::Superadmin {
+            return Err(Code::FORBIDDEN);
+        }
+        let was_priv = matches!(cur_role.as_str(), "admin" | "superadmin");
+        let stays_priv = matches!(role_clean.as_str(), "admin" | "superadmin");
+        if was_priv && cur_enabled && (!stays_priv || !req.enabled) {
             let rem: i64 = a
                 .db()
                 .query_one(
-                    "SELECT count(*) FROM local_users WHERE role = 'admin' AND enabled = true AND id <> $1::bigint",
+                    "SELECT count(*) FROM local_users WHERE role IN ('admin', 'superadmin') AND enabled = true AND id <> $1::bigint",
                     &[&uid],
                 )
                 .await
@@ -2902,10 +2939,10 @@ pub async fn save_user(
                 .query_one(
                     "UPDATE local_users
                      SET password_hash = $2::text, role = $3::text, display_name = $4::text,
-                         email = $5::text, enabled = $6::bool, updated = now()
+                         email = $5::text, whatsapp = $6::text, enabled = $7::bool, updated = now()
                      WHERE id = $1::bigint
-                     RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'enabled', enabled, 'created', created, 'updated', updated)",
-                    &[&uid, &hash, &req.role, &display, &email, &req.enabled],
+                     RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'whatsapp', whatsapp, 'two_factor_enabled', two_factor_enabled, 'enabled', enabled, 'created', created, 'updated', updated)",
+                    &[&uid, &hash, &role_clean, &display, &email, &whatsapp, &req.enabled],
                 )
                 .await
                 .map_err(db_err)?
@@ -2914,10 +2951,10 @@ pub async fn save_user(
                 .query_one(
                     "UPDATE local_users
                      SET role = $2::text, display_name = $3::text,
-                         email = $4::text, enabled = $5::bool, updated = now()
+                         email = $4::text, whatsapp = $5::text, enabled = $6::bool, updated = now()
                      WHERE id = $1::bigint
-                     RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'enabled', enabled, 'created', created, 'updated', updated)",
-                    &[&uid, &req.role, &display, &email, &req.enabled],
+                     RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'whatsapp', whatsapp, 'two_factor_enabled', two_factor_enabled, 'enabled', enabled, 'created', created, 'updated', updated)",
+                    &[&uid, &role_clean, &display, &email, &whatsapp, &req.enabled],
                 )
                 .await
                 .map_err(db_err)?
@@ -2944,10 +2981,10 @@ pub async fn save_user(
                 .map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
         a.db()
             .query_one(
-                "INSERT INTO local_users(username, password_hash, role, display_name, email, enabled)
-                 VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::bool)
-                 RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'enabled', enabled, 'created', created, 'updated', updated)",
-                &[&uname, &hash, &req.role, &display, &email, &req.enabled],
+                "INSERT INTO local_users(username, password_hash, role, display_name, email, whatsapp, enabled)
+                 VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::bool)
+                 RETURNING jsonb_build_object('id', id, 'username', username, 'role', role, 'display_name', display_name, 'email', email, 'whatsapp', whatsapp, 'two_factor_enabled', two_factor_enabled, 'enabled', enabled, 'created', created, 'updated', updated)",
+                &[&uname, &hash, &role_clean, &display, &email, &whatsapp, &req.enabled],
             )
             .await
             .map_err(db_err)?
@@ -2956,7 +2993,7 @@ pub async fn save_user(
         || !req.password.is_empty()
         || existing
             .as_ref()
-            .is_some_and(|r| r.get::<_, String>(1) != req.role)
+            .is_some_and(|r| r.get::<_, String>(1) != role_clean)
     {
         let _ = a
             .db()
@@ -2997,11 +3034,14 @@ pub async fn delete_user(
     if user.actor == format!("local/{uname}") {
         return Err(Code::CONFLICT);
     }
-    if role == "admin" && enabled {
+    if role == "superadmin" && user.role < Role::Superadmin {
+        return Err(Code::FORBIDDEN);
+    }
+    if matches!(role.as_str(), "admin" | "superadmin") && enabled {
         let rem: i64 = a
             .db()
             .query_one(
-                "SELECT count(*) FROM local_users WHERE role = 'admin' AND enabled = true AND id <> $1::bigint",
+                "SELECT count(*) FROM local_users WHERE role IN ('admin', 'superadmin') AND enabled = true AND id <> $1::bigint",
                 &[&id],
             )
             .await
