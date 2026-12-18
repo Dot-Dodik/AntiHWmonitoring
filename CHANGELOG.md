@@ -2,6 +2,12 @@
 
 ## [10.2.0] - 2026-12-17
 
+- **Integrasi mTLS agen `cmkagent-rust` Tahap A–D (`docs/mTLS_Protocol_Audit.md`, `src/migration_25.sql`, `src/agent_ca.rs`, `src/agent_receiver.rs`, `src/cmk_mtls.rs`, `src/management.rs`, `src/bin/server.rs`)**:
+  - **Tahap A (Audit Protokol)**: mendokumentasikan wire header `"16"`, prefix payload TLS `\x00\x00\x01` + zlib, pemetaan SNI huruf kecil UUID, validasi `CnNoUuidClientVerifier`, dan endpoint receiver/renew di `docs/mTLS_Protocol_Audit.md`.
+  - **Tahap B (Agent CA Mandiri)**: membangkitkan Agent CA ECDSA P-256 mandiri terpisah dari CA Caddy/Checkmk lengkap dengan verifikasi tanda tangan CSR PKCS#10 v1, ekstensi AKI/SAN, penyimpanan terbatas (`0o700`/`0o600`), enkripsi DB (`AES-256-GCM`), rotasi CA berjendela overlap, dan backup/restore terenkripsi PBKDF2 + AES-GCM.
+  - **Tahap C (Registration Receiver `AGENT_RECEIVER_BIND` port `8001`)**: menyediakan listener TLS `discover-receiver`, `/agent-receiver/register_existing`, `/agent-receiver/register_existing_token`, dan `/agent-receiver/renew_certificate/{uuid}` (mTLS wajib), menolak token kedaluwarsa (`410`), replay/duplikasi (`409`), dan identitas/CSR tidak valid (`400`/`403`/`404`).
+  - **Tahap D (Pull mTLS Port `6556` `cmk-mtls:`)**: pull terotentikasi dua arah (`tokio-rustls` + dekoder zlib RFC 1950/1951 terbatas 2 MiB) yang memverifikasi sertifikat terhadap Agent CA saja dan menolak CA asing, sertifikat kedaluwarsa, maupun respon TCP plain tanpa fallback.
+
 - **Adopsi lanjutan HWMonitoring & hardening production-ready (`src/migration_24.sql`, `src/management.rs`, `src/exporter.rs`, `src/noc.rs`, `src/ultimate.rs`, `src/bin/server.rs`, `src/bin/agent.rs`, `web/index.html`, `web/export.html`, `compose.yaml`)**:
   - Menambahkan `host_config_history` (hingga 20 revisi/host), endpoint `GET /api/hosts/{id}/history`, `POST /api/hosts/{id}/restore`, dan mutasi massal atomik `POST /api/host-changes` (`1..=50` host berurutan `FOR UPDATE`), serta UI riwayat & edit kelompok di `web/index.html`.
   - Menegakkan backpressure push `MAX_PENDING_PUSH` (`429`) dengan task terlepas agar slot tidak bebas sebelum SQL selesai, batas konkurensi hashing PBKDF2 (`AUTH_HASH_CONCURRENCY`), pencabutan `user_sessions` saat ubah sandi/role/status, minimal sandi 8 karakter, dan pembersihan permanen laporan cacat di `buffer::drain`.

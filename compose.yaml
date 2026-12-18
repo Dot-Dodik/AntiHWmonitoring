@@ -43,6 +43,9 @@ services:
       AGENT_TOKEN: ${AGENT_TOKEN:?Generate .env first}
       PULL_TARGETS: ${PULL_TARGETS:-}
       PULL_TOKEN: ${PULL_TOKEN:-}
+      AGENT_RECEIVER_BIND: ${AGENT_RECEIVER_BIND:-}
+      AGENT_CA_DIR: ${AGENT_CA_DIR:-}
+      AGENT_CA_MASTER_KEY: ${AGENT_CA_MASTER_KEY:-}
     ports:
       - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
     healthcheck:

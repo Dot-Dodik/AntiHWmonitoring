@@ -24,16 +24,23 @@ impl Pull {
                 .split_once('=')
                 .expect("expected site/host=address:port");
             let (site, host) = name.split_once('/').expect("expected site/host");
-            if let Some(endpoint) = addr
+            if let Some((is_mtls, endpoint)) = addr
                 .strip_prefix("snmpv3:")
-                .or_else(|| addr.strip_prefix("cmk:"))
+                .map(|e| (false, e))
+                .or_else(|| addr.strip_prefix("cmk:").map(|e| (false, e)))
+                .or_else(|| addr.strip_prefix("cmk-mtls:").map(|e| (true, e)))
             {
+                let valid_ep = if is_mtls {
+                    crate::cmk_mtls::parse_mtls_endpoint(endpoint).is_some()
+                } else {
+                    snmp::allowed(endpoint)
+                };
                 assert!(
                     valid_id(site)
                         && valid_id(host)
                         && !matches!(site, "." | "..")
                         && !matches!(host, "." | "..")
-                        && snmp::allowed(endpoint),
+                        && valid_ep,
                     "invalid lab device"
                 );
                 assert!(
@@ -55,10 +62,9 @@ impl Pull {
                 "duplicate pull target"
             );
         }
-        let token = if targets
-            .values()
-            .all(|v: &String| v.starts_with("snmpv3:") || v.starts_with("cmk:"))
-        {
+        let token = if targets.values().all(|v: &String| {
+            v.starts_with("snmpv3:") || v.starts_with("cmk:") || v.starts_with("cmk-mtls:")
+        }) {
             String::new()
         } else {
             secret("PULL_TOKEN")
@@ -78,6 +84,9 @@ impl Pull {
     }
     pub fn target(&self, site: &str, host: &str) -> Option<&String> {
         self.targets.get(&format!("{site}/{host}"))
+    }
+    pub fn has_mtls_targets(&self) -> bool {
+        self.targets.values().any(|v| v.starts_with("cmk-mtls:"))
     }
 }
 
@@ -209,6 +218,8 @@ async fn collect(a: Arc<App>, site: &str, host: &str, revision: i64) -> Result<C
     let report = match timeout(wait, async {
         if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
             snmp::snapshot(site, host, endpoint).await
+        } else if let Some(endpoint) = addr.strip_prefix("cmk-mtls:") {
+            crate::cmk_mtls::pull_checkmk_mtls(site, host, endpoint, &a.agent_receiver).await
         } else if let Some(endpoint) = addr.strip_prefix("cmk:") {
             compat::pull_checkmk(site, host, endpoint).await
         } else {

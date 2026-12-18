@@ -15,10 +15,16 @@ use std::{sync::Arc, time::Duration};
 use tokio_postgres::{Client, NoTls};
 type Code = StatusCode;
 type Result<T> = std::result::Result<T, Code>;
+#[path = "../agent_ca.rs"]
+mod agent_ca;
+#[path = "../agent_receiver.rs"]
+mod agent_receiver;
 #[path = "../auth_local.rs"]
 mod auth_local;
 #[path = "../capacity.rs"]
 mod capacity;
+#[path = "../cmk_mtls.rs"]
+mod cmk_mtls;
 #[path = "../compat.rs"]
 mod compat;
 #[path = "../cutover.rs"]
@@ -38,6 +44,7 @@ mod snmp;
 struct App {
     directory: Option<identity::Directory>,
     pull: management::Pull,
+    agent_receiver: Arc<agent_receiver::ReceiverState>,
     readers: ingestion::Readers,
     writers: ingestion::Writers,
     ultimate: ultimate::EngineState,
@@ -107,6 +114,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (22, include_str!("../migration_22.sql")),
     (23, include_str!("../migration_23.sql")),
     (24, include_str!("../migration_24.sql")),
+    (25, include_str!("../migration_25.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -584,6 +592,34 @@ async fn main() {
         (1..=8).contains(&auth_hash_concurrency),
         "expected 1 to 8 AUTH_HASH_CONCURRENCY"
     );
+    let receiver_port = std::env::var("AGENT_RECEIVER_BIND")
+        .ok()
+        .and_then(|s| s.trim().parse::<std::net::SocketAddr>().ok())
+        .map(|a| a.port())
+        .unwrap_or(agent_receiver::DEFAULT_RECEIVER_PORT);
+    let receiver_admin_user = std::env::var("ADMIN_USER")
+        .ok()
+        .filter(|s| auth_local::valid_username(s.trim()))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "cmkadmin".to_string());
+    let receiver_admin_secret = std::env::var("ADMIN_PASSWORD")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| admin.clone());
+    let needs_receiver_db = role != "worker" || pull.has_mtls_targets();
+    let receiver_db = if needs_receiver_db {
+        Some(Arc::new(ingestion::connect().await))
+    } else {
+        None
+    };
+    let agent_receiver = agent_receiver::ReceiverState::init_persistent(
+        receiver_db,
+        receiver_admin_user,
+        receiver_admin_secret,
+        receiver_port,
+        role != "worker",
+    )
+    .await;
     let a = Arc::new(App {
         directory: identity::Directory::load(),
         viewer,
@@ -597,6 +633,7 @@ async fn main() {
         auth_slots: tokio::sync::Semaphore::new(auth_hash_concurrency),
         scheduler_cfg: scheduler::SchedulerConfig::from_env(),
         scheduler_stats: scheduler::SchedulerStats::new(),
+        agent_receiver,
         agent,
         admin,
         pull,
@@ -604,6 +641,7 @@ async fn main() {
     if role == "worker" {
         return management::schedule(a, name).await;
     }
+    agent_receiver::maybe_spawn_receiver(a.agent_receiver.clone()).await;
     let retention_days: u32 = std::env::var("SAMPLES_RETENTION_DAYS")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -917,10 +955,30 @@ async fn main() {
             "/api/ultimate/users/password",
             post(ultimate::change_password),
         )
+        .route("/api/agent/ca", get(agent_receiver::api_ca_status))
+        .route("/api/agent/ca/rotate", post(agent_receiver::api_ca_rotate))
+        .route("/api/agent/ca/backup", post(agent_receiver::api_ca_backup))
+        .route(
+            "/api/agent/ca/restore",
+            post(agent_receiver::api_ca_restore),
+        )
+        .route("/api/agent/tokens", post(agent_receiver::api_mint_token))
+        .route(
+            "/api/agent/registrations",
+            get(agent_receiver::api_list_registrations),
+        )
+        .route(
+            "/api/agent/registrations/{uuid}/revoke",
+            post(agent_receiver::api_revoke_registration),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             a.clone(),
             identity::guard,
         ))
+        .route(
+            "/{site}/check_mk/api/1.0/domain-types/internal/actions/discover-receiver/invoke",
+            get(agent_receiver::api_discover_receiver),
+        )
         .route("/api/login", post(identity::login))
         .route("/noc", get(noc::page))
         .route("/export", get(exporter::page))
