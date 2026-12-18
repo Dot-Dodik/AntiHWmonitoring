@@ -48,7 +48,7 @@ pub fn parse_env_map(text: &str) -> BTreeMap<String, String> {
 }
 
 pub fn format_env_map(map: &BTreeMap<String, String>) -> String {
-    let mut out = String::from("# AntiHWmonitoring Agent Configuration (v3.0.0)\r\n");
+    let mut out = String::from("# AntiHWmonitoring Agent Configuration (v0.3.1)\r\n");
     for (k, v) in map {
         let clean = v.replace(['\r', '\n'], "");
         out.push_str(k);
@@ -619,7 +619,7 @@ mod win32 {
         unsafe {
             let h_inst = GetModuleHandleW(ptr::null());
             let cls_name = wide("AntiHWmonitoringSetupClass");
-            let wnd_title = wide("AntiHWmonitoring Agent v3.0.0 - Konfigurasi");
+            let wnd_title = wide("AntiHWmonitoring Agent v0.3.1 - Konfigurasi");
             let wc = WndClassExW {
                 cb_size: std::mem::size_of::<WndClassExW>() as u32,
                 style: 0,

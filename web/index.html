@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>Checkmk Raw · AntiHWmonitoring v10.1</title>
+  /><title>Checkmk Raw · AntiHWmonitoring v0.3.1</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -425,7 +425,7 @@
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
         <span>AntiHWmonitoring</span>
-        <small style="color:#082018">v10.2</small>
+        <small style="color:#082018">v0.3.1</small>
       </div>
       <div class="searchWrap">
         <input id="globalSearch" placeholder="Cari menu, host, service..." aria-label="Pencarian global" autocomplete="off" />
@@ -473,7 +473,7 @@
       <article id="login" class="cmkLoginCard">
         <div class="cmkLoginBrand">
           <strong>Checkmk Raw · AntiHWmonitoring</strong>
-          <small>v10.2</small>
+          <small>v0.3.1</small>
         </div>
         <form class="pad" id="cmkLoginForm">
           <p class="muted" style="margin-top:0">Masuk menggunakan Username dan Password akun Checkmk / RustMon.</p>
@@ -531,7 +531,7 @@
           </form>
         </details>
         <div class="pad" style="padding-top:6px;border-top:1px solid #28333b;font-size:11px;color:#8fa3ad">
-          Version: 2.5.0p14 · RustMon Engine v10.2
+          Version: 2.5.0p14 · RustMon Engine v0.3.1
         </div>
       </article>
 
@@ -1752,17 +1752,17 @@
 
       function showAgentPackages() {
         const host = location.host || "192.168.55.112:8082";
-        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v10.2.0)</h2>
+        $("content").innerHTML = `<h2>Paket Installer Agen &amp; Auto-Update Server (v0.3.1)</h2>
           <p>Pasang agen di perangkat target seperti aplikasi biasa. Ganti <code>&lt;AGENT_TOKEN&gt;</code> dengan token dari berkas <code>.env</code> server.</p>
           <h3>1. Windows x64 (.msi Installer + Windows Service + Static CRT)</h3>
-          <p>Klik dua kali file <code>hwmonitoring-agent-10.2.0-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
-          <pre class="cmd">msiexec /i hwmonitoring-agent-10.2.0-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
+          <p>Klik dua kali file <code>hwmonitoring-agent-0.3.1-windows-x64.msi</code> untuk wizard GUI, atau deploy massal via CMD/PowerShell Administrator:</p>
+          <pre class="cmd">msiexec /i hwmonitoring-agent-0.3.1-windows-x64.msi /qn SERVER_ADDR=${esc(host)} AGENT_TOKEN=&lt;AGENT_TOKEN&gt; SITE=kantor INTERVAL=15</pre>
           <h3>2. Linux Ubuntu / Debian / OpenMediaVault (.deb) &amp; RHEL (.rpm)</h3>
-          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-10.2.0-linux-amd64.deb
+          <pre class="cmd">sudo dpkg -i hwmonitoring-agent-0.3.1-linux-amd64.deb
 sudoedit /etc/hwmonitoring/agent.env
 sudo systemctl enable --now hwmonitoring-agent</pre>
           <h3>3. Android ARM64 (.apk Signed)</h3>
-          <p>Unduh <code>hwmonitoring-agent-10.2.0-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
+          <p>Unduh <code>hwmonitoring-agent-0.3.1-android-arm64.apk</code>, pasang langsung di perangkat Android, lalu isi Server Address <code>${esc(host)}</code> dan <code>AGENT_TOKEN</code>.</p>
           <h3>4. Kompatibilitas Agen Checkmk Raw (Port 6556) &amp; Auto-Update GHCR</h3>
           <pre class="cmd"># Target pull Checkmk agen terpasang di Host Discovery:
 cmk:192.168.55.10:6556

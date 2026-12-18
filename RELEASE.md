@@ -1,12 +1,14 @@
-# AntiHWmonitoring 10.2.0
+# AntiHWmonitoring 0.3.1
 
-Versi `10.2.0` mengadopsi peningkatan utama dari referensi `Dot-Dodik/HWMonitoring` (skema PostgreSQL revisi 23) beserta perbaikan penuh alur `Rust and Compose`: validasi TTL `<<<local:cached(ts,ttl)>>>` dan `Hostname:` pada parser Checkmk Raw, tombol atomik `Accept all` di Service Discovery, simulasi dampak ambang beserta jurnal `rule_history` dan pemulihan atomik, penjadwal laporan harian `.xlsx` berbobot `Semaphore` dan transaksi `REPEATABLE READ READ ONLY`, pemisahan durasi `UNKNOWN` dan `Gap` plus `host_observations`, tata letak widget per akun/site, cache Gradle Android, serta perbaikan tag `pull-demo` di `compose.yaml` dan `?format=csv` di `scripts/verify-addon-parity.py`.
+Versi `0.3.1` menyelaraskan seluruh identitas rilis proyek ke penomoran `0.3.1` (`Cargo.toml`, `android/Cargo.toml`, `Cargo.lock`, `android/Cargo.lock`, `android/build.gradle` dengan `versionCode 100301`, `compose.yaml`, `compose.ha.yaml`, workflow CI/rilis, WiX `.msi` & `License.rtf`, judul GUI agen Windows, UI web, serta dokumentasi). Rilis ini juga membawa perbaikan batas waktu ekspor `.xlsx` sub-detik (`bd70379`), kolektor Windows kaya ala `cmkagent-rust` (`076f1bb`), serta shell navigasi terpadu Dashboard / NOC / Excel Exporter (`cf3e9ee`).
 
-## Gerbang rilis yang teruji pada v10.2.0
+## Gerbang rilis untuk v0.3.1
 
-- `cargo +1.88.0 fmt --check`, `cargo +1.88.0 clippy --locked --all-targets -- -D warnings`, `cargo +1.88.0 test --locked`, `cargo test --manifest-path android/Cargo.toml --locked`, `python3 scripts/test-agent-recovery.py`, dan `python scripts/package-agent.py windows` (`.msi` WiX + `.zip` static CRT).
-- Validasi konfigurasi Compose (`compose.yaml`, `compose.ha.yaml`, `compose.db-ha.yaml`, `compose.ghcr.yaml`), `scripts/smoke.py` Tahap 1 sampai 13, `scripts/verify-addon-parity.py`, `scripts/simulate-production.py`, `tests/dashboard.cjs`, dan upgrade multi-baseline dari `v1.0.0` sampai `v10.1.0` ke skema revisi 23.
-- Pemeriksaan identitas rilis (`scripts/release-check.py 10.2.0`), `.deb`, `.rpm`, `.msi`, dan `.apk` signed.
+- `cargo +1.88.0 fmt --check`, `cargo +1.88.0 clippy --locked --all-targets -- -D warnings`, `cargo +1.88.0 test --locked`, `cargo +1.88.0 test --manifest-path android/Cargo.toml --locked`, serta build rilis agen Windows (`target/release/agent.exe`).
+- Validasi konfigurasi Compose (`compose.yaml`, `compose.ha.yaml`, `compose.db-ha.yaml`, `compose.ghcr.yaml`), `scripts/smoke.py`, `scripts/verify-addon-parity.py`, `scripts/simulate-production.py`, `tests/dashboard.cjs`, dan upgrade multi-baseline pada CI GitHub Actions.
+- Pemeriksaan identitas rilis (`scripts/release-check.py 0.3.1`), `.deb`, `.rpm`, `.msi`, dan `.apk` signed.
+
+> Catatan upgrade Windows `.msi`: Windows Installer membandingkan versi numerik `0.3.1.0 < 10.2.0.0`. Mesin yang sebelumnya sudah memasang paket `.msi` `10.2.0.0` harus menghapus instalasi MSI lama (konfigurasi di `C:\ProgramData\AntiHWmonitoring\agent.env` tetap tersimpan) atau mengganti biner `hwmonitoring-agent.exe` secara langsung sebelum menjalankan installer `0.3.1.0`.
 
 ## Gerbang operasional sebelum penghentian Checkmk
 

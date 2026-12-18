@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.1] - 2026-12-18
+
+- **Penyelarasan identitas rilis ke `v0.3.1` (penomoran ulang rilis aktif dari `10.2.0`)**:
+  - Memperbarui `Cargo.toml`, `android/Cargo.toml`, `Cargo.lock`, `android/Cargo.lock`, `compose.yaml`, `compose.ha.yaml`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/workflows/android-release.yml`, `installers/wix/hwmonitoring-agent.wxs`, `installers/wix/License.rtf`, `src/bin/win_service.rs`, `web/index.html`, `README.md`, `RELEASE.md`, `PRD.md`, `ROADMAP.md`, dan `android/README.md` ke `0.3.1` / `v0.3.1`.
+  - Menaikkan `versionCode` pada `android/build.gradle` secara monoton dari `100200` ke `100301` (`versionName '0.3.1'`) agar pembaruan APK Android di tempat tetap diizinkan tanpa error downgrade.
+  - Merapikan sisa label versi lama pada judul/badge `web/index.html` (`v10.1`/`v10.2`), judul GUI agen Windows (`v3.0.0`), deskripsi service & `License.rtf` WiX (`v4.0.0`), serta contoh unduhan `.deb` di `README.md` (`v2.1.0`).
+- **Fitur dan perbaikan sejak `10.2.0`**:
+  - `bd70379`: `now_unix_ceil()` di `src/exporter.rs` agar sampel sub-detik pada detik berjalan ikut masuk ke rentang waktu ekspor default.
+  - `076f1bb`: adopsi kolektor Windows kaya (`CPU_Info`, `FAN_Health`, `Health_RAM`, `Storage_Health_*` SMART, `Health_Battery`, NIC, `Info_OS`/`Info_Office`, `Remote_Access_ID`, dan `Ping_*`) beserta inventaris HW/SW di agen native Windows.
+  - `cf3e9ee`: penyatuan shell navigasi Dashboard, NOC Command Center, dan Excel Exporter dengan sidebar persisten, tombol header tetap, transisi halus `?embed=1`, dan sinkronisasi tema.
+
 ## [10.2.0] - 2026-12-17
 
 - **Plugin Autentikasi Native 2FA TOTP, Google OIDC Toggle, RBAC 5 Role & Lupa Password Email/WhatsApp (`src/migration_26.sql`, `src/auth_plugin.rs`, `src/auth_local.rs`, `src/identity.rs`, `src/ultimate.rs`, `src/noc.rs`, `web/index.html`)**:
