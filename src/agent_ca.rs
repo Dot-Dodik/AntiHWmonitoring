@@ -315,10 +315,7 @@ fn der_time(unix_secs: i64) -> Result<Vec<u8>, String> {
         );
         Ok(der_tlv(0x17, s.as_bytes()))
     } else {
-        let s = format!(
-            "{:04}{:02}{:02}{:02}{:02}{:02}Z",
-            year, month, day, hour, minute, second
-        );
+        let s = format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}Z");
         Ok(der_tlv(0x18, s.as_bytes()))
     }
 }

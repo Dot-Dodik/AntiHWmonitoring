@@ -202,7 +202,7 @@ fn url_encode_component(raw: &str) -> String {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
             out.push(char::from(b));
         } else {
-            out.push_str(&format!("%{:02X}", b));
+            out.push_str(&format!("%{b:02X}"));
         }
     }
     out
@@ -439,8 +439,7 @@ pub fn totp_qr_svg(text: &str) -> String {
     place_finder(&mut grid, (size - 7) as isize, 0);
     for &ar in aligns {
         for &ac in aligns {
-            let collides =
-                (ar <= 8 && ac <= 8) || (ar <= 8 && ac >= size - 9) || (ar >= size - 9 && ac <= 8);
+            let collides = (ar <= 8 && (ac <= 8 || ac >= size - 9)) || (ar >= size - 9 && ac <= 8);
             if !collides {
                 place_alignment(&mut grid, ar, ac);
             }

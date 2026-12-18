@@ -570,8 +570,8 @@ print('PASS v10.2.0 Checkmk cached TTL, Accept All, rule simulate/restore, sched
 # Stage 14. mTLS Agent CA, OTT registration token, CA rotation, and encrypted backup/restore.
 ca_info = api('agent/ca')
 assert ca_info['generation'] >= 1 and len(ca_info['sha256_hex']) == 64
-minted = api('agent/tokens', admin, dict(site='compat', host=obs_host, ttl_secs=300))
-assert len(minted['token']) >= 32 and minted['host'] == obs_host
+minted = api('agent/tokens', admin, dict(site='compat', host=sim_host, ttl_secs=300))
+assert len(minted['token']) >= 32 and minted['host'] == sim_host
 rotated_ca = api('agent/ca/rotate', admin, dict(overlap_secs=86400))
 assert rotated_ca['generation'] == ca_info['generation'] + 1 and rotated_ca['active_overlap_count'] >= 1
 ca_backup = api('agent/ca/backup', admin, dict(passphrase='smoke-ca-passphrase-2026'))

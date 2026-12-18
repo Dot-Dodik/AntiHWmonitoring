@@ -679,6 +679,7 @@ async fn build_snapshot(db: &Client, pull: &management::Pull) -> Result<Dashboar
                AND c.seen < now() - interval '180 seconds'
                AND s.ts >= now() - interval '24 hours'
                AND s.state IN ('OK', 'WARN', 'CRIT')
+               AND s.value IS NOT NULL
              ORDER BY s.check_id, s.ts DESC",
             &[],
         )
@@ -688,21 +689,24 @@ async fn build_snapshot(db: &Client, pull: &management::Pull) -> Result<Dashboar
     for hr in hint_rows {
         let cid: i64 = hr.get(0);
         let h_state: String = hr.get(1);
-        let h_val: f64 = hr.get(2);
-        let h_unit: String = hr.get(3);
+        let h_val: Option<f64> = hr.get(2);
+        let h_unit: Option<String> = hr.get(3);
         let h_ts: i64 = hr.get(4);
-        let u = match h_unit.as_str() {
-            "percent" => "%",
-            "dbm" => "dBm",
-            _ => h_unit.as_str(),
-        };
-        hints_24h.insert(
-            cid,
-            format!(
-                "Terukur 24j terakhir: {h_state} ({h_val:.1} {u} pada {})",
-                rustmon::format_ts_hm(h_ts, 7)
-            ),
-        );
+        if let Some(h_val) = h_val {
+            let h_unit_str = h_unit.unwrap_or_default();
+            let u = match h_unit_str.as_str() {
+                "percent" => "%",
+                "dbm" => "dBm",
+                _ => h_unit_str.as_str(),
+            };
+            hints_24h.insert(
+                cid,
+                format!(
+                    "Terukur 24j terakhir: {h_state} ({h_val:.1} {u} pada {})",
+                    rustmon::format_ts_hm(h_ts, 7)
+                ),
+            );
+        }
     }
 
     let mut seen_host_sites: HashMap<String, HashSet<String>> = HashMap::new();
