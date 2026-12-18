@@ -41,6 +41,8 @@ struct App {
     readers: ingestion::Readers,
     writers: ingestion::Writers,
     ultimate: ultimate::EngineState,
+    push_slots: Arc<tokio::sync::Semaphore>,
+    auth_slots: tokio::sync::Semaphore,
     scheduler_cfg: scheduler::SchedulerConfig,
     scheduler_stats: scheduler::SchedulerStats,
     agent: String,
@@ -104,6 +106,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (21, include_str!("../migration_21.sql")),
     (22, include_str!("../migration_22.sql")),
     (23, include_str!("../migration_23.sql")),
+    (24, include_str!("../migration_24.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -194,12 +197,12 @@ fn db_err(e: tokio_postgres::Error) -> Code {
     Code::SERVICE_UNAVAILABLE
 }
 async fn ingest(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Result<Code> {
-    store_push(&a, h, r, false).await
+    store_push(a, h, r, false).await
 }
 async fn replay(State(a): Shared, h: HeaderMap, Json(r): Json<WireReport>) -> Result<Code> {
-    store_push(&a, h, r, true).await
+    store_push(a, h, r, true).await
 }
-async fn store_push(a: &App, h: HeaderMap, r: WireReport, replay: bool) -> Result<Code> {
+async fn store_push(a: Arc<App>, h: HeaderMap, r: WireReport, replay: bool) -> Result<Code> {
     let token = h
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -276,7 +279,7 @@ async fn ingest_batch(
             rejected += 1;
             continue;
         }
-        if management::store(&a, snapshot, None, None, false)
+        if management::store(a.clone(), snapshot, None, None, false)
             .await
             .is_ok()
         {
@@ -305,7 +308,7 @@ async fn ingest_checkmk(
         return Err(Code::UNAUTHORIZED);
     }
     let snap = compat::parse_checkmk_agent(&q.site, &q.host, &body).ok_or(Code::BAD_REQUEST)?;
-    management::store(&a, snap, None, None, false).await
+    management::store(a, snap, None, None, false).await
 }
 async fn ingest_prometheus(
     State(a): Shared,
@@ -318,7 +321,7 @@ async fn ingest_prometheus(
         return Err(Code::UNAUTHORIZED);
     }
     let snap = compat::parse_prometheus_text(&q.site, &q.host, &body).ok_or(Code::BAD_REQUEST)?;
-    management::store(&a, snap, None, None, false).await
+    management::store(a, snap, None, None, false).await
 }
 async fn ingest_otel(
     State(a): Shared,
@@ -335,7 +338,7 @@ async fn ingest_otel(
         if !push_token_scoped(token, &snap.site, &snap.host, &a.agent, &a.host_tokens) {
             return Err(Code::UNAUTHORIZED);
         }
-        management::store(&a, snap, None, None, false).await?;
+        management::store(a.clone(), snap, None, None, false).await?;
         accepted += 1;
     }
     Ok(Json(serde_json::json!({"accepted": accepted})))
@@ -555,6 +558,32 @@ async fn main() {
     let viewer = optional("VIEWER_TOKEN");
     let operator = optional("OPERATOR_TOKEN");
     assert!(viewer.is_none() || viewer != operator, "duplicate role key");
+    let max_pending_push: usize = std::env::var("MAX_PENDING_PUSH")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.trim()
+                .parse::<usize>()
+                .expect("MAX_PENDING_PUSH must be numeric")
+        })
+        .unwrap_or(64);
+    assert!(
+        (1..=1024).contains(&max_pending_push),
+        "expected 1 to 1024 MAX_PENDING_PUSH"
+    );
+    let auth_hash_concurrency: usize = std::env::var("AUTH_HASH_CONCURRENCY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.trim()
+                .parse::<usize>()
+                .expect("AUTH_HASH_CONCURRENCY must be numeric")
+        })
+        .unwrap_or(2);
+    assert!(
+        (1..=8).contains(&auth_hash_concurrency),
+        "expected 1 to 8 AUTH_HASH_CONCURRENCY"
+    );
     let a = Arc::new(App {
         directory: identity::Directory::load(),
         viewer,
@@ -564,6 +593,8 @@ async fn main() {
         writers: ingestion::Writers::open().await,
         readers: ingestion::Readers::open(db, role == "worker").await,
         ultimate: ultimate::EngineState::new(),
+        push_slots: Arc::new(tokio::sync::Semaphore::new(max_pending_push)),
+        auth_slots: tokio::sync::Semaphore::new(auth_hash_concurrency),
         scheduler_cfg: scheduler::SchedulerConfig::from_env(),
         scheduler_stats: scheduler::SchedulerStats::new(),
         agent,
@@ -716,7 +747,13 @@ async fn main() {
                      DELETE FROM downtimes WHERE ends_at<now()-interval '30 days';
                      DELETE FROM bulk_operations WHERE created_at<now()-interval '7 days';
                      DELETE FROM events WHERE ts<now()-interval '{raw_d} days';
-                     DELETE FROM host_observations WHERE observed_at<now()-interval '{raw_d} days';
+                     DELETE FROM host_observations WHERE observed_at<now()-greatest(interval '25 hours', interval '{raw_d} days');
+                     DELETE FROM host_config_history h
+                      WHERE h.id NOT IN (
+                        SELECT id FROM host_config_history x
+                        WHERE x.host_id = h.host_id
+                        ORDER BY x.revision DESC LIMIT 20
+                      );
                      DELETE FROM rule_history WHERE created<now()-interval '{aud_d} days';
                      DELETE FROM notifications WHERE ts<now()-interval '30 days';
                      DELETE FROM noc_schedule_fired WHERE fired_at<now()-interval '3 days';
@@ -732,9 +769,13 @@ async fn main() {
     });
     let router = Router::new()
         .route("/api/hosts", get(management::list).post(management::save))
+        .route("/api/host-changes", post(management::host_changes))
         .route("/api/hosts/{id}", get(management::inventory))
+        .route("/api/hosts/{id}/history", get(management::host_history))
+        .route("/api/hosts/{id}/restore", post(management::host_restore))
         .route("/api/hosts/{id}/profile", post(management::bake))
         .route("/api/hosts/{id}/poll", post(management::poll))
+        .route("/api/hosts/{id}/accept-all", post(management::accept_all))
         .route(
             "/api/hosts/{id}/services/accept-all",
             post(management::accept_all),
@@ -747,7 +788,10 @@ async fn main() {
         .route("/api/workers", get(management::workers))
         .route("/api/reports", get(management::reporting))
         .route("/api/dashboard", get(dashboard))
+        .route("/api/metrics", get(ultimate::prometheus_metrics))
         .route("/api/checks/{id}", get(detail))
+        .route("/api/checks/{id}/series", get(ultimate::check_series))
+        .route("/api/checks/{id}/xlsx", get(exporter::check_xlsx))
         .route("/api/checks/{id}/ack", post(ack))
         .route("/api/checks/{id}/rule", post(rules::save))
         .route("/api/checks/{id}/rule/simulate", post(rules::simulate))

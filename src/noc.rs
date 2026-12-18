@@ -79,6 +79,8 @@ pub struct CmkService {
     pub last_check: String,
     pub state_age_seconds: u64,
     pub unit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_measured_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -398,6 +400,27 @@ pub fn is_down_eligible_health_service(description: &str) -> bool {
         || d.starts_with("smart")
 }
 
+fn contains_token(haystack: &str, token: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let tbytes = token.as_bytes();
+    if tbytes.is_empty() || bytes.len() < tbytes.len() {
+        return false;
+    }
+    let is_sep = |b: u8| matches!(b, b'.' | b'-' | b'_' | b' ' | b'/');
+    let mut i = 0usize;
+    while let Some(pos) = haystack[i..].find(token) {
+        let start = i + pos;
+        let end = start + tbytes.len();
+        let left_ok = start == 0 || is_sep(bytes[start - 1]);
+        let right_ok = end == bytes.len() || is_sep(bytes[end]) || bytes[end].is_ascii_digit();
+        if left_ok && right_ok {
+            return true;
+        }
+        i = start + 1;
+    }
+    false
+}
+
 pub fn classify_device_category(
     host: &str,
     alias: &str,
@@ -470,7 +493,7 @@ pub fn classify_device_category(
         return "ENDPOINT".into();
     }
 
-    let infra_keywords = [
+    let infra_tokens = [
         "jaringan",
         "network",
         "infra",
@@ -488,23 +511,21 @@ pub fn classify_device_category(
         "pfsense",
         "opnsense",
         "router",
-        "rtr-",
-        "rtr_",
+        "rtr",
         "switch",
-        "sw-",
-        "sw_",
+        "sw",
         "poe",
-        "ap-",
-        "ap_",
-        "wifi-",
+        "ap",
+        "wifi",
         "firewall",
-        "fw-",
-        "core-",
-        "srv-",
+        "fw",
+        "core",
+        "server",
+        "srv",
     ];
-    if infra_keywords
+    if infra_tokens
         .iter()
-        .any(|k| combined.contains(k) || site_l.contains(k))
+        .any(|k| contains_token(&combined, k) || contains_token(&site_l, k))
     {
         return "INFRA".into();
     }
@@ -645,6 +666,44 @@ async fn build_snapshot(db: &Client, pull: &management::Pull) -> Result<Dashboar
         .map_err(db_err)?;
 
     let contacts = load_contacts_map(db).await?;
+
+    let hint_rows = db
+        .query(
+            "SELECT DISTINCT ON (s.check_id)
+                    s.check_id, s.state, s.value, s.unit,
+                    extract(epoch FROM s.ts)::bigint AS ts_s
+             FROM samples s
+             JOIN checks c ON c.id = s.check_id
+             WHERE c.decision = 'active'
+               AND c.state = 'UNKNOWN'
+               AND c.seen < now() - interval '180 seconds'
+               AND s.ts >= now() - interval '24 hours'
+               AND s.state IN ('OK', 'WARN', 'CRIT')
+             ORDER BY s.check_id, s.ts DESC",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    let mut hints_24h: HashMap<i64, String> = HashMap::new();
+    for hr in hint_rows {
+        let cid: i64 = hr.get(0);
+        let h_state: String = hr.get(1);
+        let h_val: f64 = hr.get(2);
+        let h_unit: String = hr.get(3);
+        let h_ts: i64 = hr.get(4);
+        let u = match h_unit.as_str() {
+            "percent" => "%",
+            "dbm" => "dBm",
+            _ => h_unit.as_str(),
+        };
+        hints_24h.insert(
+            cid,
+            format!(
+                "Terukur 24j terakhir: {h_state} ({h_val:.1} {u} pada {})",
+                rustmon::format_ts_hm(h_ts, 7)
+            ),
+        );
+    }
 
     let mut seen_host_sites: HashMap<String, HashSet<String>> = HashMap::new();
     for r in &host_rows {
@@ -831,7 +890,20 @@ async fn build_snapshot(db: &Client, pull: &management::Pull) -> Result<Dashboar
                 }
             }
 
-            let out_text = format_output(&c.service, c.value, &c.unit, &c.ack);
+            let stale_health_hint = if st == ServiceState::UNKNOWN
+                && is_down_eligible_health_service(&c.service)
+                && rustmon::now_unix().saturating_sub(c.seen_s) > 180
+            {
+                hints_24h.get(&c.id).cloned()
+            } else {
+                None
+            };
+            let base_out = format_output(&c.service, c.value, &c.unit, &c.ack);
+            let out_text = if let Some(ref hint) = stale_health_hint {
+                format!("{base_out} · {hint}")
+            } else {
+                base_out
+            };
             services.push(CmkService {
                 id: c.id.to_string(),
                 check_id: c.id,
@@ -844,6 +916,7 @@ async fn build_snapshot(db: &Client, pull: &management::Pull) -> Result<Dashboar
                 last_check: rustmon::format_utc_rfc3339(c.seen_s),
                 state_age_seconds: c.state_age_s,
                 unit: c.unit.clone(),
+                last_measured_hint: stale_health_hint,
             });
 
             if matches!(st, ServiceState::WARN | ServiceState::CRIT) {
@@ -2676,6 +2749,14 @@ mod tests {
         assert_eq!(
             classify_device_category("edge-01", "Edge", "lab", &["ifInOctets"], true, None),
             "INFRA"
+        );
+        assert_eq!(
+            classify_device_category("srv01", "App", "prod", &["CPU"], false, None),
+            "INFRA"
+        );
+        assert_eq!(
+            classify_device_category("laptop-sales-01", "User", "branch", &["CPU"], false, None),
+            "ENDPOINT"
         );
         assert!(is_down_eligible_health_service("Health_Battery"));
         assert!(is_down_eligible_health_service("Storage_Health"));

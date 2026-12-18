@@ -142,6 +142,20 @@ fn encode(r: Report) -> Result<serde_json::Value> {
         _ => Err("expected AGENT_PROTOCOL 1 or 2".into()),
     }
 }
+#[derive(Debug)]
+pub(crate) enum SendError {
+    Transient(String),
+    Permanent(String),
+}
+impl std::fmt::Display for SendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transient(m) | Self::Permanent(m) => f.write_str(m),
+        }
+    }
+}
+impl std::error::Error for SendError {}
+
 fn send(addr: &str, key: &str, body: &str, stamp: Option<i64>, replay: bool) -> Result<()> {
     let mut extra = String::new();
     if let Some(ms) = stamp {
@@ -156,22 +170,27 @@ fn send(addr: &str, key: &str, body: &str, stamp: Option<i64>, replay: bool) -> 
             break;
         }
     }
-    let mut s = stream.ok_or("server unreachable")?;
+    let mut s = stream.ok_or_else(|| SendError::Transient("server unreachable".into()))?;
     s.set_read_timeout(Some(Duration::from_secs(8)))?;
     s.set_write_timeout(Some(Duration::from_secs(8)))?;
     write!(s,"POST /api/{route} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())?;
     let mut response = String::new();
     s.take(4096).read_to_string(&mut response)?;
-    if !matches!(
-        response
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1)),
-        Some("204")
-    ) {
-        return Err("ingest failed".into());
+    let code = response
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1));
+    match code {
+        Some("204") => Ok(()),
+        Some("400" | "413" | "422") => Err(Box::new(SendError::Permanent(format!(
+            "permanent ingest rejection ({})",
+            code.unwrap_or("4xx")
+        )))),
+        other => Err(Box::new(SendError::Transient(format!(
+            "ingest failed ({})",
+            other.unwrap_or("eof")
+        )))),
     }
-    Ok(())
 }
 async fn serve_pull() -> Result<()> {
     use axum::{
@@ -301,12 +320,33 @@ fn push_loop(
             };
             let ms = buffer::now()?;
             if let Err(e) = send(&addr, &key, &body, Some(ms), false) {
-                if let Err(buf_err) = q.save(ms, &body) {
-                    return Err(format!("{e}; buffer save: {buf_err}").into());
+                let permanent = e
+                    .downcast_ref::<SendError>()
+                    .is_some_and(|se| matches!(se, SendError::Permanent(_)));
+                if !permanent {
+                    if let Err(buf_err) = q.save(ms, &body) {
+                        return Err(format!("{e}; buffer save: {buf_err}").into());
+                    }
                 }
                 return Err(e);
             }
-            q.drain(|stamp, data| send(&addr, &key, data, Some(stamp), true))
+            q.drain(
+                |stamp, data| match send(&addr, &key, data, Some(stamp), true) {
+                    Ok(()) => Ok(()),
+                    Err(e)
+                        if e.downcast_ref::<SendError>()
+                            .is_some_and(|se| matches!(se, SendError::Permanent(_))) =>
+                    {
+                        rustmon::log_event(
+                            "WARN",
+                            "collector",
+                            &format!("dropped buffered report: {e}"),
+                        );
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                },
+            )
         })();
         if env::args().any(|v| v == "--once") {
             return res;

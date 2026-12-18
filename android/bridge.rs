@@ -31,6 +31,7 @@ fn snapshot(
                     crit: 10.,
                 }),
                 summary: None,
+                perfdata: None,
                 state_override: None,
             },
             Metric {
@@ -39,6 +40,7 @@ fn snapshot(
                 value: Some(seconds),
                 limits: None,
                 summary: None,
+                perfdata: None,
                 state_override: None,
             },
             Metric {
@@ -50,6 +52,7 @@ fn snapshot(
                     crit: 48.,
                 }),
                 summary: None,
+                perfdata: None,
                 state_override: None,
             },
         ],

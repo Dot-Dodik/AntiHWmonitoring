@@ -551,4 +551,18 @@ obs_out = api('hosts/' + str(obs_cfg['id']) + '/observations')
 assert len(obs_out['observations']) >= 1 and 'gap_seconds' in obs_out['sla_24h']
 chk_sla = api('checks/' + str(sim_chk['id']))['sla']
 assert 'unknown_state_seconds' in chk_sla and 'gap_seconds' in chk_sla
-print('PASS v10.2.0 Checkmk cached TTL, Accept All, rule simulate/restore, scheduled XLSX & host observations')
+with u.urlopen(u.Request(url + '/api/metrics', headers={'Authorization': 'Bearer ' + admin}), timeout=10) as mresp:
+    mbody = mresp.read().decode()
+    assert mresp.status == 200 and 'rustmon_ingested_reports_total' in mbody
+with u.urlopen(u.Request(url + '/api/checks/' + str(sim_chk['id']) + '/xlsx?days=1', headers={'Authorization': 'Bearer ' + admin}), timeout=15) as cxresp:
+    assert cxresp.status == 200
+    with zipfile.ZipFile(io.BytesIO(cxresp.read())) as cxzf:
+        assert cxzf.testzip() is None and 'xl/workbook.xml' in cxzf.namelist()
+hc_before = api('hosts/' + str(obs_cfg['id']) + '/history')
+chg_res = api('host-changes', admin, dict(items=[dict(id=obs_cfg['id'], revision=obs_cfg['revision'], alias='Group Alias')]))
+assert chg_res['updated'] == 1
+hc_after = api('hosts/' + str(obs_cfg['id']) + '/history')
+assert len(hc_after['revisions']) >= len(hc_before['revisions']) + 1
+rest_host = api('hosts/' + str(obs_cfg['id']) + '/restore', admin, dict(revision=hc_after['current']['revision'], target_revision=hc_after['revisions'][0]['revision']))
+assert rest_host['revision'] == hc_after['current']['revision'] + 1
+print('PASS v10.2.0 Checkmk cached TTL, Accept All, rule simulate/restore, scheduled XLSX, host observations, metrics & config history')

@@ -74,7 +74,9 @@ impl Buffer {
         for (ms, path) in self.files()?.into_iter().take(8) {
             if ms >= cutoff {
                 if fs::metadata(&path)?.len() > 16384 {
-                    return Err("oversized queued report".into());
+                    let _ = fs::remove_file(&path);
+                    eprintln!("buffer dropped oversized queued report");
+                    continue;
                 }
                 let body = fs::read_to_string(&path)?;
                 send(ms, &body)?;

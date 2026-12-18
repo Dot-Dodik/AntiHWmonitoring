@@ -115,6 +115,7 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
         value: Some(seconds),
         limits: None,
         summary: None,
+        perfdata: None,
         state_override: None,
     });
     let mut status = SYSTEM_POWER_STATUS::default();
@@ -131,6 +132,7 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
                 crit: 10.,
             }),
             summary: None,
+            perfdata: None,
             state_override: None,
         });
     }

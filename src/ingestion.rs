@@ -61,7 +61,25 @@ impl Readers {
     }
 }
 pub async fn connect() -> Client {
-    let config = writable_config(&std::env::var("DATABASE_URL").expect("DATABASE_URL"));
+    let raw_url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let config = writable_config(&raw_url);
+    static TLS_WARN_ONCE: std::sync::Once = std::sync::Once::new();
+    TLS_WARN_ONCE.call_once(|| {
+        let non_local = config.get_hosts().iter().any(|h| match h {
+            tokio_postgres::config::Host::Tcp(s) => {
+                !matches!(s.as_str(), "localhost" | "127.0.0.1" | "::1" | "db")
+            }
+            #[cfg(unix)]
+            tokio_postgres::config::Host::Unix(_) => false,
+        });
+        if non_local {
+            rustmon::log_event(
+                "WARN",
+                "postgres",
+                "connecting to non-local PostgreSQL host with NoTls; isolate DB traffic on a private network or encrypted tunnel",
+            );
+        }
+    });
     let mut delay = 1;
     let (db, conn) = loop {
         match config.connect(NoTls).await {

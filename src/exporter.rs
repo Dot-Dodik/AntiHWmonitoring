@@ -15,6 +15,10 @@ const CHART_PALETTE: [&str; 10] = [
 
 static EXPORT_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
+pub fn available_slots() -> usize {
+    EXPORT_SLOTS.available_permits()
+}
+
 async fn open_repeatable_read_client() -> Result<tokio_postgres::Client> {
     let url = std::env::var("DATABASE_URL").map_err(|_| Code::SERVICE_UNAVAILABLE)?;
     let mut cfg = url
@@ -751,6 +755,162 @@ async fn query_sla_rows(
     ))
 }
 
+async fn query_host_observation_sla_rows(
+    db: &tokio_postgres::Client,
+    f: &ExportFilter,
+    dup_hosts: &HashSet<String>,
+) -> Result<Vec<Vec<CellVal>>> {
+    let rows = db
+        .query(
+            "WITH target_hosts AS (
+                SELECT id, site, host, status
+                FROM monitored_hosts
+                WHERE status IN ('enabled', 'paused', 'archived')
+                ORDER BY site, host
+                LIMIT 500
+             ),
+             spans AS (
+                SELECT o.host_id, o.state,
+                       greatest(0.0, extract(epoch FROM
+                         least(lead(o.observed_at, 1, now()) OVER (PARTITION BY o.host_id ORDER BY o.observed_at, o.id),
+                               o.observed_at + interval '180 seconds')
+                         - greatest(o.observed_at, now() - interval '24 hours')
+                       ))::double precision AS dur
+                FROM host_observations o
+                JOIN target_hosts h ON h.id = o.host_id
+                WHERE o.observed_at BETWEEN now() - interval '24 hours 180 seconds' AND now()
+             )
+             SELECT h.site, h.host,
+                    coalesce(sum(s.dur) FILTER (WHERE s.state = 'UP'), 0.0)::double precision AS up_s,
+                    coalesce(sum(s.dur) FILTER (WHERE s.state = 'DOWN'), 0.0)::double precision AS down_s,
+                    coalesce(sum(s.dur) FILTER (WHERE s.state = 'UNREACHABLE'), 0.0)::double precision AS unreach_s,
+                    coalesce(sum(s.dur) FILTER (WHERE s.state = 'UNKNOWN'), 0.0)::double precision AS unk_s
+             FROM target_hosts h
+             LEFT JOIN spans s ON s.host_id = h.id
+             GROUP BY h.site, h.host
+             ORDER BY h.site, h.host",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        let site: String = r.get(0);
+        let host: String = r.get(1);
+        if !f.matches_host(&site, &host) {
+            continue;
+        }
+        let up_s: f64 = r.get(2);
+        let down_s: f64 = r.get(3);
+        let unreach_s: f64 = r.get(4);
+        let unk_s: f64 = r.get(5);
+        let measured = up_s + down_s + unreach_s;
+        let gap_s = (86_400.0 - measured - unk_s).max(0.0);
+        let cov_pct = round3((measured * 100.0) / 86_400.0);
+        let avail_cell = if measured > 0.0 {
+            let av = round3((up_s * 100.0) / measured);
+            let st = if av >= 99.5 {
+                2
+            } else if av >= 98.0 {
+                3
+            } else {
+                4
+            };
+            CellVal::StyledNum(av, st)
+        } else {
+            CellVal::Empty
+        };
+        out.push(vec![
+            CellVal::Text(display_host_name(&site, &host, dup_hosts)),
+            CellVal::Text(site),
+            CellVal::Num(cov_pct),
+            avail_cell,
+            CellVal::Num(round2(up_s)),
+            CellVal::Num(round2(down_s)),
+            CellVal::Num(round2(unreach_s)),
+            CellVal::Num(round2(unk_s)),
+            CellVal::Num(round2(gap_s)),
+        ]);
+        if out.len() >= 500 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+async fn query_hourly_service_sla_rows(
+    db: &tokio_postgres::Client,
+    site: &str,
+    host: &str,
+    service: &str,
+) -> Result<Vec<Vec<CellVal>>> {
+    let rows = db
+        .query(
+            "WITH target AS (
+                SELECT id FROM checks
+                WHERE site = $1::text AND host = $2::text AND service = $3::text
+                LIMIT 1
+             ),
+             hours AS (
+                SELECT generate_series(0, 23) AS idx
+             ),
+             win AS (
+                SELECT now() - interval '24 hours' + (idx * interval '1 hour') AS b_start,
+                       now() - interval '24 hours' + ((idx + 1) * interval '1 hour') AS b_end
+                FROM hours
+             ),
+             timeline AS (
+                SELECT s.ts, s.state,
+                       least(lead(s.ts, 1, now()) OVER (ORDER BY s.ts), s.ts + interval '180 seconds') AS until_ts
+                FROM samples s
+                JOIN target t ON t.id = s.check_id
+                WHERE s.state IS NOT NULL
+                  AND s.ts BETWEEN now() - interval '24 hours 180 seconds' AND now()
+             )
+             SELECT extract(epoch FROM w.b_start)::bigint AS hour_s,
+                    coalesce(sum(greatest(0.0, extract(epoch FROM least(tl.until_ts, w.b_end) - greatest(tl.ts, w.b_start))))
+                      FILTER (WHERE tl.state IN ('OK', 'WARN')), 0.0)::double precision AS avail_s,
+                    coalesce(sum(greatest(0.0, extract(epoch FROM least(tl.until_ts, w.b_end) - greatest(tl.ts, w.b_start))))
+                      FILTER (WHERE tl.state = 'CRIT'), 0.0)::double precision AS down_s,
+                    coalesce(sum(greatest(0.0, extract(epoch FROM least(tl.until_ts, w.b_end) - greatest(tl.ts, w.b_start))))
+                      FILTER (WHERE tl.state = 'UNKNOWN'), 0.0)::double precision AS unk_s
+             FROM win w
+             LEFT JOIN timeline tl ON tl.until_ts > w.b_start AND tl.ts < w.b_end
+             GROUP BY w.b_start
+             ORDER BY w.b_start ASC",
+            &[&site, &host, &service],
+        )
+        .await
+        .map_err(db_err)?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let hour_s: i64 = r.get(0);
+        let avail_s: f64 = r.get(1);
+        let down_s: f64 = r.get(2);
+        let unk_s: f64 = r.get(3);
+        let measured = avail_s + down_s;
+        let gap_s = (3600.0 - measured - unk_s).max(0.0);
+        let cov_pct = round3((measured * 100.0) / 3600.0);
+        let avail_cell = if measured > 0.0 {
+            CellVal::Num(round3((avail_s * 100.0) / measured))
+        } else {
+            CellVal::Empty
+        };
+        out.push(vec![
+            CellVal::Text(rustmon::format_utc_rfc3339(hour_s)),
+            CellVal::Num(cov_pct),
+            avail_cell,
+            CellVal::Num(round2(avail_s)),
+            CellVal::Num(round2(down_s)),
+            CellVal::Num(round2(unk_s)),
+            CellVal::Num(round2(gap_s)),
+        ]);
+    }
+    Ok(out)
+}
+
 async fn query_alert_rows(
     db: &tokio_postgres::Client,
     f: &ExportFilter,
@@ -1000,15 +1160,14 @@ struct ExportRenderInput {
     fmt: String,
     filter: ExportFilter,
     redact_notes: bool,
+    include_hourly_sla: bool,
 }
 
 async fn render_report_bytes(
     db: &tokio_postgres::Client,
+    permit: tokio::sync::SemaphorePermit<'static>,
     input: ExportRenderInput,
 ) -> Result<(Vec<u8>, String, bool)> {
-    let permit = EXPORT_SLOTS
-        .try_acquire()
-        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     let f = &input.filter;
     let scope = input.scope.as_str();
     let include_rrd = input.include_rrd;
@@ -1048,6 +1207,21 @@ async fn render_report_bytes(
     } else {
         (Vec::new(), Vec::new())
     };
+    let host_obs_sla_rows = if matches!(scope, "host_sla" | "full") {
+        query_host_observation_sla_rows(db, f, &dup_hosts).await?
+    } else {
+        Vec::new()
+    };
+    let hourly_sla_rows =
+        if input.include_hourly_sla && !f.exact_host.is_empty() && !f.exact_service.is_empty() {
+            if let Some((site_part, host_part)) = f.exact_host.split_once('/') {
+                query_hourly_service_sla_rows(db, site_part, host_part, &f.exact_service).await?
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
     let (alert_rows, alert_overflow) = if need_alerts {
         query_alert_rows(db, f, &dup_hosts, input.redact_notes).await?
     } else {
@@ -1163,6 +1337,39 @@ async fn render_report_bytes(
         rows.extend(host_sla_rows);
         sheets.push(Worksheet {
             name: "SLA Host".into(),
+            rows,
+        });
+        let mut obs_rows = vec![vec![
+            CellVal::StyledText("Host".into(), 1),
+            CellVal::StyledText("Site".into(), 1),
+            CellVal::StyledText("Cakupan 24j (%)".into(), 1),
+            CellVal::StyledText("Ketersediaan Terukur (%)".into(), 1),
+            CellVal::StyledText("UP (dtk)".into(), 1),
+            CellVal::StyledText("DOWN (dtk)".into(), 1),
+            CellVal::StyledText("UNREACHABLE (dtk)".into(), 1),
+            CellVal::StyledText("UNKNOWN (dtk)".into(), 1),
+            CellVal::StyledText("Gap Tanpa Data (dtk)".into(), 1),
+        ]];
+        obs_rows.extend(host_obs_sla_rows);
+        sheets.push(Worksheet {
+            name: "SLA Observasi Host 24j".into(),
+            rows: obs_rows,
+        });
+    }
+
+    if !hourly_sla_rows.is_empty() {
+        let mut rows = vec![vec![
+            CellVal::StyledText("Jam UTC".into(), 1),
+            CellVal::StyledText("Cakupan (%)".into(), 1),
+            CellVal::StyledText("Ketersediaan (%)".into(), 1),
+            CellVal::StyledText("Tersedia OK+WARN (dtk)".into(), 1),
+            CellVal::StyledText("Gangguan CRIT (dtk)".into(), 1),
+            CellVal::StyledText("UNKNOWN (dtk)".into(), 1),
+            CellVal::StyledText("Gap (dtk)".into(), 1),
+        ]];
+        rows.extend(hourly_sla_rows);
+        sheets.push(Worksheet {
+            name: "SLA Per Jam 24j".into(),
             rows,
         });
     }
@@ -1300,7 +1507,6 @@ async fn render_report_bytes(
     };
     let charts = ts_bundle.charts;
     let bytes = tokio::task::spawn_blocking(move || {
-        let _held = permit;
         let chart_arg = if charts.is_empty() {
             None
         } else {
@@ -1310,12 +1516,13 @@ async fn render_report_bytes(
     })
     .await
     .map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
+    drop(permit);
     let fname = format!("rustmon_report_{slug}_{stamp}.xlsx");
     Ok((bytes, fname, overflow_detected))
 }
 
 pub async fn download(
-    State(_a): Shared,
+    State(a): Shared,
     Extension(user): Extension<User>,
     Query(q): Query<DownloadQuery>,
 ) -> Result<axum::response::Response> {
@@ -1354,15 +1561,21 @@ pub async fn download(
     };
     let is_csv = fmt == "csv";
 
+    let permit = EXPORT_SLOTS.try_acquire().map_err(|_| {
+        a.ultimate.record_export_rejected();
+        Code::TOO_MANY_REQUESTS
+    })?;
     let db = open_repeatable_read_client().await?;
     let (bytes, fname, overflow) = render_report_bytes(
         &db,
+        permit,
         ExportRenderInput {
             scope,
             include_rrd,
             fmt,
             filter,
             redact_notes: user.role < Role::Operator,
+            include_hourly_sla: false,
         },
     )
     .await?;
@@ -1376,6 +1589,90 @@ pub async fn download(
     Ok((
         [
             (header::CONTENT_TYPE, ctype.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{fname}\""),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+            (
+                header::HeaderName::from_static("x-export-overflow"),
+                overflow_flag.to_string(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct CheckExportQuery {
+    days: Option<i64>,
+    seconds: Option<i64>,
+}
+
+pub async fn check_xlsx(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Query(q): Query<CheckExportQuery>,
+) -> Result<axum::response::Response> {
+    user.require(Role::Viewer)?;
+    let span_secs = match (q.days, q.seconds) {
+        (Some(_), Some(_)) => return Err(Code::BAD_REQUEST),
+        (Some(d), None) if (1..=1825).contains(&d) => d * 86_400,
+        (None, Some(s)) if (300..=157_680_000).contains(&s) => s,
+        (None, None) => 86_400,
+        _ => return Err(Code::BAD_REQUEST),
+    };
+    let row = a
+        .db()
+        .query_opt(
+            "SELECT site, host, service FROM checks WHERE id = $1::bigint",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let site: String = row.get(0);
+    let host: String = row.get(1);
+    let service: String = row.get(2);
+
+    let permit = EXPORT_SLOTS.try_acquire().map_err(|_| {
+        a.ultimate.record_export_rejected();
+        Code::TOO_MANY_REQUESTS
+    })?;
+    let now = rustmon::now_unix();
+    let start = (now - span_secs).max(0);
+    let db = open_repeatable_read_client().await?;
+    let (bytes, fname, overflow) = render_report_bytes(
+        &db,
+        permit,
+        ExportRenderInput {
+            scope: "full".to_string(),
+            include_rrd: true,
+            fmt: "xlsx".to_string(),
+            filter: ExportFilter {
+                exact_host: format!("{site}/{host}"),
+                host_filter: String::new(),
+                exact_service: service,
+                service_filter: String::new(),
+                selected_services: Vec::new(),
+                start,
+                end: now,
+            },
+            redact_notes: user.role < Role::Operator,
+            include_hourly_sla: span_secs <= 86_400,
+        },
+    )
+    .await?;
+    let overflow_flag = if overflow { "1" } else { "0" };
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
+            ),
             (
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"{fname}\""),
@@ -1505,7 +1802,7 @@ pub async fn save_schedule(
             scope,
             "full" | "host_sla" | "service_sla" | "alerts" | "rrd_stats" | "live"
         )
-        || !matches!(req.window_days, 1 | 7 | 30 | 365)
+        || !matches!(req.window_days, 1 | 7 | 30 | 365 | 1825)
         || !(7..=9).contains(&req.tz_offset_hours)
         || !(0..=23).contains(&req.daily_hour)
         || !(0..=59).contains(&req.daily_minute)
@@ -1604,9 +1901,13 @@ async fn generate_and_save_schedule(
 ) -> Result<i32> {
     let now = rustmon::now_unix();
     let start = (now - i64::from(window_days) * 86_400).max(0);
+    let permit = EXPORT_SLOTS
+        .try_acquire()
+        .map_err(|_| Code::TOO_MANY_REQUESTS)?;
     let snap_db = open_repeatable_read_client().await?;
     let (bytes, _, _) = render_report_bytes(
         &snap_db,
+        permit,
         ExportRenderInput {
             scope: scope.to_string(),
             include_rrd: scope != "live",
@@ -1621,6 +1922,7 @@ async fn generate_and_save_schedule(
                 end: now,
             },
             redact_notes: true,
+            include_hourly_sla: false,
         },
     )
     .await?;

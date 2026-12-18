@@ -159,6 +159,7 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
         value: seconds,
         limits: None,
         summary: None,
+        perfdata: None,
         state_override: None,
     });
     let mut inode = Metric::usage("Inodes.root", 0.);

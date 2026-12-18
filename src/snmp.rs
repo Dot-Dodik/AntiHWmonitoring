@@ -66,6 +66,7 @@ pub async fn snapshot(site: &str, host: &str, addr: &str) -> Option<Snapshot> {
             unit: Unit::Seconds,
             limits: None,
             summary: None,
+            perfdata: None,
             state_override: None,
         }],
         inventory: None,

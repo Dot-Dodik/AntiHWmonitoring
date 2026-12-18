@@ -43,18 +43,38 @@ fn clean_summary(s: &str) -> String {
         };
         if safe == ' ' {
             if !prev_space && !out.is_empty() {
+                if out.len() >= 2048 {
+                    break;
+                }
                 out.push(' ');
             }
             prev_space = true;
         } else {
+            if out.len() + safe.len_utf8() > 2048 {
+                break;
+            }
             out.push(safe);
             prev_space = false;
         }
-        if out.len() >= 480 {
-            break;
-        }
     }
     out.trim().to_string()
+}
+
+fn clean_perfdata(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "-" {
+        return None;
+    }
+    let mut out = String::new();
+    for ch in trimmed.chars() {
+        let safe = if ch.is_control() { ' ' } else { ch };
+        if out.len() + safe.len_utf8() > 4096 {
+            break;
+        }
+        out.push(safe);
+    }
+    let res = out.trim().to_string();
+    (!res.is_empty()).then_some(res)
 }
 
 fn clean_service_name(raw: &str) -> String {
@@ -185,12 +205,14 @@ fn parse_checkmk_local_line(line: &str) -> Option<Metric> {
         _ => return None,
     };
     let summary = clean_summary(summary_raw);
+    let perfdata = clean_perfdata(perf_tok);
     Some(Metric {
         id,
         unit,
         value,
         limits,
         summary: (!summary.is_empty()).then_some(summary),
+        perfdata,
         state_override: Some(state_label.to_string()),
     })
 }
@@ -236,6 +258,7 @@ pub fn parse_checkmk_agent_at(
     let mut mem_kb: BTreeMap<String, f64> = BTreeMap::new();
     let mut cpu_pct: Option<f64> = None;
     let mut local_metrics: Vec<Metric> = Vec::new();
+    let mut local_seen: HashSet<String> = HashSet::new();
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -314,8 +337,11 @@ pub fn parse_checkmk_agent_at(
                     }
                 }
             }
-            "local" if local_metrics.len() < 120 => {
+            "local" if local_metrics.len() < 512 => {
                 if let Some(mut m) = parse_checkmk_local_line(line) {
+                    if !local_seen.insert(m.id.clone()) {
+                        return None;
+                    }
                     if local_expired {
                         m.state_override = Some("UNKNOWN".to_string());
                         let prefix = "[cached expired]";
@@ -374,13 +400,14 @@ pub fn parse_checkmk_agent_at(
             value: Some(v),
             limits: None,
             summary: Some(format!("Up for {v:.0} seconds")),
+            perfdata: None,
             state_override: None,
         };
         seen_ids.insert(m.id.clone());
         metrics.push(m);
     }
     for m in local_metrics {
-        if metrics.len() >= 128 {
+        if metrics.len() >= 512 {
             break;
         }
         if seen_ids.insert(m.id.clone()) {
@@ -490,6 +517,7 @@ pub fn parse_prometheus_text(site: &str, host: &str, text: &str) -> Option<Snaps
             value: Some(val),
             limits,
             summary: None,
+            perfdata: None,
             state_override: None,
         };
         metrics.push(m);
@@ -614,6 +642,7 @@ pub fn parse_otlp_json(body: &Value) -> Vec<Snapshot> {
                         value: Some(v),
                         limits: None,
                         summary: None,
+                        perfdata: None,
                         state_override: None,
                     });
                     if metrics.len() >= 64 {
@@ -657,7 +686,7 @@ pub async fn pull_checkmk(site: &str, host: &str, addr: &str) -> Option<Snapshot
         return None;
     }
     let stream = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(8),
         tokio::net::TcpStream::connect(addr),
     )
     .await
@@ -665,13 +694,19 @@ pub async fn pull_checkmk(site: &str, host: &str, addr: &str) -> Option<Snapshot
     .ok()?;
     let mut buf = Vec::with_capacity(8192);
     tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        stream.take(131_072).read_to_end(&mut buf),
+        std::time::Duration::from_secs(8),
+        stream.take(2_097_153).read_to_end(&mut buf),
     )
     .await
     .ok()?
     .ok()?;
+    if buf.is_empty() || buf.len() > 2_097_152 || !buf.ends_with(b"\n") {
+        return None;
+    }
     let text = String::from_utf8_lossy(&buf);
+    if !text.lines().any(|l| l.trim().starts_with("<<<check_mk")) {
+        return None;
+    }
     parse_checkmk_agent(site, host, &text)
 }
 
@@ -797,5 +832,12 @@ MemAvailable: 2000000 kB
             .unwrap_or("")
             .contains("[cached expired]"));
         assert!(parse_checkmk_agent_at("kediri", "wrong-host", cached_raw, 1050).is_none());
+        assert_eq!(ram.perfdata.as_deref(), Some("ram_pct=78.5%;75;90"));
+        let dup_local = concat!(
+            "<<<check_mk>>>\nHostname: dup-host\n<<<local>>>\n",
+            "0 \"Dup_Svc\" val=1;5;10 first\n",
+            "0 \"Dup_Svc\" val=2;5;10 second\n",
+        );
+        assert!(parse_checkmk_agent_at("kediri", "dup-host", dup_local, 1050).is_none());
     }
 }

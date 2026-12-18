@@ -107,7 +107,7 @@ async fn fetch(addr: &str, key: &str) -> Option<Snapshot> {
         .normalize()
 }
 pub async fn store(
-    a: &App,
+    a: Arc<App>,
     r: Snapshot,
     rev: Option<i64>,
     stamp: Option<i64>,
@@ -116,54 +116,79 @@ pub async fn store(
     if !r.valid() {
         return Err(Code::BAD_REQUEST);
     }
+    let permit = if rev.is_none() {
+        Some(a.push_slots.clone().try_acquire_owned().map_err(|_| {
+            a.ultimate.record_push_rejected();
+            Code::TOO_MANY_REQUESTS
+        })?)
+    } else {
+        None
+    };
     let complete = r.complete;
-    let names: Vec<_> = r.metrics.iter().map(|m| m.id.as_str()).collect();
-    let vals: Vec<_> = r.metrics.iter().map(|m| m.value).collect();
-    let states: Vec<_> = r.metrics.iter().map(|m| m.state()).collect();
-    let units: Vec<_> = r.metrics.iter().map(|m| m.unit.symbol()).collect();
-    let summaries: Vec<_> = r
+    let site = r.site;
+    let host = r.host;
+    let names: Vec<String> = r.metrics.iter().map(|m| m.id.clone()).collect();
+    let vals: Vec<Option<f64>> = r.metrics.iter().map(|m| m.value).collect();
+    let states: Vec<String> = r.metrics.iter().map(|m| m.state().to_string()).collect();
+    let units: Vec<String> = r
         .metrics
         .iter()
-        .map(|m| m.summary.as_deref().unwrap_or(""))
+        .map(|m| m.unit.symbol().to_string())
         .collect();
+    let summaries: Vec<String> = r
+        .metrics
+        .iter()
+        .map(|m| m.summary.clone().unwrap_or_default())
+        .collect();
+    let perfdatas: Vec<String> = r
+        .metrics
+        .iter()
+        .map(|m| m.perfdata.clone().unwrap_or_default())
+        .collect();
+    let inv_json = r.inventory.map(tokio_postgres::types::Json);
     let mode = if rev.is_some() { "pull" } else { "push" };
-    let writer = a.writers.next();
-    if replay {
+
+    // Keep push permit held until PostgreSQL finishes even if the client disconnects early.
+    let task = tokio::spawn(async move {
+        let _held = permit;
+        let writer = a.writers.next();
+        if replay {
+            let ok: bool = writer
+                .db
+                .query_one(
+                    &writer.replay,
+                    &[&site, &host, &names, &vals, &units, &stamp],
+                )
+                .await
+                .map_err(db_err)?
+                .get(0);
+            return if ok {
+                a.ultimate.record_ingest(true);
+                Ok(Code::NO_CONTENT)
+            } else {
+                Err(Code::CONFLICT)
+            };
+        }
         let ok: bool = writer
             .db
             .query_one(
-                &writer.replay,
-                &[&r.site, &r.host, &names, &vals, &units, &stamp],
+                &writer.report,
+                &[
+                    &site, &host, &names, &vals, &states, &mode, &rev, &complete, &units, &stamp,
+                    &inv_json, &summaries, &perfdatas,
+                ],
             )
             .await
             .map_err(db_err)?
             .get(0);
-        return if ok {
-            a.ultimate.record_ingest(true);
+        if ok {
+            a.ultimate.record_ingest(false);
             Ok(Code::NO_CONTENT)
         } else {
             Err(Code::CONFLICT)
-        };
-    }
-    let inv_json = r.inventory.as_ref().map(tokio_postgres::types::Json);
-    let ok: bool = writer
-        .db
-        .query_one(
-            &writer.report,
-            &[
-                &r.site, &r.host, &names, &vals, &states, &mode, &rev, &complete, &units, &stamp,
-                &inv_json, &summaries,
-            ],
-        )
-        .await
-        .map_err(db_err)?
-        .get(0);
-    if ok {
-        a.ultimate.record_ingest(false);
-        Ok(Code::NO_CONTENT)
-    } else {
-        Err(Code::CONFLICT)
-    }
+        }
+    });
+    task.await.map_err(|_| Code::SERVICE_UNAVAILABLE)?
 }
 struct InFlightGuard<'a>(&'a scheduler::SchedulerStats);
 impl<'a> Drop for InFlightGuard<'a> {
@@ -172,7 +197,7 @@ impl<'a> Drop for InFlightGuard<'a> {
     }
 }
 
-async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code> {
+async fn collect(a: Arc<App>, site: &str, host: &str, revision: i64) -> Result<Code> {
     let addr = a
         .pull
         .target(site, host)
@@ -207,7 +232,7 @@ async fn collect(a: &App, site: &str, host: &str, revision: i64) -> Result<Code>
         a.scheduler_stats.inc_failed();
         return Err(Code::BAD_GATEWAY);
     }
-    let res = store(a, report, Some(revision), None, false).await;
+    let res = store(a.clone(), report, Some(revision), None, false).await;
     if res.is_ok() {
         a.scheduler_stats.inc_succeeded();
     } else {
@@ -262,7 +287,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
                 let host: String = row.get(2);
                 let revision: i64 = row.get(3);
                 let prev_failures: i32 = row.get(4);
-                match collect(&a, &site, &host, revision).await {
+                match collect(a.clone(), &site, &host, revision).await {
                     Ok(_) => {
                         if prev_failures > 0 {
                             let _ = a
@@ -352,10 +377,39 @@ pub async fn save(
         return Err(Code::UNPROCESSABLE_ENTITY);
     }
     let row = if let Some(id) = c.id {
+        let rev = c.revision.ok_or(Code::BAD_REQUEST)?;
         a.db()
             .query_opt(
-                "UPDATE monitored_hosts SET alias=$3,mode=$4,status=$5,parent_host=$8,revision=revision+1
-          WHERE site=$1 AND host=$2 AND id=$6 AND revision=$7 RETURNING to_jsonb(monitored_hosts)",
+                "WITH prev AS (
+                    SELECT id, site, host, revision, alias, mode, status, parent_host
+                    FROM monitored_hosts
+                    WHERE site = $1 AND host = $2 AND id = $6 AND revision = $7
+                    FOR UPDATE
+                 ),
+                 hist AS (
+                    INSERT INTO host_config_history(host_id, site, host, revision, alias, mode, status, parent_host, actor)
+                    SELECT id, site, host, revision, alias, mode, status, parent_host, $9::text
+                    FROM prev
+                    ON CONFLICT (host_id, revision) DO NOTHING
+                 ),
+                 pruned AS (
+                    DELETE FROM host_config_history
+                    WHERE host_id = $6
+                      AND id NOT IN (
+                        SELECT id FROM host_config_history
+                        WHERE host_id = $6
+                        ORDER BY revision DESC
+                        LIMIT 19
+                      )
+                 ),
+                 upd AS (
+                    UPDATE monitored_hosts h
+                    SET alias = $3, mode = $4, status = $5, parent_host = $8, revision = h.revision + 1
+                    FROM prev p
+                    WHERE h.id = p.id
+                    RETURNING h.*
+                 )
+                 SELECT to_jsonb(upd) FROM upd",
                 &[
                     &c.site,
                     &c.host,
@@ -363,8 +417,9 @@ pub async fn save(
                     &c.mode,
                     &c.status,
                     &id,
-                    &c.revision,
+                    &rev,
                     &c.parent_host,
+                    &user.actor,
                 ],
             )
             .await
@@ -381,6 +436,317 @@ pub async fn save(
     .ok_or(Code::CONFLICT)?;
     a.ultimate.invalidate_cache();
     Ok(Json(row.get(0)))
+}
+
+pub async fn host_history(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let host_row = a
+        .db()
+        .query_opt(
+            "SELECT id, site, host, revision, alias, mode, status, parent_host
+             FROM monitored_hosts WHERE id = $1::bigint",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let hist_row = a
+        .db()
+        .query_one(
+            "SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'revision', revision,
+                'alias', alias,
+                'mode', mode,
+                'status', status,
+                'parent_host', parent_host,
+                'actor', actor,
+                'created', to_jsonb(created)
+             ) ORDER BY revision DESC), '[]'::jsonb)
+             FROM (
+                SELECT revision, alias, mode, status, parent_host, actor, created
+                FROM host_config_history
+                WHERE host_id = $1::bigint
+                ORDER BY revision DESC
+                LIMIT 20
+             ) h",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(Json(serde_json::json!({
+        "host_id": host_row.get::<_, i64>(0),
+        "site": host_row.get::<_, String>(1),
+        "host": host_row.get::<_, String>(2),
+        "current": {
+            "revision": host_row.get::<_, i64>(3),
+            "alias": host_row.get::<_, String>(4),
+            "mode": host_row.get::<_, String>(5),
+            "status": host_row.get::<_, String>(6),
+            "parent_host": host_row.get::<_, String>(7),
+        },
+        "revisions": hist_row.get::<_, Value>(0)
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostRestoreRequest {
+    revision: i64,
+    target_revision: i64,
+}
+
+pub async fn host_restore(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+    Json(req): Json<HostRestoreRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let target = a
+        .db()
+        .query_opt(
+            "SELECT site, host, alias, mode, status, parent_host
+             FROM host_config_history
+             WHERE host_id = $1::bigint AND revision = $2::bigint",
+            &[&id, &req.target_revision],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    let site: String = target.get(0);
+    let host: String = target.get(1);
+    let alias: String = target.get(2);
+    let mode: String = target.get(3);
+    let status: String = target.get(4);
+    let parent_host: String = target.get(5);
+    if mode != "push" && status == "enabled" && a.pull.target(&site, &host).is_none() {
+        return Err(Code::UNPROCESSABLE_ENTITY);
+    }
+    let row = a
+        .db()
+        .query_opt(
+            "WITH prev AS (
+                SELECT id, site, host, revision, alias, mode, status, parent_host
+                FROM monitored_hosts
+                WHERE id = $1::bigint AND revision = $2::bigint
+                FOR UPDATE
+             ),
+             hist AS (
+                INSERT INTO host_config_history(host_id, site, host, revision, alias, mode, status, parent_host, actor)
+                SELECT id, site, host, revision, alias, mode, status, parent_host, $7::text
+                FROM prev
+                ON CONFLICT (host_id, revision) DO NOTHING
+             ),
+             pruned AS (
+                DELETE FROM host_config_history
+                WHERE host_id = $1::bigint
+                  AND id NOT IN (
+                    SELECT id FROM host_config_history
+                    WHERE host_id = $1::bigint
+                    ORDER BY revision DESC
+                    LIMIT 19
+                  )
+             ),
+             upd AS (
+                UPDATE monitored_hosts h
+                SET alias = $3, mode = $4, status = $5, parent_host = $6, revision = h.revision + 1
+                FROM prev p
+                WHERE h.id = p.id
+                RETURNING h.*
+             )
+             SELECT to_jsonb(upd) FROM upd",
+            &[&id, &req.revision, &alias, &mode, &status, &parent_host, &user.actor],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::CONFLICT)?;
+    a.ultimate.invalidate_cache();
+    Ok(Json(row.get(0)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostBatchItem {
+    id: i64,
+    revision: i64,
+    #[serde(default)]
+    alias: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    parent_host: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostBatchRequest {
+    items: Vec<HostBatchItem>,
+}
+
+pub async fn host_changes(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<HostBatchRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    if req.items.is_empty() || req.items.len() > 50 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let mut items = req.items;
+    items.sort_by_key(|x| x.id);
+    let mut seen_ids = std::collections::HashSet::with_capacity(items.len());
+    for it in &items {
+        if !seen_ids.insert(it.id) {
+            return Err(Code::BAD_REQUEST);
+        }
+        if let Some(al) = it.alias.as_deref() {
+            if al.len() > 200 {
+                return Err(Code::BAD_REQUEST);
+            }
+        }
+        if let Some(m) = it.mode.as_deref() {
+            if !matches!(m, "pull" | "push" | "hybrid") {
+                return Err(Code::BAD_REQUEST);
+            }
+        }
+        if let Some(st) = it.status.as_deref() {
+            if !matches!(st, "enabled" | "paused" | "archived") {
+                return Err(Code::BAD_REQUEST);
+            }
+        }
+        if let Some(ph) = it.parent_host.as_deref() {
+            if !ph.is_empty() && !valid_id(ph) {
+                return Err(Code::BAD_REQUEST);
+            }
+        }
+    }
+
+    let ids: Vec<i64> = items.iter().map(|x| x.id).collect();
+    let existing_rows = a
+        .db()
+        .query(
+            "SELECT id, site, host, alias, mode, status, parent_host
+             FROM monitored_hosts WHERE id = ANY($1::bigint[])
+             ORDER BY id ASC",
+            &[&ids],
+        )
+        .await
+        .map_err(db_err)?;
+    if existing_rows.len() != items.len() {
+        return Err(Code::CONFLICT);
+    }
+    let mut cur_map = HashMap::new();
+    for r in existing_rows {
+        let hid: i64 = r.get(0);
+        cur_map.insert(
+            hid,
+            (
+                r.get::<_, String>(1),
+                r.get::<_, String>(2),
+                r.get::<_, String>(3),
+                r.get::<_, String>(4),
+                r.get::<_, String>(5),
+                r.get::<_, String>(6),
+            ),
+        );
+    }
+
+    let mut revs = Vec::with_capacity(items.len());
+    let mut aliases = Vec::with_capacity(items.len());
+    let mut modes = Vec::with_capacity(items.len());
+    let mut statuses = Vec::with_capacity(items.len());
+    let mut parents = Vec::with_capacity(items.len());
+    for it in &items {
+        let Some((site, host, cur_alias, cur_mode, cur_status, cur_parent)) = cur_map.get(&it.id)
+        else {
+            return Err(Code::CONFLICT);
+        };
+        let next_alias = it.alias.clone().unwrap_or_else(|| cur_alias.clone());
+        let next_mode = it.mode.clone().unwrap_or_else(|| cur_mode.clone());
+        let next_status = it.status.clone().unwrap_or_else(|| cur_status.clone());
+        let next_parent = it.parent_host.clone().unwrap_or_else(|| cur_parent.clone());
+        if next_parent == *host {
+            return Err(Code::BAD_REQUEST);
+        }
+        if next_mode != "push" && next_status == "enabled" && a.pull.target(site, host).is_none() {
+            return Err(Code::UNPROCESSABLE_ENTITY);
+        }
+        revs.push(it.revision);
+        aliases.push(next_alias);
+        modes.push(next_mode);
+        statuses.push(next_status);
+        parents.push(next_parent);
+    }
+
+    let expected_len = i64::try_from(items.len()).unwrap_or(0);
+    let row = a
+        .db()
+        .query_one(
+            "WITH req AS (
+                SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::text[], $6::text[])
+                  AS t(id, rev, alias, mode, status, parent_host)
+             ),
+             locked AS MATERIALIZED (
+                SELECT h.id, h.site, h.host, h.revision, h.alias, h.mode, h.status, h.parent_host,
+                       r.alias AS new_alias, r.mode AS new_mode, r.status AS new_status, r.parent_host AS new_parent,
+                       (h.revision = r.rev) AS rev_ok
+                FROM req r
+                JOIN monitored_hosts h ON h.id = r.id
+                ORDER BY h.id ASC
+                FOR UPDATE OF h
+             ),
+             eligible AS MATERIALIZED (
+                SELECT * FROM locked
+                WHERE (SELECT count(*) FROM locked) = $7::bigint
+                  AND NOT EXISTS (SELECT 1 FROM locked WHERE NOT rev_ok)
+             ),
+             hist AS (
+                INSERT INTO host_config_history(host_id, site, host, revision, alias, mode, status, parent_host, actor)
+                SELECT id, site, host, revision, alias, mode, status, parent_host, $8::text
+                FROM eligible
+                ON CONFLICT (host_id, revision) DO NOTHING
+             ),
+             upd AS (
+                UPDATE monitored_hosts h
+                SET alias = e.new_alias,
+                    mode = e.new_mode,
+                    status = e.new_status,
+                    parent_host = e.new_parent,
+                    revision = h.revision + 1
+                FROM eligible e
+                WHERE h.id = e.id
+                RETURNING h.id, h.site, h.host, h.revision, h.alias, h.mode, h.status, h.parent_host
+             )
+             SELECT coalesce(jsonb_agg(to_jsonb(upd) ORDER BY upd.id), '[]'::jsonb) FROM upd",
+            &[
+                &ids,
+                &revs,
+                &aliases,
+                &modes,
+                &statuses,
+                &parents,
+                &expected_len,
+                &user.actor,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    let updated: Value = row.get(0);
+    let updated_len = updated.as_array().map_or(0, Vec::len);
+    if updated_len != items.len() {
+        return Err(Code::CONFLICT);
+    }
+    a.ultimate.invalidate_cache();
+    Ok(Json(serde_json::json!({
+        "updated": updated_len,
+        "hosts": updated
+    })))
 }
 pub async fn list(
     State(a): Shared,
@@ -424,9 +790,10 @@ pub async fn poll(
     let _slot = a
         .pull
         .slots
-        .try_acquire()
+        .clone()
+        .try_acquire_owned()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
-    collect(&a, row.get::<_, &str>(0), row.get::<_, &str>(1), row.get(2)).await
+    collect(a, row.get::<_, &str>(0), row.get::<_, &str>(1), row.get(2)).await
 }
 #[derive(Deserialize)]
 pub struct Decision {
@@ -480,6 +847,13 @@ pub async fn accept_all(
     if req.ids.len() > 512 {
         return Err(Code::BAD_REQUEST);
     }
+    let mut uniq = std::collections::HashSet::with_capacity(req.ids.len());
+    for &cid in &req.ids {
+        if cid <= 0 || !uniq.insert(cid) {
+            return Err(Code::BAD_REQUEST);
+        }
+    }
+    let expected_ids = i64::try_from(req.ids.len()).unwrap_or(0);
     let row = a
         .db()
         .query_one(
@@ -488,25 +862,39 @@ pub async fn accept_all(
                 WHERE id = $1::bigint AND revision = $2::bigint AND status = 'enabled'
                 FOR UPDATE
              ),
+             candidates AS MATERIALIZED (
+                SELECT c.id
+                FROM target t
+                JOIN checks c ON c.site = t.site AND c.host = t.host
+                WHERE c.decision = 'new' AND c.misses = 0
+                  AND ($4::bigint = 0 OR c.id = ANY($3::bigint[]))
+                ORDER BY c.id ASC
+                FOR UPDATE OF c
+             ),
+             eligible AS MATERIALIZED (
+                SELECT id FROM candidates
+                WHERE $4::bigint = 0 OR (SELECT count(*) FROM candidates) = $4::bigint
+             ),
              updated AS (
                 UPDATE checks c
                 SET decision = 'active', ack = ''
-                FROM target t
-                WHERE c.site = t.site AND c.host = t.host
-                  AND c.decision = 'new' AND c.misses = 0
-                  AND (cardinality($3::bigint[]) = 0 OR c.id = ANY($3::bigint[]))
+                FROM eligible e
+                WHERE c.id = e.id
                 RETURNING c.id
              )
-             SELECT (SELECT count(*)::bigint FROM target), (SELECT count(*)::bigint FROM updated)",
-            &[&id, &req.revision, &req.ids],
+             SELECT (SELECT count(*)::bigint FROM target),
+                    (SELECT count(*)::bigint FROM candidates),
+                    (SELECT count(*)::bigint FROM updated)",
+            &[&id, &req.revision, &req.ids, &expected_ids],
         )
         .await
         .map_err(db_err)?;
-    let found: i64 = row.get(0);
-    if found == 0 {
+    let found_host: i64 = row.get(0);
+    let found_candidates: i64 = row.get(1);
+    let accepted: i64 = row.get(2);
+    if found_host == 0 || (expected_ids > 0 && found_candidates != expected_ids) {
         return Err(Code::CONFLICT);
     }
-    let accepted: i64 = row.get(1);
     a.ultimate.invalidate_cache();
     Ok(Json(serde_json::json!({ "accepted": accepted })))
 }

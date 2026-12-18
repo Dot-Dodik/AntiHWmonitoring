@@ -17,7 +17,14 @@ pub struct EngineState {
     ingested_reports: AtomicU64,
     replayed_reports: AtomicU64,
     cache_hits: AtomicU64,
+    push_rejected: AtomicU64,
+    export_rejected: AtomicU64,
+    auth_rejected: AtomicU64,
+    auth_failures: AtomicU64,
+    http_requests: AtomicU64,
+    http_5xx: AtomicU64,
     summary_cache: Mutex<Option<CachedSummary>>,
+    summary_refresh_lock: tokio::sync::Mutex<()>,
 }
 
 impl EngineState {
@@ -26,7 +33,14 @@ impl EngineState {
             ingested_reports: AtomicU64::new(0),
             replayed_reports: AtomicU64::new(0),
             cache_hits: AtomicU64::new(0),
+            push_rejected: AtomicU64::new(0),
+            export_rejected: AtomicU64::new(0),
+            auth_rejected: AtomicU64::new(0),
+            auth_failures: AtomicU64::new(0),
+            http_requests: AtomicU64::new(0),
+            http_5xx: AtomicU64::new(0),
             summary_cache: Mutex::new(None),
+            summary_refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -36,7 +50,29 @@ impl EngineState {
         } else {
             self.ingested_reports.fetch_add(1, Ordering::Relaxed);
         }
-        self.invalidate_cache();
+    }
+
+    pub fn record_push_rejected(&self) {
+        self.push_rejected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_export_rejected(&self) {
+        self.export_rejected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_auth_rejected(&self) {
+        self.auth_rejected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_auth_failure(&self) {
+        self.auth_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_http_outcome(&self, is_5xx: bool) {
+        self.http_requests.fetch_add(1, Ordering::Relaxed);
+        if is_5xx {
+            self.http_5xx.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn invalidate_cache(&self) {
@@ -56,6 +92,15 @@ fn host_state_label(code: i16) -> &'static str {
 }
 
 async fn get_summary(a: &App) -> Result<Value> {
+    if let Ok(guard) = a.ultimate.summary_cache.lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.computed_at.elapsed() < Duration::from_secs(2) {
+                a.ultimate.cache_hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(entry.value.clone());
+            }
+        }
+    }
+    let _refresh_guard = a.ultimate.summary_refresh_lock.lock().await;
     if let Ok(guard) = a.ultimate.summary_cache.lock() {
         if let Some(entry) = guard.as_ref() {
             if entry.computed_at.elapsed() < Duration::from_secs(2) {
@@ -193,7 +238,7 @@ pub async fn hosts(
                       'last_seen', last_seen,
                       'in_downtime', in_downtime,
                       'has_inventory', hw_sw_inventory <> '{}'::jsonb,
-                      'inventory_stale', inventory_updated_at IS NULL OR inventory_updated_at < now() - interval '600 seconds',
+                      'inventory_stale', inventory_updated_at IS NULL OR inventory_updated_at < now() - interval '48 hours',
                       'services_total', services_total,
                       'ok', ok_n,
                       'warn', warn_n,
@@ -250,7 +295,7 @@ pub async fn host_services(
                       WHERE d.site = h.site AND d.host = h.host AND d.service = ''
                         AND now() BETWEEN d.starts_at AND d.ends_at
                     ) AS in_downtime,
-                    (h.inventory_updated_at IS NULL OR h.inventory_updated_at < now() - interval '600 seconds') AS inv_stale
+                    (h.inventory_updated_at IS NULL OR h.inventory_updated_at < now() - interval '48 hours') AS inv_stale
              FROM monitored_hosts h WHERE h.id = $1",
             &[&id],
         )
@@ -1588,6 +1633,22 @@ mod tests {
             ),
             vec!["check_mk".to_string(), "cpu".to_string()]
         );
+        let eng = EngineState::new();
+        eng.record_ingest(false);
+        eng.record_ingest(true);
+        eng.record_push_rejected();
+        eng.record_export_rejected();
+        eng.record_auth_rejected();
+        eng.record_auth_failure();
+        eng.record_http_outcome(true);
+        assert_eq!(eng.ingested_reports.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.replayed_reports.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.push_rejected.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.export_rejected.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.auth_rejected.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.auth_failures.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.http_requests.load(Ordering::Relaxed), 1);
+        assert_eq!(eng.http_5xx.load(Ordering::Relaxed), 1);
     }
 }
 
@@ -2798,7 +2859,7 @@ pub async fn save_user(
         .await
         .map_err(db_err)?;
 
-    let row = if let Some(cur) = existing {
+    let row = if let Some(ref cur) = existing {
         let uid: i64 = cur.get(0);
         let cur_role: String = cur.get(1);
         let cur_enabled: bool = cur.get(2);
@@ -2817,9 +2878,13 @@ pub async fn save_user(
             }
         }
         if !req.password.is_empty() {
-            if !(4..=128).contains(&req.password.len()) {
+            if !(8..=128).contains(&req.password.len()) {
                 return Err(Code::BAD_REQUEST);
             }
+            let _hash_permit = a.auth_slots.try_acquire().map_err(|_| {
+                a.ultimate.record_auth_rejected();
+                Code::TOO_MANY_REQUESTS
+            })?;
             let uuid_hex: String = a
                 .db()
                 .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
@@ -2858,9 +2923,13 @@ pub async fn save_user(
                 .map_err(db_err)?
         }
     } else {
-        if !(4..=128).contains(&req.password.len()) {
+        if !(8..=128).contains(&req.password.len()) {
             return Err(Code::BAD_REQUEST);
         }
+        let _hash_permit = a.auth_slots.try_acquire().map_err(|_| {
+            a.ultimate.record_auth_rejected();
+            Code::TOO_MANY_REQUESTS
+        })?;
         let uuid_hex: String = a
             .db()
             .query_one("SELECT replace(gen_random_uuid()::text, '-', '')", &[])
@@ -2883,7 +2952,12 @@ pub async fn save_user(
             .await
             .map_err(db_err)?
     };
-    if !req.enabled {
+    if !req.enabled
+        || !req.password.is_empty()
+        || existing
+            .as_ref()
+            .is_some_and(|r| r.get::<_, String>(1) != req.role)
+    {
         let _ = a
             .db()
             .execute(
@@ -2952,9 +3026,13 @@ pub async fn change_password(
     let Some(uname) = user.actor.strip_prefix("local/") else {
         return Err(Code::BAD_REQUEST);
     };
-    if req.current_password.is_empty() || !(4..=128).contains(&req.new_password.len()) {
+    if req.current_password.is_empty() || !(8..=128).contains(&req.new_password.len()) {
         return Err(Code::BAD_REQUEST);
     }
+    let _hash_permit = a.auth_slots.try_acquire().map_err(|_| {
+        a.ultimate.record_auth_rejected();
+        Code::TOO_MANY_REQUESTS
+    })?;
     let row = a
         .db()
         .query_opt(
@@ -2994,5 +3072,128 @@ pub async fn change_password(
         )
         .await
         .map_err(db_err)?;
+    let _ = a
+        .db()
+        .execute(
+            "DELETE FROM user_sessions WHERE user_id = $1::bigint",
+            &[&uid],
+        )
+        .await;
     Ok(Code::NO_CONTENT)
+}
+
+pub async fn prometheus_metrics(
+    State(a): Shared,
+    Extension(user): Extension<identity::User>,
+) -> Result<impl axum::response::IntoResponse> {
+    user.require(Role::Viewer)?;
+    let snap = a.scheduler_stats.snapshot();
+    let ingested = a.ultimate.ingested_reports.load(Ordering::Relaxed);
+    let replayed = a.ultimate.replayed_reports.load(Ordering::Relaxed);
+    let cache_hits = a.ultimate.cache_hits.load(Ordering::Relaxed);
+    let push_rejected = a.ultimate.push_rejected.load(Ordering::Relaxed);
+    let export_rejected = a.ultimate.export_rejected.load(Ordering::Relaxed);
+    let auth_rejected = a.ultimate.auth_rejected.load(Ordering::Relaxed);
+    let auth_failures = a.ultimate.auth_failures.load(Ordering::Relaxed);
+    let http_requests = a.ultimate.http_requests.load(Ordering::Relaxed);
+    let http_5xx = a.ultimate.http_5xx.load(Ordering::Relaxed);
+    let push_avail = a.push_slots.available_permits();
+    let export_avail = crate::exporter::available_slots();
+    let counts = a
+        .db()
+        .query_one(
+            "SELECT
+               (SELECT count(*)::bigint FROM monitored_hosts WHERE status='enabled'),
+               (SELECT count(*)::bigint FROM checks WHERE decision='active'),
+               (SELECT count(*)::bigint FROM checks WHERE decision='active' AND state='CRIT')",
+            &[],
+        )
+        .await
+        .map_err(db_err)?;
+    let hosts_total: i64 = counts.get(0);
+    let services_total: i64 = counts.get(1);
+    let services_crit: i64 = counts.get(2);
+
+    let body = format!(
+        "# HELP rustmon_ingested_reports_total Accepted live reports\n\
+         # TYPE rustmon_ingested_reports_total counter\n\
+         rustmon_ingested_reports_total {ingested}\n\
+         # HELP rustmon_replayed_reports_total Accepted replay reports\n\
+         # TYPE rustmon_replayed_reports_total counter\n\
+         rustmon_replayed_reports_total {replayed}\n\
+         # HELP rustmon_push_rejected_429_total Rejected push reports due to backpressure\n\
+         # TYPE rustmon_push_rejected_429_total counter\n\
+         rustmon_push_rejected_429_total {push_rejected}\n\
+         # HELP rustmon_export_rejected_429_total Rejected exports due to concurrency cap\n\
+         # TYPE rustmon_export_rejected_429_total counter\n\
+         rustmon_export_rejected_429_total {export_rejected}\n\
+         # HELP rustmon_auth_rejected_429_total Rate-limited or hash-throttled login/password requests\n\
+         # TYPE rustmon_auth_rejected_429_total counter\n\
+         rustmon_auth_rejected_429_total {auth_rejected}\n\
+         # HELP rustmon_auth_failures_total Failed login attempts\n\
+         # TYPE rustmon_auth_failures_total counter\n\
+         rustmon_auth_failures_total {auth_failures}\n\
+         # HELP rustmon_http_requests_total Protected API HTTP requests served\n\
+         # TYPE rustmon_http_requests_total counter\n\
+         rustmon_http_requests_total {http_requests}\n\
+         # HELP rustmon_http_5xx_total Protected API 5xx responses\n\
+         # TYPE rustmon_http_5xx_total counter\n\
+         rustmon_http_5xx_total {http_5xx}\n\
+         # HELP rustmon_cache_hits_total Summary cache hits\n\
+         # TYPE rustmon_cache_hits_total counter\n\
+         rustmon_cache_hits_total {cache_hits}\n\
+         # HELP rustmon_polls_attempted_total Poller attempts\n\
+         # TYPE rustmon_polls_attempted_total counter\n\
+         rustmon_polls_attempted_total {}\n\
+         # HELP rustmon_polls_succeeded_total Poller successes\n\
+         # TYPE rustmon_polls_succeeded_total counter\n\
+         rustmon_polls_succeeded_total {}\n\
+         # HELP rustmon_polls_failed_total Poller failures\n\
+         # TYPE rustmon_polls_failed_total counter\n\
+         rustmon_polls_failed_total {}\n\
+         # HELP rustmon_polls_timed_out_total Poller timeouts\n\
+         # TYPE rustmon_polls_timed_out_total counter\n\
+         rustmon_polls_timed_out_total {}\n\
+         # HELP rustmon_polls_retries_total Scheduled poll retries\n\
+         # TYPE rustmon_polls_retries_total counter\n\
+         rustmon_polls_retries_total {}\n\
+         # HELP rustmon_polls_recoveries_total Polled hosts recovered\n\
+         # TYPE rustmon_polls_recoveries_total counter\n\
+         rustmon_polls_recoveries_total {}\n\
+         # HELP rustmon_polls_in_flight Active in-flight polls\n\
+         # TYPE rustmon_polls_in_flight gauge\n\
+         rustmon_polls_in_flight {}\n\
+         # HELP rustmon_push_slots_available Available push backpressure permits\n\
+         # TYPE rustmon_push_slots_available gauge\n\
+         rustmon_push_slots_available {push_avail}\n\
+         # HELP rustmon_export_slots_available Available export permits\n\
+         # TYPE rustmon_export_slots_available gauge\n\
+         rustmon_export_slots_available {export_avail}\n\
+         # HELP rustmon_hosts_total Enabled monitored hosts\n\
+         # TYPE rustmon_hosts_total gauge\n\
+         rustmon_hosts_total {hosts_total}\n\
+         # HELP rustmon_services_total Active services\n\
+         # TYPE rustmon_services_total gauge\n\
+         rustmon_services_total {services_total}\n\
+         # HELP rustmon_services_crit Active services in CRIT state\n\
+         # TYPE rustmon_services_crit gauge\n\
+         rustmon_services_crit {services_crit}\n",
+        snap.polls_attempted,
+        snap.polls_succeeded,
+        snap.polls_failed,
+        snap.polls_timed_out,
+        snap.retries_scheduled,
+        snap.recoveries,
+        snap.in_flight,
+    );
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    ))
 }

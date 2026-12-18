@@ -33,7 +33,17 @@ fn rate_allowed(
     true
 }
 
+fn prune_stale_failures(map: &mut HashMap<String, Vec<Instant>>, now: Instant) {
+    if map.len() > 256 {
+        map.retain(|_, times| {
+            times.retain(|&t| now.saturating_duration_since(t) < LOGIN_WINDOW);
+            !times.is_empty()
+        });
+    }
+}
+
 fn record_failure(map: &mut HashMap<String, Vec<Instant>>, key: &str, now: Instant) {
+    prune_stale_failures(map, now);
     let entry = map.entry(key.to_string()).or_default();
     entry.retain(|&t| now.saturating_duration_since(t) < LOGIN_WINDOW);
     entry.push(now);
@@ -269,9 +279,14 @@ pub async fn login(
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             if !rate_allowed(&mut guard, bucket, limit, now) {
+                a.ultimate.record_auth_rejected();
                 return Err(Code::TOO_MANY_REQUESTS);
             }
         }
+        let _hash_permit = a.auth_slots.try_acquire().map_err(|_| {
+            a.ultimate.record_auth_rejected();
+            Code::TOO_MANY_REQUESTS
+        })?;
         let uid: i64 = row.get(0);
         let hash: String = row.get(1);
         let role_str: String = row.get(2);
@@ -288,6 +303,7 @@ pub async fn login(
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             record_failure(&mut guard, bucket, Instant::now());
+            a.ultimate.record_auth_failure();
             return Err(Code::UNAUTHORIZED);
         }
         {
@@ -338,9 +354,11 @@ pub async fn login(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if !rate_allowed(&mut guard, bucket, limit, now) {
+            a.ultimate.record_auth_rejected();
             return Err(Code::TOO_MANY_REQUESTS);
         }
         record_failure(&mut guard, bucket, now);
+        a.ultimate.record_auth_failure();
         return Err(Code::UNAUTHORIZED);
     };
     let role = tokio::time::timeout(Duration::from_secs(6), directory.bind(&name, &c.password))
@@ -409,6 +427,8 @@ pub async fn guard(State(a): Shared, mut req: Request, next: Next) -> Result<Res
     };
     req.extensions_mut().insert(user);
     let response = next.run(req).await;
+    a.ultimate
+        .record_http_outcome(response.status().is_server_error());
     if let Some(id) = ticket {
         let status = i32::from(response.status().as_u16());
         if a.db()

@@ -11,16 +11,18 @@ WITH accepted AS (
  WHERE (h.mode=$6 OR h.mode='hybrid') AND h.status='enabled' AND ($7::bigint IS NULL OR h.revision=$7)
  RETURNING site,host
 ), updated AS (
- INSERT INTO checks(site,host,service,value,unit,state,state_code,state_type,attempt,decision,summary)
+ INSERT INTO checks(site,host,service,value,unit,state,state_code,state_type,attempt,decision,summary,perfdata)
  SELECT site,host,s,v,u,st,
    CASE st WHEN 'OK' THEN 0 WHEN 'WARN' THEN 1 WHEN 'CRIT' THEN 2 ELSE 3 END,
    'HARD',1,
    CASE WHEN s IN ('CPU','Memory','Filesystem /') THEN 'active' ELSE 'new' END,
-   coalesce(sm,'')
- FROM accepted CROSS JOIN unnest($3::text[],$4::float8[],$5::text[],$9::text[],$12::text[]) AS src(s,v,st,u,sm)
+   coalesce(sm,''),
+   coalesce(pf,'')
+ FROM accepted CROSS JOIN unnest($3::text[],$4::float8[],$5::text[],$9::text[],$12::text[],$13::text[]) AS src(s,v,st,u,sm,pf)
  ON CONFLICT(site,host,service) DO UPDATE SET
  value=excluded.value,unit=excluded.unit,
  summary=CASE WHEN excluded.summary<>'' THEN excluded.summary ELSE checks.summary END,
+ perfdata=CASE WHEN excluded.perfdata<>'' THEN excluded.perfdata ELSE checks.perfdata END,
  seen=now(),misses=0,
  (state,state_code,state_type,attempt,changed,ack,ack_expires_at,ack_actor)=(
    SELECT next_state,

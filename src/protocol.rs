@@ -61,6 +61,8 @@ pub struct Metric {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perfdata: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_override: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -80,6 +82,7 @@ impl Metric {
                 crit: 95.,
             }),
             summary: None,
+            perfdata: None,
             state_override: None,
         }
     }
@@ -113,7 +116,11 @@ impl Metric {
             && self
                 .summary
                 .as_deref()
-                .is_none_or(|s| s.len() <= 512 && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
+                .is_none_or(|s| s.len() <= 2048 && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
+            && self
+                .perfdata
+                .as_deref()
+                .is_none_or(|p| p.len() <= 4096 && !p.bytes().any(|b| b < 0x20 || b == 0x7f))
             && self
                 .state_override
                 .as_deref()
@@ -126,7 +133,7 @@ impl Snapshot {
         self.version == 2
             && valid_id(&self.site)
             && valid_id(&self.host)
-            && (1..=128).contains(&self.metrics.len())
+            && (1..=512).contains(&self.metrics.len())
             && self.metrics.iter().all(|m| m.valid() && ids.insert(&m.id))
             && self.inventory.as_ref().is_none_or(|v| {
                 v.is_object() && serde_json::to_string(v).is_ok_and(|s| s.len() <= 8192)
@@ -232,5 +239,16 @@ mod tests {
         assert!(!s.complete);
         assert_eq!(s.metrics.len(), 3);
         assert!(serde_json::from_str::<WireReport>(&v.replace("{", r#"{"version":3,"#)).is_err());
+    }
+    #[test]
+    fn perfdata_and_summary_bounds() {
+        let mut s = sample();
+        s.metrics[0].summary = Some("x".repeat(2048));
+        s.metrics[0].perfdata = Some("cpu=42%;80;95".into());
+        assert!(s.valid());
+        s.metrics[0].perfdata = Some("p".repeat(4097));
+        assert!(!s.valid());
+        s.metrics[0].perfdata = Some("bad\nline".into());
+        assert!(!s.valid());
     }
 }

@@ -465,6 +465,7 @@
                 </select>
                 <button onclick="hosts()">Refresh</button>
                 <button id="workers" onclick="showWorkers()">Poll workers</button>
+                <button type="button" class="chip admin-only" id="groupHostEdit" onclick="openHostGroupEdit()">Edit kelompok</button>
                 <button class="green end" id="addHost" onclick="editHost()">+ Add host</button>
               </div>
               <article>
@@ -1745,6 +1746,25 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           <small>OK dan WARN dihitung tersedia, CRIT sebagai gangguan. UNKNOWN dan jeda setelah 180 detik tidak masuk perhitungan ketersediaan.</small>${gapLine}</section>`;
       }
 
+      async function downloadCheckXlsx(id, days = 1) {
+        try {
+          const res = await fetch("/api/checks/" + id + "/xlsx?days=" + days, {
+            headers: token ? { Authorization: "Bearer " + token } : {},
+          });
+          if (!res.ok) throw Error("Gagal mengunduh XLSX (HTTP " + res.status + ")");
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "rustmon-check-" + id + "-" + days + "d.xlsx";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+        } catch (err) {
+          if ($("err")) $("err").textContent = err.message;
+          else $("error").textContent = err.message;
+        }
+      }
+
       async function detail(id) {
         try {
           const path = "checks/" + id, d = await api(path), c = d.check;
@@ -1752,8 +1772,11 @@ sh scripts/auto-update.sh --install-cron</pre>`;
             badge(c.state) + ` <span class="st-${esc(c.state_type || "HARD")}">${esc(c.state_type || "HARD")} ${c.attempt || 1}/${c.max_attempts || 1}</span> &nbsp; ` +
             esc(c.site) + " / " + esc(c.host) +
             "<h2>" + esc(c.service) + " · " + measurement(c) + "</h2><p>Last seen " + new Date(c.seen).toLocaleString() + "</p>" +
+            (c.summary ? "<p><small>Summary:</small> " + esc(c.summary) + "</p>" : "") +
+            (c.perfdata ? "<p><small>Perfdata:</small> <code>" + esc(c.perfdata) + "</code></p>" : "") +
             slaReport(d.sla) +
             '<div class="row" id="rangeBar">' + ["1h", "6h", "24h", "7d", "30d", "90d"].map((r) => `<button type="button" class="chip" data-range="${r}">${r}</button>`).join("") +
+            `<button type="button" class="chip" onclick="downloadCheckXlsx(${id}, 1)">Unduh XLSX (24j)</button>` +
             '<button type="button" class="chip end" onclick="location.href=\'/export\'">Buka Excel Exporter →</button></div>' +
             '<div id="detailChart">' + chart(d.history || [], c.unit || "%") + "</div>" +
             '<small id="detailChartMeta">Hingga 120 sampel terakhir dalam satuan yang sama</small>' +
@@ -1973,7 +1996,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           $("hostNext").disabled = result.length < 51;
           $("hostPage").textContent = "Page " + (hPage + 1);
           $("hostRows").innerHTML = result.slice(0, 50).map((h) =>
-            `<tr data-i="${h.id}"><td><strong>${esc(h.host)}</strong><br><small>${esc(h.alias)}</small></td><td>${esc(h.site)}</td><td>${h.mode.toUpperCase()}</td><td>${h.status} · ${h.freshness}</td><td>${h.active}</td><td>${h.pending}</td><td>${h.vanished}</td><td><button class="chip active">Discovery</button> <button class="chip" data-edit>Edit</button></td></tr>`
+            `<tr data-i="${h.id}"><td><strong>${esc(h.host)}</strong><br><small>${esc(h.alias)}</small></td><td>${esc(h.site)}</td><td>${h.mode.toUpperCase()}</td><td>${h.status} · ${h.freshness}</td><td>${h.active}</td><td>${h.pending}</td><td>${h.vanished}</td><td><input type="checkbox" class="hmCheck admin-only" data-host-id="${h.id}" data-rev="${h.revision}" data-host-name="${esc(h.site)}/${esc(h.host)}" onclick="event.stopPropagation()"> <button class="chip active">Discovery</button> <button class="chip" data-edit>Edit</button></td></tr>`
           ).join("");
           $("hostEmpty").hidden = result.length > 0;
         } catch (e) { hostError(e); }
@@ -2008,7 +2031,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
  <div class="hostFields"><label>Mode<select id="mode"><option value="push">Push</option><option value="pull">Pull</option><option value="hybrid">Hybrid</option></select></label>
  <label>Status<select id="managedStatus"><option value="enabled">Enabled</option><option value="paused">Paused</option><option value="archived">Archived</option></select></label></div>
  <p class="muted">Gunakan mode yang sama di agen. Isi Parent host agar host otomatis berstatus UNREACHABLE bila induknya DOWN.</p>
- <button class="green">Save host</button></form>`);
+ <div class="row"><button class="green">Save host</button>${h.id ? '<button type="button" id="loadHostHist" class="chip admin-only">Riwayat revisi</button>' : ""}</div></form><div id="hostHistOut"></div>`);
         $("siteName").value = h.site;
         $("hostName").value = h.host;
         $("siteName").readOnly = $("hostName").readOnly = !!h.id;
@@ -2016,6 +2039,28 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         $("parentHost").value = h.parent_host || "";
         $("mode").value = h.mode;
         $("managedStatus").value = h.status;
+        if ($("loadHostHist")) {
+          $("loadHostHist").onclick = async () => {
+            try {
+              const hist = await api("hosts/" + h.id + "/history");
+              const revs = hist.revisions || [];
+              $("hostHistOut").innerHTML = revs.length
+                ? `<h3>Riwayat Konfigurasi (Revisi saat ini: ${hist.current.revision})</h3><div class="scroll"><table><thead><tr><th>Revisi</th><th>Alias</th><th>Mode</th><th>Status</th><th>Aktor</th><th>Aksi</th></tr></thead><tbody>` +
+                  revs.map((r) => `<tr><td>#${r.revision}</td><td>${esc(r.alias || "-")}</td><td>${esc(r.mode)}</td><td>${esc(r.status)}</td><td>${esc(r.actor)}</td><td><button type="button" class="chip" data-restore-host="${r.revision}">Pulihkan</button></td></tr>`).join("") +
+                  `</tbody></table></div>`
+                : '<p class="muted">Belum ada riwayat perubahan konfigurasi untuk host ini.</p>';
+              $("hostHistOut").querySelectorAll("[data-restore-host]").forEach((btn) => {
+                btn.onclick = async () => {
+                  try {
+                    await api("hosts/" + h.id + "/restore", { revision: hist.current.revision, target_revision: Number(btn.dataset.restoreHost) });
+                    await hosts();
+                    await discover(h.id);
+                  } catch (err) { hostError(err); }
+                };
+              });
+            } catch (err) { hostError(err); }
+          };
+        }
         $("hostForm").onsubmit = async (e) => {
           e.preventDefault();
           try {
@@ -2125,7 +2170,41 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           };
         } catch (e) { hostError(e); }
       }
-      $("hostRows").onclick = (e) => { const tr = e.target.closest("tr"); if (tr) discover(tr.dataset.i, e.target.hasAttribute("data-edit")); };
+      function openHostGroupEdit() {
+        const chosen = [...document.querySelectorAll(".hmCheck:checked")];
+        if (!chosen.length) { $("error").textContent = "Pilih 1 sampai 50 host terlebih dahulu."; return; }
+        if (chosen.length > 50) { $("error").textContent = "Maksimal 50 host dalam satu perubahan kelompok."; return; }
+        openHostDialog(`<h2>Edit kelompok (${chosen.length} host)</h2>
+          <p class="muted">Target: ${chosen.map((c) => esc(c.dataset.hostName)).join(", ")}</p>
+          <form id="hostGroupForm">
+            <div class="hostFields">
+              <label>Mode baru<select id="grpMode"><option value="">Pertahankan</option><option value="push">Push</option><option value="pull">Pull</option><option value="hybrid">Hybrid</option></select></label>
+              <label>Status baru<select id="grpStatus"><option value="">Pertahankan</option><option value="enabled">Enabled</option><option value="paused">Paused</option><option value="archived">Archived</option></select></label>
+            </div>
+            <label>Alias baru (kosong = pertahankan)<input id="grpAlias" maxlength="100"></label>
+            <button class="green" style="margin-top:10px">Terapkan ke ${chosen.length} host</button>
+          </form>`);
+        $("hostGroupForm").onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const mode = $("grpMode").value || null;
+            const status = $("grpStatus").value || null;
+            const aliasRaw = $("grpAlias").value.trim();
+            const alias = aliasRaw ? aliasRaw : null;
+            const items = chosen.map((c) => ({
+              id: Number(c.dataset.hostId),
+              revision: Number(c.dataset.rev),
+              ...(alias !== null ? { alias } : {}),
+              ...(mode !== null ? { mode } : {}),
+              ...(status !== null ? { status } : {}),
+            }));
+            await api("host-changes", { items });
+            $("modal").close();
+            await hosts();
+          } catch (err) { hostError(err); }
+        };
+      }
+      $("hostRows").onclick = (e) => { if (e.target.closest(".hmCheck")) return; const tr = e.target.closest("tr"); if (tr) discover(tr.dataset.i, e.target.hasAttribute("data-edit")); };
       $("hostQ").oninput = () => { hPage = 0; clearTimeout(hTimer); hTimer = setTimeout(hosts, 250); };
       $("hostStatus").onchange = () => { hPage = 0; hosts(); };
       $("hostPrev").onclick = () => { hPage--; hosts(); };
