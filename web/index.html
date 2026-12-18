@@ -136,28 +136,79 @@
     .loginOnly #appBody { margin-left: 0; max-width: 1480px; margin: auto; }
 
     header, .row, h3 { display: flex; align-items: center; gap: 10px; }
-    header {
-      min-height: 60px;
+    header#appHeader {
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      min-height: 62px;
       flex-wrap: wrap;
+      justify-content: space-between;
       border-bottom: 1px solid var(--line);
+      background: rgba(17, 24, 29, 0.94);
+      backdrop-filter: blur(8px);
       padding: 8px 0;
+      gap: 12px;
     }
-    h1 { font-size: 19px; margin: 0; }
+    body.theme-slate header#appHeader { background: rgba(22, 29, 36, 0.94); }
+    .headerTitleWrap {
+      flex: 1 1 200px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+    }
+    .headerTitleWrap h1 {
+      font-size: 18px;
+      margin: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .headerFixedActions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      margin-left: auto;
+      flex-wrap: wrap;
+    }
+    .headerFixedActions .navPillBtn {
+      min-width: 78px;
+      text-align: center;
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+    .headerFixedActions .navPillBtn.active {
+      background: rgba(19, 211, 137, 0.15);
+      color: var(--green);
+      border-color: var(--green);
+      font-weight: bold;
+    }
+    .headerStatusWrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding-left: 6px;
+      border-left: 1px solid var(--line);
+      font-variant-numeric: tabular-nums;
+    }
+    #stamp { min-width: 112px; text-align: right; display: inline-block; }
     #breadcrumb {
       display: flex;
       align-items: center;
       gap: 6px;
       flex-wrap: wrap;
-      padding: 8px 0 0;
-      font-size: 12px;
+      min-height: 18px;
+      padding: 0;
+      font-size: 11.5px;
       color: var(--muted);
     }
     #breadcrumb button {
       background: transparent;
       border: 0;
-      padding: 2px 5px;
+      padding: 1px 4px;
       color: #66dfb4;
-      font-size: 12px;
+      font-size: 11.5px;
     }
     .row { flex-wrap: wrap; margin: 12px 0; }
     #shellLayout {
@@ -166,8 +217,31 @@
       gap: 14px;
       align-items: start;
     }
-    #shellLayout.hide-aside { grid-template-columns: minmax(0, 1fr); }
-    #shellLayout.hide-aside #tacticalAside, [hidden] { display: none !important; }
+    #shellLayout.hide-aside, #shellLayout.embed-full { grid-template-columns: minmax(0, 1fr); }
+    #shellLayout.hide-aside #tacticalAside, #shellLayout.embed-full #tacticalAside, [hidden] { display: none !important; }
+    @keyframes viewFadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .viewAnim { animation: viewFadeIn 0.16s ease-out; }
+    .toolFrameWrap {
+      margin-top: 10px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #11181d;
+    }
+    body.theme-slate .toolFrameWrap { background: #161d24; }
+    .toolFrame {
+      width: 100%;
+      height: calc(100vh - 104px);
+      min-height: 620px;
+      border: 0;
+      display: block;
+      background: #11181d;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+    .toolFrame.ready { opacity: 1; }
     section { min-width: 0; }
     article, details {
       background: var(--panel);
@@ -368,8 +442,8 @@
       <button type="button" class="sideBtn" id="navAddonParity" onclick="showAddonParity()"><span>AddOn parity</span></button>
       <button type="button" class="sideBtn" id="navCapacity" onclick="showCapacity()"><span>10k capacity</span></button>
       <button type="button" class="sideBtn" id="navCompliance" onclick="showCompliance()"><span>Storage &amp; Compliance</span></button>
-      <button type="button" class="sideBtn" onclick="location.href='/noc'"><span>NOC Command</span></button>
-      <button type="button" class="sideBtn" onclick="location.href='/export'"><span>Excel Exporter</span></button>
+      <button type="button" class="sideBtn" id="navNoc" onclick="openEmbeddedTool('noc')"><span>NOC Command</span></button>
+      <button type="button" class="sideBtn" id="navExport" onclick="openEmbeddedTool('export')"><span>Excel Exporter</span></button>
 
       <div class="sideGroup">Setup</div>
       <button type="button" class="sideBtn" id="navSetupHosts" onclick="showHosts(true)"><span>Host discovery</span></button>
@@ -464,20 +538,32 @@
       <div id="error" class="err" role="alert"></div>
 
       <div id="panel" hidden>
-        <div id="breadcrumb"></div>
-        <header>
-          <h1 id="viewTitle">RustMon / Main dashboard</h1>
-          <button id="showHosts" class="active" onclick="showHosts($('hostView').hidden)">Hosts</button>
-          <button id="openNoc" onclick="location.href='/noc'">NOC</button>
-          <button id="openExport" onclick="location.href='/export'">Excel</button>
-          <button class="auditor-only" id="audit">Audit</button>
-          <button id="inbox" onclick="inbox(true)">Notifikasi</button>
-          <small id="role"></small><span class="demo">LIVE</span><small id="stamp" class="end"></small>
-          <button id="logout">Keluar</button>
+        <header id="appHeader">
+          <div class="headerTitleWrap">
+            <div id="breadcrumb"></div>
+            <h1 id="viewTitle">RustMon / Main dashboard</h1>
+          </div>
+          <div class="headerFixedActions">
+            <button id="openDashboard" class="navPillBtn active" onclick="openMode('monitor')">Dashboard</button>
+            <button id="showHosts" class="navPillBtn" onclick="showHosts($('hostView').hidden)">Hosts</button>
+            <button id="openNoc" class="navPillBtn" onclick="openEmbeddedTool('noc')">NOC</button>
+            <button id="openExport" class="navPillBtn" onclick="openEmbeddedTool('export')">Excel</button>
+            <button class="auditor-only" id="audit">Audit</button>
+            <button id="inbox" onclick="inbox(true)">Notifikasi</button>
+            <span class="headerStatusWrap"><small id="role"></small><span class="demo">LIVE</span><small id="stamp"></small></span>
+            <button id="logout">Keluar</button>
+          </div>
         </header>
 
         <div id="shellLayout">
           <div>
+            <!-- Embedded Unified NOC & Exporter Container -->
+            <section id="embedToolView" class="viewAnim" hidden>
+              <div class="toolFrameWrap">
+                <iframe id="frameNoc" class="toolFrame" title="NOC Command Center" hidden></iframe>
+                <iframe id="frameExport" class="toolFrame" title="Historical Excel &amp; Analytics Exporter" hidden></iframe>
+              </div>
+            </section>
             <!-- Setup Host Management & Service Discovery -->
             <section id="hostView" hidden>
               <div class="row">
@@ -713,7 +799,7 @@
       let token = "", page = 0, seq = 0, perHost = false, timer, currentActor = "anon";
       let uhPage = 0, uhTimer, selectedHostId = null, selectedHostTab = "services";
       let uhStateSnapshot = { site: "", hostState: "", q: "", sort: "severity", page: 0, scrollY: 0 };
-      let currentView = "monitor";
+      let currentView = "monitor", didBootViewRestore = false;
 
       function esc(x) {
         const span = document.createElement("span");
@@ -808,32 +894,126 @@
         if ($(id)) $(id).classList.add("on");
       }
 
-      function openMode(mode) {
+      function setTopNavActive(id) {
+        document.querySelectorAll(".headerFixedActions .navPillBtn").forEach((b) => b.classList.remove("active"));
+        if ($(id)) $(id).classList.add("active");
+      }
+
+      function triggerViewAnim(el) {
+        if (!el) return;
+        el.classList.remove("viewAnim");
+        void el.offsetWidth;
+        el.classList.add("viewAnim");
+      }
+
+      function syncUrlView(viewName, skipPush = false) {
+        if (skipPush) return;
+        try {
+          const target = !viewName || viewName === "monitor" ? "/" : "/?view=" + encodeURIComponent(viewName);
+          if (location.pathname + location.search !== target) {
+            history.pushState({ view: viewName || "monitor" }, "", target);
+          }
+        } catch {}
+      }
+
+      function syncEmbeddedFramesTheme() {
+        const isSlate = document.body.classList.contains("theme-slate");
+        ["frameNoc", "frameExport"].forEach((fid) => {
+          const fr = $(fid);
+          try {
+            if (fr && fr.contentWindow) {
+              fr.contentWindow.postMessage({ type: "rustmon-theme", slate: isSlate }, location.origin);
+            }
+          } catch {}
+        });
+      }
+
+      function openEmbeddedTool(tool, skipPush = false) {
+        const isNoc = tool === "noc";
         $("hostView").hidden = true;
+        $("monitor").hidden = true;
+        $("allHostsView").hidden = true;
+        $("hostServicesView").hidden = true;
+        $("embedToolView").hidden = false;
+        $("shellLayout").classList.add("embed-full");
+        triggerViewAnim($("embedToolView"));
+
+        const nocFrame = $("frameNoc");
+        const expFrame = $("frameExport");
+        const slateQs = document.body.classList.contains("theme-slate") ? "&slate=1" : "";
+        if (isNoc) {
+          expFrame.hidden = true;
+          nocFrame.hidden = false;
+          if (!nocFrame.dataset.loaded) {
+            nocFrame.onload = () => { nocFrame.classList.add("ready"); syncEmbeddedFramesTheme(); };
+            nocFrame.dataset.loaded = "1";
+            nocFrame.src = "/noc?embed=1" + slateQs;
+          } else {
+            nocFrame.classList.add("ready");
+            syncEmbeddedFramesTheme();
+          }
+          setSidebarActive("navNoc");
+          setTopNavActive("openNoc");
+          $("viewTitle").textContent = "RustMon / NOC Command Center";
+          renderBreadcrumb([{ label: "Monitor", onclick: () => openMode("monitor") }, { label: "NOC Command" }]);
+        } else {
+          nocFrame.hidden = true;
+          expFrame.hidden = false;
+          if (!expFrame.dataset.loaded) {
+            expFrame.onload = () => { expFrame.classList.add("ready"); syncEmbeddedFramesTheme(); };
+            expFrame.dataset.loaded = "1";
+            expFrame.src = "/export?embed=1" + slateQs;
+          } else {
+            expFrame.classList.add("ready");
+            syncEmbeddedFramesTheme();
+          }
+          setSidebarActive("navExport");
+          setTopNavActive("openExport");
+          $("viewTitle").textContent = "RustMon / Excel Exporter";
+          renderBreadcrumb([{ label: "Monitor", onclick: () => openMode("monitor") }, { label: "Excel Exporter" }]);
+        }
+        currentView = tool;
+        syncUrlView(tool, skipPush);
+      }
+
+      function openMode(mode, skipPush = false) {
+        $("hostView").hidden = true;
+        $("embedToolView").hidden = true;
+        $("shellLayout").classList.remove("embed-full");
         $("monitor").hidden = mode !== "monitor" && mode !== "problems";
         $("allHostsView").hidden = mode !== "allHosts";
         $("hostServicesView").hidden = mode !== "hostServices";
-        $("showHosts").textContent = "Hosts";
         currentView = mode;
         if (mode === "problems") {
           $("status").value = "PROBLEM";
           page = 0;
           setSidebarActive("navProblems");
+          setTopNavActive("openDashboard");
+          triggerViewAnim($("monitor"));
           $("viewTitle").textContent = "RustMon / Service problems";
           renderBreadcrumb([{ label: "Monitor" }, { label: "Service problems" }]);
           refresh();
+          syncUrlView("problems", skipPush);
         } else if (mode === "monitor") {
           setSidebarActive("navDashboard");
+          setTopNavActive("openDashboard");
+          triggerViewAnim($("monitor"));
           $("viewTitle").textContent = "RustMon / Main dashboard";
           renderBreadcrumb([{ label: "Monitor" }, { label: "Main dashboard" }]);
           refresh();
+          syncUrlView("monitor", skipPush);
         } else if (mode === "allHosts") {
           setSidebarActive("navAllHosts");
+          setTopNavActive("openDashboard");
+          triggerViewAnim($("allHostsView"));
           $("viewTitle").textContent = "RustMon / All Hosts";
           renderBreadcrumb([{ label: "Monitor", onclick: () => openMode("monitor") }, { label: "All Hosts" }]);
           loadUltimateHosts();
+          syncUrlView("allHosts", skipPush);
         } else if (mode === "hostServices") {
           setSidebarActive("navAllHosts");
+          setTopNavActive("openDashboard");
+          triggerViewAnim($("hostServicesView"));
           $("viewTitle").textContent = "RustMon / Services of Host";
         }
       }
@@ -842,7 +1022,9 @@
         $("shellLayout").classList.toggle("hide-aside");
       }
       function toggleThemeMode() {
-        document.body.classList.toggle("theme-slate");
+        const isSlate = document.body.classList.toggle("theme-slate");
+        try { localStorage.setItem("rustmon_slate_theme", isSlate ? "1" : "0"); } catch {}
+        syncEmbeddedFramesTheme();
       }
 
       async function updateTactical() {
@@ -910,9 +1092,23 @@
           updateTactical();
           $("key").value = "";
           $("error").textContent = "";
+          $("stamp").textContent = "Updated " + new Date().toLocaleTimeString();
+          if (!didBootViewRestore) {
+            didBootViewRestore = true;
+            const initialView = (() => { try { return new URLSearchParams(location.search).get("view") || ""; } catch { return ""; } })();
+            if (initialView === "noc" || initialView === "export") {
+              openEmbeddedTool(initialView, true);
+              return;
+            } else if (initialView === "hosts") {
+              showHosts(true, true);
+              return;
+            } else if (initialView === "allHosts" || initialView === "problems") {
+              openMode(initialView, true);
+              return;
+            }
+          }
           $("scope").replaceChildren(new Option("All sites", ""), ...r.sites.map((s) => new Option(s, s)));
           $("scope").value = site;
-          $("stamp").textContent = "Updated " + new Date().toLocaleTimeString();
           renderSummaryRings(r);
           $("problems").textContent = "Masalah · " + (r.services - (r.states.OK || 0));
           $("problems").setAttribute("aria-pressed", String($("status").value === "PROBLEM"));
@@ -1790,7 +1986,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           const lv = d.live_status || {};
           $("content").innerHTML = `<h2>AddOn Native Parity Matrix (NOC &amp; Excel Exporter)</h2>
             <p>Engine: <strong>${esc(d.engine)}</strong> · External AddOn Containers: <strong>${fmt(d.external_containers_required)}</strong> · Capabilities Verified: <strong>${fmt(d.capabilities_verified)}/${fmt(d.capabilities_total)}</strong></p>
-            <p class="muted">Live DB: Cardbook Contacts ${fmt(lv.noc_contacts)} · NOC Logs ${fmt(lv.noc_logs)} · Active Checks ${fmt(lv.active_checks)} · Samples ${fmt(lv.samples)} · <a href="/noc" style="color:var(--green)">Buka /noc</a> · <a href="/export" style="color:var(--green)">Buka /export</a></p>
+            <p class="muted">Live DB: Cardbook Contacts ${fmt(lv.noc_contacts)} · NOC Logs ${fmt(lv.noc_logs)} · Active Checks ${fmt(lv.active_checks)} · Samples ${fmt(lv.samples)} · <a href="/noc" onclick="openEmbeddedTool('noc');$('modal').close();return false" style="color:var(--green)">Buka /noc</a> · <a href="/export" onclick="openEmbeddedTool('export');$('modal').close();return false" style="color:var(--green)">Buka /export</a></p>
             <div class="scroll"><table><thead><tr><th>Domain</th><th>Kemampuan AddOn-cmk-Rust</th><th>Modul Rust Native</th><th>Status</th></tr></thead>
             <tbody>${(d.matrix || []).map((m) => `<tr><td><code>${esc(m.domain)}</code></td><td>${esc(m.feature)}</td><td><code>${esc(m.native_module)}</code></td><td>${badge("OK")} <small>${esc(m.status)}</small></td></tr>`).join("")}</tbody></table></div>`;
           if (!$("modal").open) $("modal").showModal();
@@ -1988,7 +2184,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
             slaReport(d.sla) +
             '<div class="row" id="rangeBar">' + ["1h", "6h", "24h", "7d", "30d", "90d"].map((r) => `<button type="button" class="chip" data-range="${r}">${r}</button>`).join("") +
             `<button type="button" class="chip" onclick="downloadCheckXlsx(${id}, 1)">Unduh XLSX (24j)</button>` +
-            '<button type="button" class="chip end" onclick="location.href=\'/export\'">Buka Excel Exporter →</button></div>' +
+            '<button type="button" class="chip end" onclick="openEmbeddedTool(\'export\');$(\'modal\').close()">Buka Excel Exporter →</button></div>' +
             '<div id="detailChart">' + chart(d.history || [], c.unit || "%") + "</div>" +
             '<small id="detailChartMeta">Hingga 120 sampel terakhir dalam satuan yang sama</small>' +
             ruleForm(c) +
@@ -2204,7 +2400,11 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                 const sr = btn.dataset.sr;
                 if (sr === "host") openHostServices(Number(btn.dataset.id), "");
                 else if (sr === "svc") detail(Number(btn.dataset.id));
-                else if (btn.dataset.kind === "link") location.href = btn.dataset.target;
+                else if (btn.dataset.kind === "link") {
+                  if (btn.dataset.target === "/noc") openEmbeddedTool("noc");
+                  else if (btn.dataset.target === "/export") openEmbeddedTool("export");
+                  else location.href = btn.dataset.target;
+                }
                 else {
                   const t = btn.dataset.target;
                   if (t === "dashboard") openMode("monitor");
@@ -2238,6 +2438,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           if (!$("hostView").hidden) { hosts(); inbox(); }
           else if (!$("allHostsView").hidden) { loadUltimateHosts(); inbox(); }
           else if (!$("hostServicesView").hidden) { loadHostServices(selectedHostId); inbox(); }
+          else if (!$("embedToolView").hidden) { updateTactical(); inbox(); $("stamp").textContent = "Updated " + new Date().toLocaleTimeString(); }
           else refresh();
         }
       }, 15000);
@@ -2260,23 +2461,30 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           $("hostEmpty").hidden = result.length > 0;
         } catch (e) { hostError(e); }
       }
-      function showHosts(on) {
+      function showHosts(on, skipPush = false) {
+        $("embedToolView").hidden = true;
+        $("shellLayout").classList.remove("embed-full");
         $("allHostsView").hidden = true;
         $("hostServicesView").hidden = true;
         $("monitor").hidden = on;
         $("hostView").hidden = !on;
         $("viewTitle").textContent = on ? "RustMon / Hosts" : "RustMon / Main dashboard";
-        $("showHosts").textContent = on ? "Dashboard" : "Hosts";
         if (on) {
           setSidebarActive("navSetupHosts");
+          setTopNavActive("showHosts");
+          triggerViewAnim($("hostView"));
           renderBreadcrumb([{ label: "Setup" }, { label: "Host discovery" }]);
           ++seq;
           hosts();
+          syncUrlView("hosts", skipPush);
         } else {
           setSidebarActive("navDashboard");
+          setTopNavActive("openDashboard");
+          triggerViewAnim($("monitor"));
           renderBreadcrumb([{ label: "Monitor" }, { label: "Main dashboard" }]);
           ++hSeq;
           refresh();
+          syncUrlView("monitor", skipPush);
         }
       }
       function openHostDialog(html) { $("content").innerHTML = html + '<p role="alert" class="err" id="hostError"></p>'; if (!$("modal").open) $("modal").showModal(); }
@@ -2471,12 +2679,21 @@ sh scripts/auto-update.sh --install-cron</pre>`;
       setInterval(() => {
         if ($("snapinClock")) $("snapinClock").textContent = new Date().toLocaleTimeString("id-ID", { hour12: false });
       }, 1000);
+      try { if (localStorage.getItem("rustmon_slate_theme") === "1") document.body.classList.add("theme-slate"); } catch {}
       try { const saved = sessionStorage.getItem("rustmon_token"); if (saved) token = saved; } catch {}
       try {
         const sp = new URLSearchParams(location.search);
         if (sp.get("two_factor_challenge")) showTwoFactorPrompt(sp.get("two_factor_challenge"));
         if (sp.get("auth_error")) $("loginMsg").textContent = "SSO Google ditolak: " + sp.get("auth_error");
       } catch {}
+      window.addEventListener("popstate", () => {
+        if ($("panel").hidden) return;
+        const v = (() => { try { return new URLSearchParams(location.search).get("view") || "monitor"; } catch { return "monitor"; } })();
+        if (v === "noc" || v === "export") openEmbeddedTool(v, true);
+        else if (v === "hosts") showHosts(true, true);
+        else if (v === "allHosts" || v === "problems") openMode(v, true);
+        else openMode("monitor", true);
+      });
       loadAuthProviders();
       refresh(true);
     </script>

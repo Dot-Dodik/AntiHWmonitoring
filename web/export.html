@@ -4,24 +4,46 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RustMon Historical Excel &amp; Analytics Exporter</title>
+  <script>
+    (function () {
+      var sp = new URLSearchParams(location.search);
+      if (sp.get('embed') === '1') {
+        document.documentElement.classList.add('embed-mode');
+        if (sp.get('slate') === '1') document.documentElement.setAttribute('data-theme', 'slate');
+      }
+    })();
+  </script>
   <style>
     :root {
-      --bg: #0f172a; --card: #1e293b; --inset: #0f172a; --border: #334155;
-      --text: #f8fafc; --sub: #cbd5e1; --muted: #94a3b8;
-      --ok: #10b981; --ok-glow: rgba(16, 185, 129, 0.25); --accent: #3b82f6; --crit: #ef4444; --warn: #f59e0b;
+      --bg: #11181d; --card: #1c242b; --inset: #171f25; --border: #2d3942;
+      --text: #eef2f3; --sub: #cbd5e1; --muted: #9eb0ba;
+      --ok: #13d389; --ok-glow: rgba(19, 211, 137, 0.25); --accent: #3b82f6; --crit: #ef4444; --warn: #f59e0b;
+    }
+    [data-theme="slate"] {
+      --bg: #161d24; --card: #1f2933; --inset: #131a21; --border: #3b4b59;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     [hidden] { display: none !important; }
-    body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 24px; line-height: 1.45; }
-    .wrap { max-width: 1180px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; box-shadow: 0 12px 36px rgba(0,0,0,0.35); }
+    body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; transition: background 0.2s ease; }
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      background: rgba(17, 24, 29, 0.94); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border); padding: 12px 20px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .topbar h1 { font-size: 16px; font-weight: 700; }
+    .wrap { max-width: 1680px; margin: 14px auto 28px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; box-shadow: 0 8px 28px rgba(0,0,0,0.28); animation: expFadeIn 0.18s ease-out; }
+    html.embed-mode .topbar { display: none !important; }
+    html.embed-mode .wrap { max-width: 100%; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 12px 4px 20px; }
+    @keyframes expFadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
     .login-card { max-width: 440px; margin: 12vh auto; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
     .login-card h2 { font-size: 17px; margin-bottom: 6px; }
     .login-card p { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-    .hdr h1 { font-size: 19px; font-weight: 700; }
-    .nav-links { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-    .nav-pill { padding: 6px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--inset); color: var(--sub); font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; }
-    .nav-pill.active { background: rgba(16,185,129,0.16); color: #34d399; border-color: var(--ok); }
+    .nav-links { display: inline-flex; gap: 3px; flex-wrap: wrap; align-items: center; background: var(--inset); border: 1px solid var(--border); border-radius: 9px; padding: 2px; }
+    .nav-pill { padding: 6px 11px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--sub); font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; transition: all 0.15s ease; }
+    .nav-pill:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .nav-pill.active { background: rgba(19,211,137,0.16); color: var(--ok); border-color: rgba(19,211,137,0.45); }
     .badge { padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(16,185,129,0.14); color: var(--ok); border: 1px solid rgba(16,185,129,0.4); }
     .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
     .tab-btn {
@@ -29,7 +51,7 @@
       color: var(--sub); font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
     }
     .tab-btn.active { background: rgba(16,185,129,0.16); color: #34d399; border-color: var(--ok); box-shadow: 0 0 12px var(--ok-glow); }
-    .panel-box { background: rgba(15,23,42,0.55); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .panel-box { background: rgba(17, 24, 29, 0.55); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
     .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 12px; }
     .lbl { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
     input[type="text"], input[type="password"], input[type="datetime-local"], select {
@@ -97,19 +119,23 @@
     <div id="loginErr" class="status-msg" style="color:var(--crit)"></div>
   </section>
 
-  <div id="appWrap" class="wrap" hidden>
-    <div class="hdr">
-      <div>
+  <div id="appWrap" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
         <h1>RustMon Historical Excel &amp; Analytics Exporter</h1>
-        <span class="badge" style="display:inline-block;margin-top:4px">PURE RUST OOXML &bull; POSTGRESQL NATIVE</span>
+        <span class="badge">PURE RUST OOXML &bull; POSTGRESQL NATIVE</span>
       </div>
-      <div class="nav-links">
-        <a class="nav-pill" href="/">Dashboard Utama</a>
-        <a class="nav-pill" href="/noc">NOC Command Center</a>
-        <span class="nav-pill active">Excel Exporter</span>
-        <button class="nav-pill" onclick="doLogout()">Keluar</button>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="nav-links">
+          <a class="nav-pill" href="/">Dashboard</a>
+          <a class="nav-pill" href="/?view=hosts">Hosts</a>
+          <a class="nav-pill" href="/noc">NOC</a>
+          <span class="nav-pill active">Excel</span>
+        </div>
+        <button class="nav-pill" style="border:1px solid var(--border);background:var(--card)" onclick="doLogout()">Keluar</button>
       </div>
-    </div>
+    </header>
+    <div class="wrap">
 
     <div class="tabs">
       <button class="tab-btn active" id="tabExportBtn" onclick="switchTab('export')">Export Excel &amp; SLA (.xlsx / .csv)</button>
@@ -289,6 +315,7 @@
         <div id="schedTableWrap"></div>
       </div>
     </div>
+  </div>
   </div>
 
   <script>
@@ -712,6 +739,13 @@
       }
     };
 
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== location.origin || !ev.data) return;
+      if (ev.data.type === 'rustmon-theme') {
+        if (ev.data.slate) document.documentElement.setAttribute('data-theme', 'slate');
+        else document.documentElement.removeAttribute('data-theme');
+      }
+    });
     applyPreset(2592000, document.querySelector('[data-sec="2592000"]'));
     loadCatalog().catch(() => {});
   </script>

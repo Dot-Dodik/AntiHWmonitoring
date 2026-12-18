@@ -4,21 +4,55 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RustMon NOC Command Center</title>
+  <script>
+    (function () {
+      var sp = new URLSearchParams(location.search);
+      if (sp.get('embed') === '1') {
+        document.documentElement.classList.add('embed-mode');
+        document.documentElement.setAttribute('data-theme', sp.get('slate') === '1' ? 'slate' : 'dark');
+      } else {
+        try {
+          document.documentElement.setAttribute('data-theme', localStorage.getItem('noc-rust-theme') || 'dark');
+        } catch (e) {}
+      }
+    })();
+  </script>
   <style>
     :root, [data-theme="dark"] {
-      --bg-app: #0f172a;
-      --bg-header: rgba(15, 23, 42, 0.92);
-      --bg-surface: #1e293b;
-      --bg-surface-alt: #162033;
-      --bg-inset: #0f172a;
-      --border: #334155;
-      --border-soft: rgba(51, 65, 85, 0.7);
-      --text-main: #f8fafc;
+      --bg-app: #11181d;
+      --bg-header: rgba(17, 24, 29, 0.94);
+      --bg-surface: #1c242b;
+      --bg-surface-alt: #171f25;
+      --bg-inset: #11181d;
+      --border: #2d3942;
+      --border-soft: rgba(45, 57, 66, 0.78);
+      --text-main: #eef2f3;
       --text-sub: #cbd5e1;
-      --text-muted: #94a3b8;
+      --text-muted: #9eb0ba;
       --shadow-card: 0 4px 14px rgba(2, 6, 23, 0.28);
-      --ok: #10b981;
-      --ok-soft: rgba(16, 185, 129, 0.14);
+      --ok: #13d389;
+      --ok-soft: rgba(19, 211, 137, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --crit: #ef4444;
+      --crit-soft: rgba(239, 68, 68, 0.15);
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+    }
+    [data-theme="slate"] {
+      --bg-app: #161d24;
+      --bg-header: rgba(22, 29, 36, 0.94);
+      --bg-surface: #1f2933;
+      --bg-surface-alt: #131a21;
+      --bg-inset: #161d24;
+      --border: #3b4b59;
+      --border-soft: rgba(59, 75, 89, 0.78);
+      --text-main: #eef2f3;
+      --text-sub: #cbd5e1;
+      --text-muted: #9eb0ba;
+      --shadow-card: 0 4px 14px rgba(2, 6, 23, 0.28);
+      --ok: #13d389;
+      --ok-soft: rgba(19, 211, 137, 0.14);
       --warn: #f59e0b;
       --warn-soft: rgba(245, 158, 11, 0.15);
       --crit: #ef4444;
@@ -58,6 +92,17 @@
     }
     .mono { font-family: "JetBrains Mono", Consolas, monospace; }
     [hidden] { display: none !important; }
+    html.embed-mode header.topbar { display: none !important; }
+    html:not(.embed-mode) .embed-bar { display: none !important; }
+    .embed-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 12px; margin-bottom: 12px;
+    }
+    html.embed-mode .container { padding: 10px 4px 24px; max-width: 100%; }
+    @keyframes fadeSlideUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .container { animation: fadeSlideUp 0.18s ease-out; }
+    .seg-btn.nav-pill-active { background: var(--ok-soft); color: var(--ok); border-color: rgba(19, 211, 137, 0.45); }
     header.topbar {
       position: sticky; top: 0; z-index: 30;
       background: var(--bg-header);
@@ -309,12 +354,13 @@
 
       <div class="controls">
         <div class="seg-group hide-wall" title="Navigasi Portal">
-          <a class="seg-btn" href="/">Dashboard Utama</a>
-          <span class="seg-btn active">NOC</span>
-          <a class="seg-btn" href="/export">Excel Exporter</a>
+          <a class="seg-btn" href="/">Dashboard</a>
+          <a class="seg-btn" href="/?view=hosts">Hosts</a>
+          <span class="seg-btn nav-pill-active">NOC</span>
+          <a class="seg-btn" href="/export">Excel</a>
         </div>
 
-        <span class="mono" style="font-size:12px;color:var(--text-muted)" id="clockLabel">--:--:--</span>
+        <span class="mono" style="font-size:12px;color:var(--text-muted);min-width:60px;text-align:center" id="clockLabel">--:--:--</span>
 
         <div class="seg-group" title="Pilih Tema Tampilan">
           <button class="seg-btn" id="themeStandardBtn" onclick="setTheme('standard')">Standar</button>
@@ -338,6 +384,26 @@
     </header>
 
     <main class="container">
+      <div class="embed-bar">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="badge badge-info mono">NOC COMMAND CENTER</span>
+          <span id="connBadgeEmbed" class="badge badge-ok">MEMUAT...</span>
+          <span class="mono" style="font-size:12px;color:var(--text-muted)" id="clockLabelEmbed">--:--:--</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <div class="seg-group hide-wall">
+            <button class="seg-btn" data-int="5" onclick="setPoll(5)">5d</button>
+            <button class="seg-btn active" data-int="10" onclick="setPoll(10)">10d</button>
+            <button class="seg-btn" data-int="30" onclick="setPoll(30)">30d</button>
+            <button class="seg-btn" data-int="0" onclick="setPoll(0)">Off</button>
+          </div>
+          <button class="btn" onclick="fetchOverview()">Sync</button>
+          <button class="btn hide-wall" onclick="downloadNocExport('xlsx', this)">Export .xlsx</button>
+          <button class="btn hide-wall" onclick="downloadNocExport('csv', this)">CSV</button>
+          <button class="btn" onclick="toggleWallboard()">Wallboard</button>
+          <button class="btn hide-wall admin-only" onclick="openSettingsModal()">Pengaturan Alert</button>
+        </div>
+      </div>
       <div id="errBox" class="err-box"></div>
 
       <section id="globalBanner" class="global-banner">
@@ -695,11 +761,13 @@
     }
 
     function setTheme(mode) {
-      const m = mode === 'standard' ? 'standard' : 'dark';
+      const m = mode === 'standard' ? 'standard' : (mode === 'slate' ? 'slate' : 'dark');
       document.documentElement.setAttribute('data-theme', m);
-      try { localStorage.setItem('noc-rust-theme', m); } catch {}
+      if (!document.documentElement.classList.contains('embed-mode') && (m === 'standard' || m === 'dark')) {
+        try { localStorage.setItem('noc-rust-theme', m); } catch {}
+      }
       document.getElementById('themeStandardBtn').classList.toggle('active', m === 'standard');
-      document.getElementById('themeDarkBtn').classList.toggle('active', m === 'dark');
+      document.getElementById('themeDarkBtn').classList.toggle('active', m !== 'standard');
     }
 
     function toggleWallboard() {
@@ -710,7 +778,7 @@
       POLL_SEC = sec;
       document.querySelectorAll('[data-int]').forEach(b => b.classList.toggle('active', Number(b.dataset.int) === sec));
       if (pollTimer) clearInterval(pollTimer);
-      if (sec > 0) pollTimer = setInterval(() => { if (getToken()) fetchOverview(); }, sec * 1000);
+      if (sec > 0) pollTimer = setInterval(() => fetchOverview(), sec * 1000);
     }
 
     function setFilter(f) {
@@ -757,7 +825,6 @@
     }
 
     async function fetchOverview() {
-      if (!getToken()) { showLogin(); return; }
       try {
         const res = await apiFetch('/api/noc/overview');
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -807,6 +874,11 @@
       const badge = document.getElementById('connBadge');
       badge.className = 'badge badge-ok mono';
       badge.textContent = 'LIVE POSTGRESQL (' + c.latencyMs + 'ms)';
+      const badgeEmbed = document.getElementById('connBadgeEmbed');
+      if (badgeEmbed) {
+        badgeEmbed.className = badge.className;
+        badgeEmbed.textContent = badge.textContent;
+      }
       document.getElementById('errBox').style.display = 'none';
 
       document.getElementById('cntHosts').textContent = s.hostsTotal;
@@ -1462,9 +1534,18 @@
       }
     };
 
-    try { setTheme(localStorage.getItem('noc-rust-theme') || 'dark'); } catch { setTheme('dark'); }
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== location.origin || !ev.data) return;
+      if (ev.data.type === 'rustmon-theme') setTheme(ev.data.slate ? 'slate' : 'dark');
+    });
+    if (!document.documentElement.classList.contains('embed-mode')) {
+      try { setTheme(localStorage.getItem('noc-rust-theme') || 'dark'); } catch { setTheme('dark'); }
+    }
     setInterval(() => {
-      document.getElementById('clockLabel').textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
+      const nowTxt = new Date().toLocaleTimeString('id-ID', { hour12: false });
+      document.getElementById('clockLabel').textContent = nowTxt;
+      const ce = document.getElementById('clockLabelEmbed');
+      if (ce) ce.textContent = nowTxt;
     }, 1000);
     fetchContacts({ silent: true }).then(() => fetchOverview()).catch(() => {});
     setPoll(10);
