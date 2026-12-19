@@ -206,7 +206,8 @@ print('PASS site rollup, inventory pagination and evaluated sample report')
 for page_path in ('/noc', '/export'):
     with u.urlopen(u.Request(url + page_path), timeout=10) as resp:
         assert resp.status == 200 and len(resp.read()) > 1000
-        assert resp.headers.get('x-frame-options') == 'DENY'
+        assert resp.headers.get('x-frame-options') == 'SAMEORIGIN'
+        assert resp.headers.get('content-security-policy') == "frame-ancestors 'self'"
         assert resp.headers.get('x-content-type-options') == 'nosniff'
 
 api('noc/overview', agent, expect=401)

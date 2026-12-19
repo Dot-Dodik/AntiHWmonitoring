@@ -374,7 +374,8 @@ pub async fn page() -> impl IntoResponse {
     (
         [
             ("x-content-type-options", "nosniff"),
-            ("x-frame-options", "DENY"),
+            ("x-frame-options", "SAMEORIGIN"),
+            ("content-security-policy", "frame-ancestors 'self'"),
             ("referrer-policy", "no-referrer"),
             ("cache-control", "no-store"),
         ],
