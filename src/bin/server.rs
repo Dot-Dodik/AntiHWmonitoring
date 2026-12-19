@@ -119,6 +119,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (24, include_str!("../migration_24.sql")),
     (25, include_str!("../migration_25.sql")),
     (26, include_str!("../migration_26.sql")),
+    (27, include_str!("../migration_27.sql")),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
@@ -266,6 +267,51 @@ fn extract_push_token<'a>(a: &App, h: &'a HeaderMap) -> Result<&'a str> {
         return Err(Code::UNAUTHORIZED);
     }
     Ok(token)
+}
+#[derive(Deserialize)]
+struct InventoryUpload {
+    site: String,
+    host: String,
+    inventory: Value,
+}
+async fn upload_inventory(
+    State(a): Shared,
+    h: HeaderMap,
+    Json(req): Json<InventoryUpload>,
+) -> Result<Code> {
+    let token = extract_push_token(&a, &h)?;
+    if !rustmon::valid_id(&req.site) || !rustmon::valid_id(&req.host) || !req.inventory.is_object()
+    {
+        return Err(Code::BAD_REQUEST);
+    }
+    if !push_token_scoped(token, &req.site, &req.host, &a.agent, &a.host_tokens) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let serialized = serde_json::to_string(&req.inventory).map_err(|_| Code::BAD_REQUEST)?;
+    if serialized.len() > 250_000 {
+        return Err(Code::PAYLOAD_TOO_LARGE);
+    }
+    let changed = a
+        .writers
+        .next()
+        .db
+        .execute(
+            "UPDATE monitored_hosts
+             SET hw_sw_inventory = $3::jsonb, inventory_updated_at = statement_timestamp()
+             WHERE site = $1 AND host = $2 AND status = 'enabled'",
+            &[
+                &req.site,
+                &req.host,
+                &tokio_postgres::types::Json(req.inventory),
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    if changed == 0 {
+        return Err(Code::NOT_FOUND);
+    }
+    a.ultimate.invalidate_cache();
+    Ok(Code::NO_CONTENT)
 }
 async fn ingest_batch(
     State(a): Shared,
@@ -814,8 +860,15 @@ async fn main() {
     });
     let router = Router::new()
         .route("/api/hosts", get(management::list).post(management::save))
+        .route(
+            "/api/hosts/test-connection",
+            post(management::test_connection),
+        )
         .route("/api/host-changes", post(management::host_changes))
-        .route("/api/hosts/{id}", get(management::inventory))
+        .route(
+            "/api/hosts/{id}",
+            get(management::inventory).delete(management::delete_host),
+        )
         .route("/api/hosts/{id}/history", get(management::host_history))
         .route("/api/hosts/{id}/restore", post(management::host_restore))
         .route("/api/hosts/{id}/profile", post(management::bake))
@@ -1047,6 +1100,7 @@ async fn main() {
                 .route("/api/ingest/checkmk", post(ingest_checkmk))
                 .route("/api/ingest/prometheus", post(ingest_prometheus))
                 .route("/api/ingest/otel", post(ingest_otel))
+                .route("/api/inventory", post(upload_inventory))
                 .layer(DefaultBodyLimit::max(262_144)),
         )
         .with_state(a);

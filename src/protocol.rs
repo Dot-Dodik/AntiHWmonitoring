@@ -30,6 +30,7 @@ pub enum Unit {
     Dbm,
     Ms,
     Seconds,
+    Rpm,
 }
 impl Unit {
     pub fn symbol(self) -> &'static str {
@@ -39,6 +40,7 @@ impl Unit {
             Self::Dbm => "dBm",
             Self::Ms => "ms",
             Self::Seconds => "s",
+            Self::Rpm => "rpm",
         }
     }
     pub fn accepts(self, v: f64) -> bool {
@@ -48,6 +50,7 @@ impl Unit {
                 Self::Celsius => (-273.15..=10000.).contains(&v),
                 Self::Dbm => (-200.0..=100.).contains(&v),
                 Self::Ms | Self::Seconds => (0.0..=1e15).contains(&v),
+                Self::Rpm => (0.0..=100_000.).contains(&v),
             }
     }
 }

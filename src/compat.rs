@@ -108,6 +108,10 @@ fn parse_perf_num(token: &str) -> Option<(f64, Option<Unit>)> {
         (s, Some(Unit::Celsius))
     } else if let Some(s) = t.strip_suffix('C') {
         (s, Some(Unit::Celsius))
+    } else if let Some(s) = t.strip_suffix("rpm") {
+        (s, Some(Unit::Rpm))
+    } else if let Some(s) = t.strip_suffix("RPM") {
+        (s, Some(Unit::Rpm))
     } else if let Some(s) = t.strip_suffix('s') {
         (s, Some(Unit::Seconds))
     } else {
@@ -122,7 +126,7 @@ fn parse_perfdata_first(perf: &str, svc: &str) -> (Option<f64>, Unit, Option<Lim
     if first.is_empty() || first == "-" {
         return (None, Unit::Seconds, None);
     }
-    let Some((_, rhs)) = first.split_once('=') else {
+    let Some((perf_key, rhs)) = first.split_once('=') else {
         return (None, Unit::Seconds, None);
     };
     let parts: Vec<&str> = rhs.split(';').collect();
@@ -130,10 +134,18 @@ fn parse_perfdata_first(perf: &str, svc: &str) -> (Option<f64>, Unit, Option<Lim
         return (None, Unit::Seconds, None);
     };
     let lower_svc = svc.to_ascii_lowercase();
+    let lower_key = perf_key.to_ascii_lowercase();
     let unit = parsed_unit.unwrap_or_else(|| {
-        if lower_svc.contains("temp") {
+        if lower_svc.contains("temp") || lower_key.contains("temp") {
             Unit::Celsius
-        } else if lower_svc.contains("ping") || lower_svc.contains("rtt") {
+        } else if lower_svc.contains("fan")
+            && (lower_key.contains("fan") || lower_key.contains("rpm"))
+        {
+            Unit::Rpm
+        } else if lower_svc.contains("ping")
+            || lower_svc.contains("rtt")
+            || lower_key.contains("rta")
+        {
             Unit::Ms
         } else if lower_svc.contains("cpu")
             || lower_svc.contains("ram")
@@ -141,7 +153,6 @@ fn parse_perfdata_first(perf: &str, svc: &str) -> (Option<f64>, Unit, Option<Lim
             || lower_svc.contains("storage")
             || lower_svc.contains("battery")
             || lower_svc.contains("health")
-            || lower_svc.contains("fan")
         {
             Unit::Percent
         } else {
@@ -235,19 +246,55 @@ fn parse_local_cached_expired(sec_header: &str, now_unix: u64) -> Option<bool> {
     Some(false)
 }
 
-pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapshot> {
-    let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
-    parse_checkmk_agent_at(site, host, text, now_unix)
+fn parse_win_kv(line: &str) -> Option<(&str, &str)> {
+    let (k, v) = line.split_once(':')?;
+    let key = k.trim();
+    let val = v.trim();
+    (!key.is_empty()).then_some((key, val))
 }
 
+fn push_kv_obj(items: &mut Vec<BTreeMap<String, String>>, key: &str, val: &str, reset_key: &str) {
+    if key == reset_key && items.last().is_some_and(|m| m.contains_key(reset_key)) {
+        items.push(BTreeMap::new());
+    }
+    if items.is_empty() {
+        items.push(BTreeMap::new());
+    }
+    if !val.is_empty() {
+        items
+            .last_mut()
+            .unwrap()
+            .insert(key.to_string(), val.to_string());
+    }
+}
+
+pub fn parse_checkmk_agent(site: &str, host: &str, text: &str) -> Option<Snapshot> {
+    let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
+    parse_checkmk_agent_full(site, host, text, now_unix)
+        .ok()
+        .map(|(snap, _)| snap)
+}
+
+#[cfg(test)]
 pub fn parse_checkmk_agent_at(
     site: &str,
     host: &str,
     text: &str,
     now_unix: u64,
 ) -> Option<Snapshot> {
+    parse_checkmk_agent_full(site, host, text, now_unix)
+        .ok()
+        .map(|(snap, _)| snap)
+}
+
+pub fn parse_checkmk_agent_full(
+    site: &str,
+    host: &str,
+    text: &str,
+    now_unix: u64,
+) -> Result<(Snapshot, Option<Value>), String> {
     if !valid_id(site) || !valid_id(host) {
-        return None;
+        return Err("site atau host tidak valid".to_string());
     }
     let mut section = "";
     let mut local_expired = false;
@@ -259,6 +306,15 @@ pub fn parse_checkmk_agent_at(
     let mut cpu_pct: Option<f64> = None;
     let mut local_metrics: Vec<Metric> = Vec::new();
     let mut local_seen: HashSet<String> = HashSet::new();
+    let mut win_os_line = String::new();
+    let mut win_sys: BTreeMap<String, String> = BTreeMap::new();
+    let mut win_cs: BTreeMap<String, String> = BTreeMap::new();
+    let mut win_bios: BTreeMap<String, String> = BTreeMap::new();
+    let mut win_cpu: BTreeMap<String, String> = BTreeMap::new();
+    let mut win_disks: Vec<BTreeMap<String, String>> = Vec::new();
+    let mut win_gpus: Vec<BTreeMap<String, String>> = Vec::new();
+    let mut win_packages: Vec<Value> = Vec::new();
+    let mut seen_pkgs: HashSet<(String, String)> = HashSet::new();
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -268,7 +324,8 @@ pub fn parse_checkmk_agent_at(
         if let Some(sec) = line.strip_prefix("<<<").and_then(|s| s.strip_suffix(">>>")) {
             section = sec.split(':').next().unwrap_or("").trim();
             local_expired = if section == "local" {
-                parse_local_cached_expired(sec, now_unix)?
+                parse_local_cached_expired(sec, now_unix)
+                    .ok_or_else(|| "header cached() pada <<<local>>> tidak valid".to_string())?
             } else {
                 false
             };
@@ -283,7 +340,9 @@ pub fn parse_checkmk_agent_at(
                 } else if let Some(v) = line.strip_prefix("Hostname:") {
                     let reported = v.trim();
                     if !reported.is_empty() && !reported.eq_ignore_ascii_case(host) {
-                        return None;
+                        return Err(format!(
+                            "Hostname agent berbeda: '{reported}' (isi Host name = '{reported}')"
+                        ));
                     }
                 }
             }
@@ -340,7 +399,7 @@ pub fn parse_checkmk_agent_at(
             "local" if local_metrics.len() < 512 => {
                 if let Some(mut m) = parse_checkmk_local_line(line) {
                     if !local_seen.insert(m.id.clone()) {
-                        return None;
+                        return Err(format!("duplikasi service lokal '{}'", m.id));
                     }
                     if local_expired {
                         m.state_override = Some("UNKNOWN".to_string());
@@ -353,6 +412,69 @@ pub fn parse_checkmk_agent_at(
                         });
                     }
                     local_metrics.push(m);
+                }
+            }
+            "win_os" if win_os_line.is_empty() => {
+                win_os_line = line.to_string();
+            }
+            "win_system" => {
+                if let Some((k, v)) = parse_win_kv(line) {
+                    win_sys.insert(k.to_string(), v.to_string());
+                }
+            }
+            "win_computersystem" => {
+                if let Some((k, v)) = parse_win_kv(line) {
+                    win_cs.insert(k.to_string(), v.to_string());
+                }
+            }
+            "win_bios" => {
+                if let Some((k, v)) = parse_win_kv(line) {
+                    win_bios.insert(k.to_string(), v.to_string());
+                }
+            }
+            "win_cpuinfo" => {
+                if let Some((k, v)) = parse_win_kv(line) {
+                    if !v.is_empty() {
+                        win_cpu
+                            .entry(k.to_string())
+                            .or_insert_with(|| v.to_string());
+                    }
+                }
+            }
+            "win_disks" if win_disks.len() < 16 => {
+                if let Some((k, v)) = parse_win_kv(line) {
+                    push_kv_obj(&mut win_disks, k, v, "Manufacturer");
+                }
+            }
+            "win_video" if win_gpus.len() < 8 => {
+                if let Some((k, v)) = parse_win_kv(line) {
+                    push_kv_obj(&mut win_gpus, k, v, "Name");
+                }
+            }
+            "win_reg_uninstall" if win_packages.len() < 400 => {
+                let cols: Vec<&str> = line.split('|').collect();
+                let name = cols.first().copied().unwrap_or("").trim();
+                let ver = cols.get(4).copied().unwrap_or("").trim();
+                if !name.is_empty()
+                    && seen_pkgs.insert((name.to_ascii_lowercase(), ver.to_string()))
+                {
+                    let pub_s = cols.get(1).copied().unwrap_or("").trim();
+                    let loc = cols.get(2).copied().unwrap_or("").trim();
+                    let size_kb = cols
+                        .get(5)
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let idate = cols.get(6).copied().unwrap_or("").trim();
+                    let lang = cols.get(7).copied().unwrap_or("").trim();
+                    win_packages.push(serde_json::json!({
+                        "name": name,
+                        "version": ver,
+                        "publisher": pub_s,
+                        "install_date": idate,
+                        "size_kb": size_kb,
+                        "path": loc,
+                        "language": lang,
+                    }));
                 }
             }
             _ => {}
@@ -415,25 +537,140 @@ pub fn parse_checkmk_agent_at(
         }
     }
     if metrics.is_empty() {
-        return None;
+        return Err("tidak ada metrik yang bisa dibaca dari output agent".to_string());
     }
 
-    let inv = serde_json::json!({
+    let compact_inv = serde_json::json!({
         "software": {
             "adapter": "checkmk-raw",
             "os": if agent_os.is_empty() { "unknown" } else { &agent_os },
             "checkmk_version": if cmk_ver.is_empty() { "unknown" } else { &cmk_ver }
         }
     });
+
+    let has_rich_inv = !win_os_line.is_empty()
+        || !win_sys.is_empty()
+        || !win_cs.is_empty()
+        || !win_bios.is_empty()
+        || !win_cpu.is_empty()
+        || !win_disks.is_empty()
+        || !win_gpus.is_empty()
+        || !win_packages.is_empty();
+    let rich_inv = if has_rich_inv {
+        win_packages.sort_by(|a, b| {
+            let an = a
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let bn = b
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            an.cmp(&bn)
+        });
+        let os_cols: Vec<&str> = win_os_line.split('|').collect();
+        let mem_total_mb = mem_kb
+            .get("MemTotal")
+            .map(|kb| (kb / 1024.0).round() as u64)
+            .unwrap_or(0);
+        let storage_devices: Vec<Value> = win_disks
+            .iter()
+            .filter_map(|d| {
+                let model = d.get("Model").cloned().unwrap_or_default();
+                if model.is_empty() {
+                    return None;
+                }
+                let size_bytes = d
+                    .get("Size")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                Some(serde_json::json!({
+                    "model": model,
+                    "manufacturer": d.get("Manufacturer").cloned().unwrap_or_default(),
+                    "interface": d.get("InterfaceType").cloned().unwrap_or_default(),
+                    "media_type": d.get("MediaType").cloned().unwrap_or_default(),
+                    "serial": d.get("SerialNumber").cloned().unwrap_or_default(),
+                    "size_bytes": size_bytes,
+                }))
+            })
+            .collect();
+        let gpu_list: Vec<Value> = win_gpus
+            .iter()
+            .filter_map(|g| {
+                let name = g.get("Name").cloned().unwrap_or_default();
+                if name.is_empty() {
+                    return None;
+                }
+                Some(serde_json::json!({
+                    "name": name,
+                    "driver_version": g.get("DriverVersion").cloned().unwrap_or_default(),
+                    "memory_bytes": g.get("AdapterRAM").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                }))
+            })
+            .collect();
+        Some(serde_json::json!({
+            "hardware": {
+                "arch": os_cols.get(3).copied().unwrap_or("unknown"),
+                "cpu": win_cpu.get("Name").cloned().unwrap_or_default(),
+                "cpu_cores": format!(
+                    "{} cores / {} threads",
+                    win_cpu.get("NumberOfCores").map(String::as_str).unwrap_or("-"),
+                    win_cpu.get("NumberOfLogicalProcessors").map(String::as_str).unwrap_or("-")
+                ),
+                "memory_total_mb": mem_total_mb,
+                "processor": {
+                    "model": win_cpu.get("Name").cloned().unwrap_or_default(),
+                    "vendor": win_cpu.get("Manufacturer").cloned().unwrap_or_default(),
+                    "max_mhz": win_cpu.get("MaxClockSpeed").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "cores": win_cpu.get("NumberOfCores").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "threads": win_cpu.get("NumberOfLogicalProcessors").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "l2_cache_kb": win_cpu.get("L2CacheSize").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "l3_cache_kb": win_cpu.get("L3CacheSize").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
+                    "architecture": os_cols.get(3).copied().unwrap_or(""),
+                },
+                "system": {
+                    "manufacturer": win_cs.get("Manufacturer").or_else(|| win_sys.get("Manufacturer")).cloned().unwrap_or_default(),
+                    "model": win_cs.get("Model").or_else(|| win_sys.get("Model")).cloned().unwrap_or_default(),
+                    "serial": win_bios.get("SerialNumber").or_else(|| win_sys.get("SerialNumber")).cloned().unwrap_or_default(),
+                    "product": win_sys.get("Name").cloned().unwrap_or_default(),
+                },
+                "bios": {
+                    "vendor": win_bios.get("Manufacturer").cloned().unwrap_or_default(),
+                    "version": win_bios.get("SMBIOSBIOSVersion").cloned().unwrap_or_default(),
+                    "serial": win_bios.get("SerialNumber").cloned().unwrap_or_default(),
+                },
+                "storage_devices": storage_devices,
+                "gpu": gpu_list,
+            },
+            "software": {
+                "adapter": "checkmk-raw",
+                "os": os_cols.get(1).copied().filter(|s| !s.is_empty()).unwrap_or(if agent_os.is_empty() { "unknown" } else { &agent_os }),
+                "version": os_cols.get(2).copied().unwrap_or(""),
+                "arch": os_cols.get(3).copied().unwrap_or(""),
+                "install_date": os_cols.get(6).copied().unwrap_or(""),
+                "agent_version": if cmk_ver.is_empty() { "unknown" } else { &cmk_ver },
+                "checkmk_version": if cmk_ver.is_empty() { "unknown" } else { &cmk_ver },
+                "packages": win_packages,
+            }
+        }))
+    } else {
+        None
+    };
+
     let snap = Snapshot {
         version: 2,
         site: site.to_string(),
         host: host.to_string(),
         complete: true,
         metrics,
-        inventory: Some(inv),
+        inventory: Some(compact_inv),
     };
-    snap.valid().then_some(snap)
+    if !snap.valid() {
+        return Err("snapshot Checkmk tidak lolos validasi".to_string());
+    }
+    Ok((snap, rich_inv))
 }
 
 pub fn parse_prometheus_text(site: &str, host: &str, text: &str) -> Option<Snapshot> {
@@ -680,34 +917,55 @@ pub fn parse_otlp_json(body: &Value) -> Vec<Snapshot> {
 }
 
 #[cfg(feature = "server")]
-pub async fn pull_checkmk(site: &str, host: &str, addr: &str) -> Option<Snapshot> {
+pub async fn pull_checkmk_full(
+    site: &str,
+    host: &str,
+    addr: &str,
+) -> Result<(Snapshot, Option<Value>), String> {
     use tokio::io::AsyncReadExt;
     if !super::snmp::allowed(addr) {
-        return None;
+        return Err(
+            "alamat IP harus privat (LAN/RFC1918) atau loopback dengan port valid".to_string(),
+        );
     }
     let stream = tokio::time::timeout(
         std::time::Duration::from_secs(8),
         tokio::net::TcpStream::connect(addr),
     )
     .await
-    .ok()?
-    .ok()?;
+    .map_err(|_| format!("timeout koneksi TCP ke {addr}"))?
+    .map_err(|e| format!("koneksi TCP ke {addr} gagal: {e}"))?;
     let mut buf = Vec::with_capacity(8192);
     tokio::time::timeout(
         std::time::Duration::from_secs(8),
         stream.take(2_097_153).read_to_end(&mut buf),
     )
     .await
-    .ok()?
-    .ok()?;
-    if buf.is_empty() || buf.len() > 2_097_152 || !buf.ends_with(b"\n") {
-        return None;
+    .map_err(|_| format!("timeout membaca respons dari {addr}"))?
+    .map_err(|e| format!("gagal membaca respons dari {addr}: {e}"))?;
+    if buf.is_empty() {
+        return Err(
+            "agent menutup koneksi tanpa data (cek firewall / allowed_servers / mTLS)".to_string(),
+        );
+    }
+    if buf.starts_with(b"16") && !buf.windows(12).any(|w| w == b"<<<check_mk>") {
+        return Err("agent ini memakai mode mTLS (header 16) — pilih tipe 'BMS / Checkmk Agent mTLS' atau ubah tls.mode=auto".to_string());
+    }
+    if buf.len() > 2_097_152 {
+        return Err("ukuran output agent melebihi batas 2 MiB".to_string());
+    }
+    if !buf.ends_with(b"\n") {
+        buf.push(b'\n');
     }
     let text = String::from_utf8_lossy(&buf);
     if !text.lines().any(|l| l.trim().starts_with("<<<check_mk")) {
-        return None;
+        return Err(
+            "respons bukan output Checkmk/BMS Agent (header <<<check_mk>>> tidak ditemukan)"
+                .to_string(),
+        );
     }
-    parse_checkmk_agent(site, host, &text)
+    let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
+    parse_checkmk_agent_full(site, host, &text, now_unix)
 }
 
 #[cfg(test)]
@@ -839,5 +1097,44 @@ MemAvailable: 2000000 kB
             "0 \"Dup_Svc\" val=2;5;10 second\n",
         );
         assert!(parse_checkmk_agent_at("kediri", "dup-host", dup_local, 1050).is_none());
+
+        let bms_raw = concat!(
+            "<<<check_mk>>>\nVersion: Agen BMS : 1.0.2\nAgentOS: windows\nHostname: ITMDN\n",
+            "<<<uptime>>>\n1200\n",
+            "<<<local>>>\n",
+            "0 \"FAN_Health\" fan_speed=4739rpm;5500;6000 Status: OK | FAN Speed: 4739 rpm\n",
+            "0 \"Info_OS\" - OK | OS: Windows 11 Pro\n",
+            "<<<win_os:sep(124)>>>\n",
+            "ITMDN|Microsoft Windows 11 Pro|10.0.26300|64-bit|0|0|20250101000000.000000+420\n",
+            "<<<win_disks:sep(58)>>>\n",
+            "Manufacturer: (Standard disk drives)\nModel: KINGSTON SNV2S250G\nSize: 250059350016\nInterfaceType: SCSI\n",
+            "<<<win_reg_uninstall:sep(124)>>>\n",
+            "7-Zip|Igor Pavlov|C:\\Program Files\\7-Zip|7-Zip|24.08|5120|20260101|1033\n",
+        );
+        let (bms_snap, bms_inv) =
+            parse_checkmk_agent_full("kediri", "ITMDN", bms_raw, 2000).unwrap();
+        assert!(bms_snap.valid());
+        let fan = bms_snap
+            .metrics
+            .iter()
+            .find(|m| m.id == "FAN_Health")
+            .unwrap();
+        assert_eq!(fan.unit, Unit::Rpm);
+        assert_eq!(fan.value, Some(4739.0));
+        let info_os = bms_snap.metrics.iter().find(|m| m.id == "Info_OS").unwrap();
+        assert_eq!(info_os.state(), "OK");
+        let rich = bms_inv.unwrap();
+        assert_eq!(
+            rich.pointer("/software/packages/0/name")
+                .and_then(Value::as_str),
+            Some("7-Zip")
+        );
+        assert_eq!(
+            rich.pointer("/hardware/storage_devices/0/model")
+                .and_then(Value::as_str),
+            Some("KINGSTON SNV2S250G")
+        );
+        let mismatch = parse_checkmk_agent_full("kediri", "WRONGHOST", bms_raw, 2000).unwrap_err();
+        assert!(mismatch.contains("Hostname agent berbeda"));
     }
 }

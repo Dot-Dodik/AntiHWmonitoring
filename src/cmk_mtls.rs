@@ -169,28 +169,46 @@ pub fn build_poller_client_config(
     Ok(Arc::new(cfg))
 }
 
+/// Pulls Checkmk metrics (and optional full HW/SW inventory) over mutual TLS on port 6556.
+pub async fn pull_checkmk_mtls_full(
+    site: &str,
+    host: &str,
+    endpoint: &str,
+    receiver: &ReceiverState,
+) -> Result<(Snapshot, Option<serde_json::Value>), String> {
+    let (addr, explicit_uuid) =
+        parse_mtls_endpoint(endpoint).ok_or_else(|| "endpoint cmk-mtls tidak valid".to_string())?;
+    let uuid = explicit_uuid
+        .map(str::to_ascii_lowercase)
+        .or_else(|| receiver.active_uuid_for_host(site, host))
+        .ok_or_else(|| {
+            format!("host {site}/{host} belum terdaftar pada Agent CA (gunakan UUID di endpoint atau register agen)")
+        })?;
+    let reg = receiver.registration_by_uuid(&uuid);
+    if reg.as_ref().is_some_and(|r| r.revoked_at.is_some()) {
+        return Err(format!("sertifikat agen {uuid} telah dicabut (revoked)"));
+    }
+    let ca = receiver.ca_snapshot();
+    pull_checkmk_mtls_with_ca_full(site, host, addr, &uuid, &ca, receiver.current_unix(), None)
+        .await
+}
+
 /// Pulls Checkmk metrics over mutual TLS on port 6556 using registered agent UUID/CA in `ReceiverState`.
+#[cfg(test)]
 pub async fn pull_checkmk_mtls(
     site: &str,
     host: &str,
     endpoint: &str,
     receiver: &ReceiverState,
 ) -> Option<Snapshot> {
-    let (addr, explicit_uuid) = parse_mtls_endpoint(endpoint)?;
-    let uuid = explicit_uuid
-        .map(str::to_ascii_lowercase)
-        .or_else(|| receiver.active_uuid_for_host(site, host))?;
-    let reg = receiver.registration_by_uuid(&uuid);
-    if reg.as_ref().is_some_and(|r| r.revoked_at.is_some()) {
-        return None;
-    }
-    let ca = receiver.ca_snapshot();
-    pull_checkmk_mtls_with_ca(site, host, addr, &uuid, &ca, receiver.current_unix(), None).await
+    pull_checkmk_mtls_full(site, host, endpoint, receiver)
+        .await
+        .ok()
+        .map(|(s, _)| s)
 }
 
-/// Executes strict mTLS Checkmk pull: `"16"` wire check -> mTLS handshake -> framed payload decode.
-/// Never falls back to plaintext TCP on handshake/CA/cert failure.
-pub async fn pull_checkmk_mtls_with_ca(
+/// Executes strict mTLS Checkmk pull returning both compact `Snapshot` and optional full HW/SW inventory.
+pub async fn pull_checkmk_mtls_with_ca_full(
     site: &str,
     host: &str,
     addr: &str,
@@ -198,41 +216,57 @@ pub async fn pull_checkmk_mtls_with_ca(
     ca: &AgentCaState,
     at_unix: i64,
     now_override: Option<i64>,
-) -> Option<Snapshot> {
+) -> Result<(Snapshot, Option<serde_json::Value>), String> {
     if !crate::snmp::allowed(addr) || !is_valid_uuid(agent_uuid) {
-        return None;
+        return Err("alamat IP atau UUID mTLS tidak valid".to_string());
     }
     let uuid_lower = agent_uuid.trim().to_ascii_lowercase();
-    let client_cfg = build_poller_client_config(ca, &uuid_lower, at_unix, now_override).ok()?;
-    let server_name = ServerName::try_from(uuid_lower).ok()?;
+    let client_cfg = build_poller_client_config(ca, &uuid_lower, at_unix, now_override)
+        .map_err(|e| format!("gagal membangun konfigurasi TLS: {e}"))?;
+    let server_name =
+        ServerName::try_from(uuid_lower).map_err(|_| "SNI UUID tidak valid".to_string())?;
 
     let framed = tokio::time::timeout(PULL_TIMEOUT, async {
-        let mut tcp = TcpStream::connect(addr).await.ok()?;
+        let mut tcp = TcpStream::connect(addr)
+            .await
+            .map_err(|e| format!("koneksi TCP ke {addr} gagal: {e}"))?;
         let mut wire_id = [0u8; 2];
-        tcp.read_exact(&mut wire_id).await.ok()?;
+        tcp.read_exact(&mut wire_id)
+            .await
+            .map_err(|e| format!("gagal membaca header TLS dari {addr}: {e}"))?;
         if &wire_id != TLS_WIRE_ID {
             // Strict no-fallback rule: reject plaintext <<< or unknown preambles.
-            return None;
+            return Err(
+                "agent tidak mengirim header mTLS '16' (no plain-TCP fallback)".to_string(),
+            );
         }
         let connector = TlsConnector::from(client_cfg);
-        let mut tls = connector.connect(server_name, tcp).await.ok()?;
+        let mut tls = connector
+            .connect(server_name, tcp)
+            .await
+            .map_err(|e| format!("handshake mTLS gagal: {e}"))?;
         let mut buf = Vec::with_capacity(8192);
         let mut limited = (&mut tls).take((MAX_AGENT_PAYLOAD_BYTES + 4) as u64);
-        limited.read_to_end(&mut buf).await.ok()?;
-        Some(buf)
+        limited
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| format!("gagal membaca payload mTLS: {e}"))?;
+        Ok::<Vec<u8>, String>(buf)
     })
     .await
-    .ok()??;
+    .map_err(|_| format!("timeout mTLS ke {addr}"))??;
 
-    let payload = decode_tls_payload(&framed, MAX_AGENT_PAYLOAD_BYTES).ok()?;
+    let payload = decode_tls_payload(&framed, MAX_AGENT_PAYLOAD_BYTES)?;
     if payload.is_empty() || payload.len() > MAX_AGENT_PAYLOAD_BYTES || !payload.ends_with(b"\n") {
-        return None;
+        return Err("payload mTLS kosong, terpotong, atau melebihi batas 2 MiB".to_string());
     }
-    let text = std::str::from_utf8(&payload).ok()?;
+    let text = std::str::from_utf8(&payload)
+        .map_err(|_| "payload mTLS bukan teks UTF-8 valid".to_string())?;
     if !text.lines().any(|l| l.trim().starts_with("<<<check_mk")) {
-        return None;
+        return Err("respons mTLS bukan output Checkmk/BMS Agent".to_string());
     }
-    compat::parse_checkmk_agent(site, host, text)
+    let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
+    compat::parse_checkmk_agent_full(site, host, text, now_unix)
 }
 
 /// Decodes Checkmk 2.x/3.0 framed TLS payload (`\x00\x00\x01` + zlib or `\x00\x00\x00` + plain).

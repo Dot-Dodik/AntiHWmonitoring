@@ -206,30 +206,135 @@ impl<'a> Drop for InFlightGuard<'a> {
     }
 }
 
-async fn collect(a: Arc<App>, site: &str, host: &str, revision: i64) -> Result<Code> {
-    let addr = a
-        .pull
-        .target(site, host)
+fn default_agent_type() -> String {
+    "rustmon".to_string()
+}
+
+pub fn validate_and_normalize_pull(agent_type: &str, raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    match agent_type {
+        "cmk" => {
+            let ep = if trimmed.contains(':') {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}:6556")
+            };
+            snmp::allowed(&ep).then_some(ep)
+        }
+        "cmk-mtls" => {
+            let (addr_part, uuid_part) = match trimmed.split_once('#') {
+                Some((a, u)) => (a.trim(), Some(u.trim())),
+                None => (trimmed, None),
+            };
+            let addr_norm = if addr_part.contains(':') {
+                addr_part.to_string()
+            } else {
+                format!("{addr_part}:6556")
+            };
+            let ep = match uuid_part {
+                Some(u) if !u.is_empty() => format!("{addr_norm}#{u}"),
+                _ => addr_norm,
+            };
+            crate::cmk_mtls::parse_mtls_endpoint(&ep)
+                .is_some()
+                .then_some(ep)
+        }
+        "snmpv3" => {
+            let ep = if trimmed.contains(':') {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}:161")
+            };
+            snmp::allowed(&ep).then_some(ep)
+        }
+        "rustmon" => {
+            let ep = if trimmed.contains(':') {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}:9876")
+            };
+            let (node, port) = ep.split_once(':')?;
+            (valid_id(node) && port.parse::<u16>().is_ok_and(|p| p > 0)).then_some(ep)
+        }
+        _ => None,
+    }
+}
+
+fn format_pull_target(agent_type: &str, pull_address: &str) -> Option<String> {
+    let ep = validate_and_normalize_pull(agent_type, pull_address)?;
+    if ep.is_empty() {
+        return None;
+    }
+    Some(match agent_type {
+        "cmk" => format!("cmk:{ep}"),
+        "cmk-mtls" => format!("cmk-mtls:{ep}"),
+        "snmpv3" => format!("snmpv3:{ep}"),
+        _ => ep,
+    })
+}
+
+async fn save_full_inventory(a: &App, site: &str, host: &str, inv: Value) {
+    if !inv.is_object() {
+        return;
+    }
+    let Ok(serialized) = serde_json::to_string(&inv) else {
+        return;
+    };
+    if serialized.len() > 250_000 {
+        return;
+    }
+    let _ = a
+        .writers
+        .next()
+        .db
+        .execute(
+            "UPDATE monitored_hosts
+             SET hw_sw_inventory = $3::jsonb, inventory_updated_at = statement_timestamp()
+             WHERE site = $1 AND host = $2",
+            &[&site, &host, &tokio_postgres::types::Json(inv)],
+        )
+        .await;
+}
+
+async fn collect(
+    a: Arc<App>,
+    site: &str,
+    host: &str,
+    revision: i64,
+    target_override: Option<String>,
+) -> Result<Code> {
+    let addr = target_override
+        .or_else(|| a.pull.target(site, host).cloned())
         .ok_or(Code::UNPROCESSABLE_ENTITY)?;
     a.scheduler_stats.inc_attempted();
     a.scheduler_stats.inc_in_flight();
     let _guard = InFlightGuard(&a.scheduler_stats);
     let wait = Duration::from_secs(a.scheduler_cfg.timeout_secs);
-    let report = match timeout(wait, async {
+    let outcome = match timeout(wait, async {
         if let Some(endpoint) = addr.strip_prefix("snmpv3:") {
-            snmp::snapshot(site, host, endpoint).await
+            snmp::snapshot(site, host, endpoint)
+                .await
+                .map(|s| (s, None))
+                .ok_or_else(|| "snmpv3 poll gagal".to_string())
         } else if let Some(endpoint) = addr.strip_prefix("cmk-mtls:") {
-            crate::cmk_mtls::pull_checkmk_mtls(site, host, endpoint, &a.agent_receiver).await
+            crate::cmk_mtls::pull_checkmk_mtls_full(site, host, endpoint, &a.agent_receiver).await
         } else if let Some(endpoint) = addr.strip_prefix("cmk:") {
-            compat::pull_checkmk(site, host, endpoint).await
+            compat::pull_checkmk_full(site, host, endpoint).await
         } else {
-            fetch(addr, &a.pull.token).await
+            fetch(&addr, &a.pull.token)
+                .await
+                .map(|s| (s, None))
+                .ok_or_else(|| "rustmon pull gagal".to_string())
         }
     })
     .await
     {
-        Ok(Some(r)) => r,
-        Ok(None) => {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(err)) => {
+            rustmon::log_event("WARN", "pull", &format!("collect {site}/{host}: {err}"));
             a.scheduler_stats.inc_failed();
             return Err(Code::BAD_GATEWAY);
         }
@@ -239,12 +344,16 @@ async fn collect(a: Arc<App>, site: &str, host: &str, revision: i64) -> Result<C
             return Err(Code::GATEWAY_TIMEOUT);
         }
     };
+    let (report, rich_inv) = outcome;
     if report.site != site || report.host != host || !report.valid() {
         a.scheduler_stats.inc_failed();
         return Err(Code::BAD_GATEWAY);
     }
     let res = store(a.clone(), report, Some(revision), None, false).await;
     if res.is_ok() {
+        if let Some(inv) = rich_inv {
+            save_full_inventory(&a, site, host, inv).await;
+        }
         a.scheduler_stats.inc_succeeded();
     } else {
         a.scheduler_stats.inc_failed();
@@ -253,6 +362,7 @@ async fn collect(a: Arc<App>, site: &str, host: &str, revision: i64) -> Result<C
 }
 pub async fn schedule(a: Arc<App>, name: String) {
     let targets: Vec<_> = a.pull.targets.keys().cloned().collect();
+    let allow_db = std::env::var("POLL_ROLE").unwrap_or_else(|_| "embedded".into()) != "worker";
     let mut sites: Vec<_> = targets
         .iter()
         .filter_map(|k| k.split_once('/').map(|v| v.0))
@@ -276,7 +386,7 @@ pub async fn schedule(a: Arc<App>, name: String) {
             .db()
             .query(
                 include_str!("claim.sql"),
-                &[&targets, &batch_limit, &base_interval],
+                &[&targets, &batch_limit, &base_interval, &allow_db],
             )
             .await
         {
@@ -298,7 +408,10 @@ pub async fn schedule(a: Arc<App>, name: String) {
                 let host: String = row.get(2);
                 let revision: i64 = row.get(3);
                 let prev_failures: i32 = row.get(4);
-                match collect(a.clone(), &site, &host, revision).await {
+                let agent_type: String = row.get(5);
+                let pull_address: String = row.get(6);
+                let target_override = format_pull_target(&agent_type, &pull_address);
+                match collect(a.clone(), &site, &host, revision, target_override).await {
                     Ok(_) => {
                         if prev_failures > 0 {
                             let _ = a
@@ -366,6 +479,10 @@ pub struct Config {
     status: String,
     #[serde(default)]
     parent_host: String,
+    #[serde(default = "default_agent_type")]
+    agent_type: String,
+    #[serde(default)]
+    pull_address: String,
     id: Option<i64>,
     revision: Option<i64>,
 }
@@ -381,11 +498,24 @@ pub async fn save(
         || !matches!(c.mode.as_str(), "pull" | "push" | "hybrid")
         || !matches!(c.status.as_str(), "enabled" | "paused" | "archived")
         || (!c.parent_host.is_empty() && (!valid_id(&c.parent_host) || c.parent_host == c.host))
+        || !matches!(
+            c.agent_type.as_str(),
+            "rustmon" | "cmk" | "cmk-mtls" | "snmpv3"
+        )
     {
         return Err(Code::BAD_REQUEST);
     }
-    if c.mode != "push" && c.status == "enabled" && a.pull.target(&c.site, &c.host).is_none() {
-        return Err(Code::UNPROCESSABLE_ENTITY);
+    let normalized_pull =
+        validate_and_normalize_pull(&c.agent_type, &c.pull_address).ok_or(Code::BAD_REQUEST)?;
+    if c.mode != "push" && c.status == "enabled" {
+        let has_db_target = !normalized_pull.is_empty();
+        let has_env_target = a.pull.target(&c.site, &c.host).is_some();
+        if !has_db_target && !has_env_target {
+            return Err(Code::UNPROCESSABLE_ENTITY);
+        }
+        if has_db_target && c.agent_type == "rustmon" && a.pull.token.is_empty() {
+            return Err(Code::UNPROCESSABLE_ENTITY);
+        }
     }
     let row = if let Some(id) = c.id {
         let rev = c.revision.ok_or(Code::BAD_REQUEST)?;
@@ -415,7 +545,8 @@ pub async fn save(
                  ),
                  upd AS (
                     UPDATE monitored_hosts h
-                    SET alias = $3, mode = $4, status = $5, parent_host = $8, revision = h.revision + 1
+                    SET alias = $3, mode = $4, status = $5, parent_host = $8,
+                        agent_type = $10, pull_address = $11, revision = h.revision + 1
                     FROM prev p
                     WHERE h.id = p.id
                     RETURNING h.*
@@ -431,15 +562,27 @@ pub async fn save(
                     &rev,
                     &c.parent_host,
                     &user.actor,
+                    &c.agent_type,
+                    &normalized_pull,
                 ],
             )
             .await
     } else {
         a.db()
             .query_opt(
-                "INSERT INTO monitored_hosts(site,host,alias,mode,status,parent_host) VALUES($1,$2,$3,$4,$5,$6)
-          ON CONFLICT DO NOTHING RETURNING to_jsonb(monitored_hosts)",
-                &[&c.site, &c.host, &c.alias, &c.mode, &c.status, &c.parent_host],
+                "INSERT INTO monitored_hosts(site,host,alias,mode,status,parent_host,agent_type,pull_address)
+                 VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+                 ON CONFLICT DO NOTHING RETURNING to_jsonb(monitored_hosts)",
+                &[
+                    &c.site,
+                    &c.host,
+                    &c.alias,
+                    &c.mode,
+                    &c.status,
+                    &c.parent_host,
+                    &c.agent_type,
+                    &normalized_pull,
+                ],
             )
             .await
     }
@@ -447,6 +590,157 @@ pub async fn save(
     .ok_or(Code::CONFLICT)?;
     a.ultimate.invalidate_cache();
     Ok(Json(row.get(0)))
+}
+
+pub async fn delete_host(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let row = a
+        .writers
+        .next()
+        .db
+        .query_opt(
+            "WITH target AS (
+               SELECT id, site, host FROM monitored_hosts WHERE id = $1::bigint FOR UPDATE
+             ),
+             chk AS (
+               SELECT id FROM checks WHERE (site, host) IN (SELECT site, host FROM target)
+             ),
+             del_notif AS (DELETE FROM notifications WHERE check_id IN (SELECT id FROM chk)),
+             del_ev AS (DELETE FROM events WHERE check_id IN (SELECT id FROM chk)),
+             del_smp AS (DELETE FROM samples WHERE check_id IN (SELECT id FROM chk)),
+             del_dt AS (DELETE FROM downtimes WHERE (site, host) IN (SELECT site, host FROM target)),
+             del_chk AS (DELETE FROM checks WHERE id IN (SELECT id FROM chk)),
+             del_host AS (
+               DELETE FROM monitored_hosts
+               WHERE id IN (SELECT id FROM target)
+               RETURNING id, site, host
+             )
+             SELECT id, site, host FROM del_host",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::NOT_FOUND)?;
+    a.ultimate.invalidate_cache();
+    Ok(Json(serde_json::json!({
+        "deleted": true,
+        "id": row.get::<_, i64>(0),
+        "site": row.get::<_, String>(1),
+        "host": row.get::<_, String>(2),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct TestConnRequest {
+    site: String,
+    host: String,
+    #[serde(default = "default_agent_type")]
+    agent_type: String,
+    pull_address: String,
+}
+
+pub async fn test_connection(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<TestConnRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Operator)?;
+    if !valid_id(&req.site) || !valid_id(&req.host) {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": "Site dan Host name wajib diisi dengan karakter ASCII aman (huruf, angka, titik, _, -)."
+        })));
+    }
+    let Some(endpoint) =
+        validate_and_normalize_pull(&req.agent_type, &req.pull_address).filter(|s| !s.is_empty())
+    else {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": "Alamat IP/Port tidak valid (untuk BMS/Checkmk/SNMPv3 gunakan IP privat LAN seperti 192.168.x.x)."
+        })));
+    };
+    let probe = timeout(Duration::from_secs(9), async {
+        match req.agent_type.as_str() {
+            "cmk" => compat::pull_checkmk_full(&req.site, &req.host, &endpoint).await,
+            "cmk-mtls" => {
+                crate::cmk_mtls::pull_checkmk_mtls_full(
+                    &req.site,
+                    &req.host,
+                    &endpoint,
+                    &a.agent_receiver,
+                )
+                .await
+            }
+            "snmpv3" => snmp::snapshot(&req.site, &req.host, &endpoint)
+                .await
+                .map(|s| (s, None))
+                .ok_or_else(|| format!("SNMPv3 poll ke {endpoint} gagal (cek /run/hwmonitoring/snmp/<site>/<host>/snmp.conf)")),
+            "rustmon" => {
+                if a.pull.token.is_empty() {
+                    return Err("PULL_TOKEN belum dikonfigurasi di .env server".to_string());
+                }
+                fetch(&endpoint, &a.pull.token)
+                    .await
+                    .map(|s| (s, None))
+                    .ok_or_else(|| format!("gagal menarik /v1/report dari {endpoint} (cek agent mode=pull & PULL_TOKEN)"))
+            }
+            _ => Err("tipe agent tidak dikenal".to_string()),
+        }
+    })
+    .await;
+    match probe {
+        Ok(Ok((snap, rich_inv))) => {
+            let ver = snap
+                .inventory
+                .as_ref()
+                .and_then(|v| {
+                    v.pointer("/software/checkmk_version")
+                        .or_else(|| v.pointer("/software/agent_version"))
+                })
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let os_name = snap
+                .inventory
+                .as_ref()
+                .and_then(|v| v.pointer("/software/os"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let pkg_count = rich_inv
+                .as_ref()
+                .and_then(|v| v.pointer("/software/packages"))
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let sample_services: Vec<String> =
+                snap.metrics.iter().take(16).map(|m| m.id.clone()).collect();
+            Ok(Json(serde_json::json!({
+                "ok": true,
+                "agent_type": req.agent_type,
+                "endpoint": endpoint,
+                "agent_version": ver,
+                "agent_os": os_name,
+                "metrics_count": snap.metrics.len(),
+                "has_inventory": rich_inv.is_some() || snap.inventory.is_some(),
+                "packages_count": pkg_count,
+                "sample_services": sample_services,
+            })))
+        }
+        Ok(Err(err)) => Ok(Json(serde_json::json!({
+            "ok": false,
+            "agent_type": req.agent_type,
+            "endpoint": endpoint,
+            "error": err,
+        }))),
+        Err(_) => Ok(Json(serde_json::json!({
+            "ok": false,
+            "agent_type": req.agent_type,
+            "endpoint": endpoint,
+            "error": format!("timeout koneksi ke {endpoint}"),
+        }))),
+    }
 }
 
 pub async fn host_history(
@@ -797,14 +1091,30 @@ pub async fn poll(
     Path(id): Path<i64>,
 ) -> Result<Code> {
     user.require(Role::Operator)?;
-    let row=a.db().query_opt("SELECT site,host,revision FROM monitored_hosts WHERE id=$1 AND mode IN ('pull','hybrid') AND status='enabled'",&[&id]).await.map_err(db_err)?.ok_or(Code::CONFLICT)?;
+    let row = a
+        .db()
+        .query_opt(
+            "SELECT site,host,revision,agent_type,pull_address FROM monitored_hosts WHERE id=$1 AND mode IN ('pull','hybrid') AND status='enabled'",
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(Code::CONFLICT)?;
     let _slot = a
         .pull
         .slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| Code::TOO_MANY_REQUESTS)?;
-    collect(a, row.get::<_, &str>(0), row.get::<_, &str>(1), row.get(2)).await
+    let target_override = format_pull_target(row.get::<_, &str>(3), row.get::<_, &str>(4));
+    collect(
+        a,
+        row.get::<_, &str>(0),
+        row.get::<_, &str>(1),
+        row.get(2),
+        target_override,
+    )
+    .await
 }
 #[derive(Deserialize)]
 pub struct Decision {
