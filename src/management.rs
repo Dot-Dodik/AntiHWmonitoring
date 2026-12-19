@@ -663,7 +663,7 @@ pub async fn test_connection(
             "error": "Alamat IP/Port tidak valid (untuk BMS/Checkmk/SNMPv3 gunakan IP privat LAN seperti 192.168.x.x)."
         })));
     };
-    let probe = timeout(Duration::from_secs(9), async {
+    let probe = timeout(Duration::from_secs(18), async {
         match req.agent_type.as_str() {
             "cmk" => compat::pull_checkmk_full(&req.site, &req.host, &endpoint).await,
             "cmk-mtls" => {
@@ -709,6 +709,12 @@ pub async fn test_connection(
                 .and_then(|v| v.pointer("/software/os"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            let reported_hostname = snap
+                .inventory
+                .as_ref()
+                .and_then(|v| v.pointer("/software/reported_hostname"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let pkg_count = rich_inv
                 .as_ref()
                 .and_then(|v| v.pointer("/software/packages"))
@@ -722,6 +728,7 @@ pub async fn test_connection(
                 "endpoint": endpoint,
                 "agent_version": ver,
                 "agent_os": os_name,
+                "reported_hostname": reported_hostname,
                 "metrics_count": snap.metrics.len(),
                 "has_inventory": rich_inv.is_some() || snap.inventory.is_some(),
                 "packages_count": pkg_count,

@@ -293,6 +293,25 @@ pub fn parse_checkmk_agent_full(
     text: &str,
     now_unix: u64,
 ) -> Result<(Snapshot, Option<Value>), String> {
+    parse_checkmk_agent_impl(site, host, text, now_unix, true)
+}
+
+pub fn parse_checkmk_agent_pull(
+    site: &str,
+    host: &str,
+    text: &str,
+    now_unix: u64,
+) -> Result<(Snapshot, Option<Value>), String> {
+    parse_checkmk_agent_impl(site, host, text, now_unix, false)
+}
+
+fn parse_checkmk_agent_impl(
+    site: &str,
+    host: &str,
+    text: &str,
+    now_unix: u64,
+    strict_hostname: bool,
+) -> Result<(Snapshot, Option<Value>), String> {
     if !valid_id(site) || !valid_id(host) {
         return Err("site atau host tidak valid".to_string());
     }
@@ -300,6 +319,7 @@ pub fn parse_checkmk_agent_full(
     let mut local_expired = false;
     let mut cmk_ver = String::new();
     let mut agent_os = String::new();
+    let mut reported_hostname = String::new();
     let mut uptime_s: Option<f64> = None;
     let mut disk_pct: Option<f64> = None;
     let mut mem_kb: BTreeMap<String, f64> = BTreeMap::new();
@@ -339,10 +359,13 @@ pub fn parse_checkmk_agent_full(
                     agent_os = v.trim().to_string();
                 } else if let Some(v) = line.strip_prefix("Hostname:") {
                     let reported = v.trim();
-                    if !reported.is_empty() && !reported.eq_ignore_ascii_case(host) {
-                        return Err(format!(
-                            "Hostname agent berbeda: '{reported}' (isi Host name = '{reported}')"
-                        ));
+                    if !reported.is_empty() {
+                        reported_hostname = reported.to_string();
+                        if strict_hostname && !reported.eq_ignore_ascii_case(host) {
+                            return Err(format!(
+                                "Hostname agent berbeda: '{reported}' (isi Host name = '{reported}')"
+                            ));
+                        }
                     }
                 }
             }
@@ -544,7 +567,8 @@ pub fn parse_checkmk_agent_full(
         "software": {
             "adapter": "checkmk-raw",
             "os": if agent_os.is_empty() { "unknown" } else { &agent_os },
-            "checkmk_version": if cmk_ver.is_empty() { "unknown" } else { &cmk_ver }
+            "checkmk_version": if cmk_ver.is_empty() { "unknown" } else { &cmk_ver },
+            "reported_hostname": reported_hostname,
         }
     });
 
@@ -935,22 +959,43 @@ pub async fn pull_checkmk_full(
     .await
     .map_err(|_| format!("timeout koneksi TCP ke {addr}"))?
     .map_err(|e| format!("koneksi TCP ke {addr} gagal: {e}"))?;
-    let mut buf = Vec::with_capacity(8192);
-    tokio::time::timeout(
-        std::time::Duration::from_secs(8),
-        stream.take(2_097_153).read_to_end(&mut buf),
+    let mut head = [0u8; 2];
+    let mut stream = stream;
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        stream.read_exact(&mut head),
     )
     .await
-    .map_err(|_| format!("timeout membaca respons dari {addr}"))?
+    {
+        Ok(Ok(_)) => {
+            if &head == b"16" {
+                return Err(format!(
+                    "Agent di {addr} aktif dalam mode mTLS (header '16' — sudah terdaftar di Checkmk). Pilih tipe 'BMS / Checkmk Agent mTLS (6556)' setelah mendaftarkan agent ke Agent CA AntiHWmonitoring, atau set tls.mode = \"disabled\" pada PC tersebut."
+                ));
+            }
+        }
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            return Err(
+                "agent menutup koneksi tanpa data (cek firewall / allowed_servers / mTLS)"
+                    .to_string(),
+            );
+        }
+        Ok(Err(e)) => {
+            return Err(format!("gagal membaca respons dari {addr}: {e}"));
+        }
+        Err(_) => {
+            return Err(format!("timeout membaca respons dari {addr}"));
+        }
+    }
+    let mut buf = Vec::with_capacity(8192);
+    buf.extend_from_slice(&head);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        stream.take(2_097_151).read_to_end(&mut buf),
+    )
+    .await
+    .map_err(|_| format!("timeout membaca sisa respons dari {addr}"))?
     .map_err(|e| format!("gagal membaca respons dari {addr}: {e}"))?;
-    if buf.is_empty() {
-        return Err(
-            "agent menutup koneksi tanpa data (cek firewall / allowed_servers / mTLS)".to_string(),
-        );
-    }
-    if buf.starts_with(b"16") && !buf.windows(12).any(|w| w == b"<<<check_mk>") {
-        return Err("agent ini memakai mode mTLS (header 16) — pilih tipe 'BMS / Checkmk Agent mTLS' atau ubah tls.mode=auto".to_string());
-    }
     if buf.len() > 2_097_152 {
         return Err("ukuran output agent melebihi batas 2 MiB".to_string());
     }
@@ -965,7 +1010,7 @@ pub async fn pull_checkmk_full(
         );
     }
     let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
-    parse_checkmk_agent_full(site, host, &text, now_unix)
+    parse_checkmk_agent_pull(site, host, &text, now_unix)
 }
 
 #[cfg(test)]
@@ -1136,5 +1181,15 @@ MemAvailable: 2000000 kB
         );
         let mismatch = parse_checkmk_agent_full("kediri", "WRONGHOST", bms_raw, 2000).unwrap_err();
         assert!(mismatch.contains("Hostname agent berbeda"));
+        let (pull_ok, _) =
+            parse_checkmk_agent_pull("madiun", "BCPMDN-HCDANIAR", bms_raw, 2000).unwrap();
+        assert_eq!(
+            pull_ok
+                .inventory
+                .as_ref()
+                .and_then(|v| v.pointer("/software/reported_hostname"))
+                .and_then(Value::as_str),
+            Some("ITMDN")
+        );
     }
 }

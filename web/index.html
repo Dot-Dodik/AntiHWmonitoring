@@ -2765,7 +2765,10 @@ sh scripts/auto-update.sh --install-cron</pre>`;
               pull_address: $("pullAddress").value.trim(),
             });
             if (res.ok) {
-              out.innerHTML = `<div class="connResult ok"><strong>Koneksi BERHASIL</strong> (${esc(res.endpoint)}) · ${esc(res.agent_version || res.agent_type)} · OS: ${esc(res.agent_os || "-")} · <b>${res.metrics_count}</b> service${res.packages_count ? ` · <b>${res.packages_count}</b> software` : ""}<br><small>${esc((res.sample_services || []).join(", "))}</small></div>`;
+              const hostWarn = (res.reported_hostname && res.reported_hostname.toLowerCase() !== $("hostName").value.trim().toLowerCase())
+                ? `<br><small style="color:#ffde44">Catatan: Hostname di agent adalah <b>${esc(res.reported_hostname)}</b> (diterima via IP langsung).</small>`
+                : "";
+              out.innerHTML = `<div class="connResult ok"><strong>Koneksi BERHASIL</strong> (${esc(res.endpoint)}) · ${esc(res.agent_version || res.agent_type)} · OS: ${esc(res.agent_os || "-")} · <b>${res.metrics_count}</b> service${res.packages_count ? ` · <b>${res.packages_count}</b> software` : ""}${hostWarn}<br><small>${esc((res.sample_services || []).join(", "))}</small></div>`;
             } else {
               out.innerHTML = `<div class="connResult err"><strong>Koneksi GAGAL:</strong> ${esc(res.error || "tidak diketahui")}</div>`;
             }

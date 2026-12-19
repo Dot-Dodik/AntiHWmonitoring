@@ -266,7 +266,7 @@ pub async fn pull_checkmk_mtls_with_ca_full(
         return Err("respons mTLS bukan output Checkmk/BMS Agent".to_string());
     }
     let now_unix = u64::try_from(rustmon::now_unix().max(0)).unwrap_or(0);
-    compat::parse_checkmk_agent_full(site, host, text, now_unix)
+    compat::parse_checkmk_agent_pull(site, host, text, now_unix)
 }
 
 /// Decodes Checkmk 2.x/3.0 framed TLS payload (`\x00\x00\x01` + zlib or `\x00\x00\x00` + plain).
