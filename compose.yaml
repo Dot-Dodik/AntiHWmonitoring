@@ -44,11 +44,14 @@ services:
       PULL_TARGETS: ${PULL_TARGETS:-}
       PULL_TOKEN: ${PULL_TOKEN:-}
       AGENT_RECEIVER_BIND: ${AGENT_RECEIVER_BIND:-}
-      AGENT_CA_DIR: ${AGENT_CA_DIR:-}
+      AGENT_CA_DIR: ${AGENT_CA_DIR:-/var/lib/hwmonitoring-ca}
       AGENT_CA_MASTER_KEY: ${AGENT_CA_MASTER_KEY:-}
       AUTH_ENCRYPTION_KEY: ${AUTH_ENCRYPTION_KEY:-}
     ports:
       - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
+      - "${BIND_IP:-127.0.0.1}:${RECEIVER_PORT:-8001}:8001"
+    volumes:
+      - agent_ca:/var/lib/hwmonitoring-ca
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -106,3 +109,4 @@ services:
     restart: unless-stopped
 volumes:
   pgdata:
+  agent_ca:

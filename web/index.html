@@ -473,6 +473,7 @@
       <button type="button" class="sideBtn" id="navRollouts" onclick="showRollouts()"><span>Rollout waves</span></button>
       <button type="button" class="sideBtn" id="navCutover" onclick="showCutover()"><span>Production cutover</span></button>
       <button type="button" class="sideBtn" id="navAgents" onclick="showAgentPackages()"><span>Agent packages</span></button>
+      <button type="button" class="sideBtn auditor-only" id="navAgentMtls" onclick="showAgentMtls()"><span>Agent mTLS &amp; CA</span></button>
       <button type="button" class="sideBtn" id="navWorkers" onclick="showWorkers()"><span>Poll workers</span></button>
       <button type="button" class="sideBtn admin-only" id="navSetupUsers" onclick="showUsersSetup()"><span>Users &amp; passwords</span></button>
       <button type="button" class="sideBtn admin-only" id="navSetupAuth" onclick="showAuthSettings()"><span>Auth &amp; Login toggles</span></button>
@@ -597,6 +598,7 @@
                 <button onclick="hosts()">Refresh</button>
                 <button id="workers" onclick="showWorkers()">Poll workers</button>
                 <button type="button" class="chip admin-only" id="groupHostEdit" onclick="openHostGroupEdit()">Edit kelompok</button>
+                <button type="button" class="chip admin-only" id="importCheckmkBtn" onclick="showImportCheckmk()">Import Checkmk</button>
                 <button class="green end" id="addHost" onclick="editHost()">+ Add host</button>
               </div>
               <article>
@@ -1917,6 +1919,307 @@ cmk:192.168.55.10:6556
 # Auto-update server OMV/Ubuntu tanpa kompilasi:
 sh scripts/auto-update.sh --install-cron</pre>`;
         $("modal").showModal();
+      }
+      function copyText(text, btn) {
+        const done = () => {
+          if (!btn) return;
+          const prev = btn.textContent;
+          btn.textContent = "Tersalin";
+          setTimeout(() => { btn.textContent = prev; }, 1400);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+        } else fallbackCopy(text, done);
+      }
+      function fallbackCopy(text, done) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); done(); } catch {}
+        ta.remove();
+      }
+      async function showAgentMtls() {
+        try {
+          const [ca, regs] = await Promise.all([api("agent/ca"), api("agent/registrations")]);
+          const hostOnly = location.hostname || "192.168.55.112";
+          const port = ca.receiver_port || 8001;
+          const portHint = ca.receiver_port
+            ? `<span style="color:#13d389">Aktif di port ${ca.receiver_port}</span>`
+            : `<span style="color:#ffca54">Belum aktif</span> (isi <code>AGENT_RECEIVER_BIND=0.0.0.0:8001</code> &amp; <code>AGENT_CA_MASTER_KEY</code> di <code>.env</code> server lalu recreate)`;
+          const rows = (regs || []).map((r) => {
+            const exp = r.not_after ? new Date(Number(r.not_after) * 1000).toLocaleDateString() : "-";
+            const status = r.revoked_at ? badge("CRIT") + ' <small>revoked</small>' : badge("OK") + ' <small>aktif</small>';
+            const act = !r.revoked_at
+              ? `<button type="button" class="chip btnDanger admin-only" data-revoke-uuid="${escAttr(r.uuid)}">Revoke</button>`
+              : "-";
+            return `<tr><td><strong>${esc(r.host)}</strong></td><td>${esc(r.site)}</td><td><code>${esc(r.uuid)}</code></td><td>${esc(r.connection_mode || "-")}</td><td>${esc(r.endpoint || "-")}</td><td>${esc(exp)}</td><td>${status}</td><td>${act}</td></tr>`;
+          }).join("");
+          $("content").innerHTML = `<h2>Setup: Agent mTLS &amp; CA</h2>
+            <div style="padding:10px;border:1px solid #2d3942;border-radius:6px;background:#11181d;margin-bottom:12px;font-size:12px">
+              <div><strong>CA ID:</strong> <code>${esc(ca.ca_id)}</code> · <strong>Gen:</strong> ${esc(ca.generation)} · <strong>Receiver:</strong> ${portHint}</div>
+              <div><strong>Subject:</strong> ${esc(ca.subject_cn)} · <strong>Registrasi aktif:</strong> ${fmt(ca.registrations_count)} · <strong>Overlap CA lama:</strong> ${fmt(ca.active_overlap_count)}</div>
+              <div><strong>SHA-256:</strong> <code style="word-break:break-all">${esc(ca.sha256_hex)}</code></div>
+            </div>
+            <div class="admin-only">
+              <h3>1. Buat One-Time Token &amp; Perintah Registrasi BMS Agent</h3>
+              <form id="mtlsTokenForm" class="hostFields" style="display:grid;grid-template-columns:1fr 1fr 140px auto;gap:8px;align-items:end">
+                <label>Site<input id="mtlsSite" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+" placeholder="MADIUN"></label>
+                <label>Host<input id="mtlsHost" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+" placeholder="BCPMDN-HCDANIAR"></label>
+                <label>TTL (detik)<input id="mtlsTtl" type="number" min="60" max="86400" value="900"></label>
+                <button type="submit" class="green">Buat Token</button>
+              </form>
+              <div id="mtlsCmdOut" style="margin:8px 0 12px"></div>
+              <h3>2. Backup Agent CA Terenkripsi</h3>
+              <form id="caBackupForm" class="row" style="margin:6px 0 12px">
+                <input id="caBackupPass" type="password" minlength="12" required placeholder="Passphrase minimal 12 karakter" style="flex:1">
+                <button type="submit" class="chip">Download Backup CA</button>
+              </form>
+              <p id="caBackupMsg" class="muted"></p>
+            </div>
+            <h3>Registrasi Aktif (${fmt((regs || []).length)})</h3>
+            <div class="scroll"><table><thead><tr><th>Host</th><th>Site</th><th>UUID</th><th>Mode</th><th>Endpoint</th><th>Kedaluwarsa</th><th>Status</th><th>Aksi</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="8" class="muted">Belum ada agent mTLS terdaftar.</td></tr>'}</tbody></table></div>
+            <p id="mtlsErr" class="err"></p>`;
+          if ($("mtlsTokenForm")) {
+            $("mtlsTokenForm").onsubmit = async (e) => {
+              e.preventDefault();
+              const site = $("mtlsSite").value.trim(), host = $("mtlsHost").value.trim();
+              const ttl_secs = Number($("mtlsTtl").value || 900);
+              try {
+                const minted = await api("agent/tokens", { site, host, ttl_secs });
+                const server = `${hostOnly}:${port}`;
+                const cmdOtt = `& "C:\\Program Files\\cmkagent\\cmkagent.exe" register --server '${server}' --site '${minted.site}' --hostname '${minted.host}' --ott '${minted.token}' --trust-cert`;
+                const cmdPwd = `& "C:\\Program Files\\cmkagent\\cmkagent.exe" register --server '${server}' --site '${minted.site}' --hostname '${minted.host}' --user 'cmkadmin' --trust-cert`;
+                const exp = new Date(Number(minted.expires_at) * 1000).toLocaleTimeString();
+                $("mtlsCmdOut").innerHTML = `<div class="connResult ok">Token aktif sampai ${esc(exp)}. Jalankan di PowerShell Administrator PC target:</div>
+                  <div class="row" style="margin:4px 0"><small><b>Dengan One-Time Token (direkomendasikan):</b></small><button type="button" class="chip end" id="copyOttCmd">Salin</button></div>
+                  <pre class="cmd">${esc(cmdOtt)}</pre>
+                  <div class="row" style="margin:4px 0"><small><b>Atau dengan password admin (seperti Checkmk Raw):</b></small><button type="button" class="chip end" id="copyPwdCmd">Salin</button></div>
+                  <pre class="cmd">${esc(cmdPwd)}</pre>`;
+                $("copyOttCmd").onclick = () => copyText(cmdOtt, $("copyOttCmd"));
+                $("copyPwdCmd").onclick = () => copyText(cmdPwd, $("copyPwdCmd"));
+              } catch (err) { $("mtlsErr").textContent = err.message; }
+            };
+          }
+          if ($("caBackupForm")) {
+            $("caBackupForm").onsubmit = async (e) => {
+              e.preventDefault();
+              const passphrase = $("caBackupPass").value;
+              $("caBackupMsg").textContent = "";
+              if (passphrase.length < 12) {
+                $("mtlsErr").textContent = "Passphrase backup minimal 12 karakter.";
+                return;
+              }
+              try {
+                const bundle = await api("agent/ca/backup", { passphrase });
+                const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+                const a = document.createElement("a");
+                const url = URL.createObjectURL(blob);
+                a.href = url;
+                a.download = `hwmonitoring-agent-ca-${ca.ca_id || "backup"}.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                $("caBackupPass").value = "";
+                $("caBackupMsg").style.color = "#13d389";
+                $("caBackupMsg").textContent = "Backup CA terenkripsi berhasil diunduh. Simpan di luar server bersama AGENT_CA_MASTER_KEY.";
+              } catch (err) { $("mtlsErr").textContent = err.message; }
+            };
+          }
+          $("content").querySelectorAll("[data-revoke-uuid]").forEach((btn) => {
+            btn.onclick = async () => {
+              const uuid = btn.dataset.revokeUuid;
+              if (!confirm(`Revoke sertifikat mTLS untuk ${uuid}?`)) return;
+              try {
+                await api(`agent/registrations/${encodeURIComponent(uuid)}/revoke`, {});
+                await showAgentMtls();
+              } catch (err) { $("mtlsErr").textContent = err.message; }
+            };
+          });
+          if (!$("modal").open) $("modal").showModal();
+        } catch (e) { $("error").textContent = e.message; }
+      }
+      function parseCsvLine(line) {
+        const out = [];
+        let cur = "", q = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (q && line[i + 1] === '"') { cur += '"'; i++; }
+            else q = !q;
+          } else if ((ch === "," || ch === ";") && !q) {
+            out.push(cur.trim()); cur = "";
+          } else cur += ch;
+        }
+        out.push(cur.trim());
+        return out;
+      }
+      function parseImportText(raw, fallbackSite, defaultAgentType) {
+        const text = raw.trim();
+        if (!text) return [];
+        if (text.startsWith("[") || text.startsWith("{")) {
+          const parsed = JSON.parse(text);
+          const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed.hosts) ? parsed.hosts : Array.isArray(parsed.value) ? parsed.value : [];
+          return list.map((it) => {
+            if (it && it.id && it.extensions) {
+              const attrs = it.extensions.attributes || {};
+              const folder = String(it.extensions.folder || "").replace(/^[/~\s]+|[/~\s]+$/g, "");
+              const seg = folder.split(/[/~]/).filter(Boolean).pop() || fallbackSite;
+              return {
+                site: seg,
+                host: String(it.id).trim(),
+                alias: String(attrs.alias || "").trim(),
+                pull_address: String(attrs.ipaddress || "").trim(),
+                parent_host: String((attrs.parents || [])[0] || "").trim(),
+                mode: "pull",
+                agent_type: defaultAgentType,
+                status: "enabled",
+              };
+            }
+            const at = String(it.agent_type || defaultAgentType).trim().toLowerCase();
+            return {
+              site: String(it.site || fallbackSite).trim(),
+              host: String(it.host || it.hostname || "").trim(),
+              alias: String(it.alias || "").trim(),
+              pull_address: String(it.pull_address || it.ip || it.ipaddress || "").trim(),
+              parent_host: String(it.parent_host || it.parent || "").trim(),
+              mode: String(it.mode || "pull").trim().toLowerCase(),
+              agent_type: ["rustmon", "cmk", "cmk-mtls", "snmpv3"].includes(at) ? at : defaultAgentType,
+              status: String(it.status || "enabled").trim().toLowerCase(),
+            };
+          }).filter((h) => h.host);
+        }
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (!lines.length) return [];
+        const first = parseCsvLine(lines[0]).map((c) => c.toLowerCase());
+        const hasHeader = first.includes("host") || first.includes("hostname");
+        const start = hasHeader ? 1 : 0;
+        const col = (arr, names, idx) => {
+          if (hasHeader) {
+            for (const n of names) { const i = first.indexOf(n); if (i >= 0) return (arr[i] || "").trim(); }
+            return "";
+          }
+          return (arr[idx] || "").trim();
+        };
+        const out = [];
+        for (let i = start; i < lines.length; i++) {
+          const cols = parseCsvLine(lines[i]);
+          const host = col(cols, ["host", "hostname"], 1);
+          if (!host) continue;
+          const at = (col(cols, ["agent_type", "agent"], 4) || defaultAgentType).toLowerCase();
+          out.push({
+            site: col(cols, ["site", "folder"], 0) || fallbackSite,
+            host,
+            alias: col(cols, ["alias"], 2),
+            pull_address: col(cols, ["ip", "ipaddress", "pull_address", "address"], 3),
+            agent_type: ["rustmon", "cmk", "cmk-mtls", "snmpv3"].includes(at) ? at : defaultAgentType,
+            parent_host: col(cols, ["parent_host", "parent"], 5),
+            mode: (col(cols, ["mode"], 6) || "pull").toLowerCase(),
+            status: (col(cols, ["status"], 7) || "enabled").toLowerCase(),
+          });
+        }
+        return out;
+      }
+      function showImportCheckmk() {
+        let preview = [];
+        const renderPreview = () => {
+          const wrap = $("impPreview");
+          if (!preview.length) { wrap.innerHTML = ""; return; }
+          const rows = preview.slice(0, 100).map((h, i) => `<tr>
+            <td>${esc(h.site)}</td><td><strong>${esc(h.host)}</strong></td><td>${esc(h.alias || "-")}</td>
+            <td><code>${esc(h.pull_address || "-")}</code></td>
+            <td><select data-imp-idx="${i}" aria-label="Tipe agent">
+              <option value="cmk-mtls" ${h.agent_type === "cmk-mtls" ? "selected" : ""}>cmk-mtls</option>
+              <option value="cmk" ${h.agent_type === "cmk" ? "selected" : ""}>cmk (6556)</option>
+              <option value="snmpv3" ${h.agent_type === "snmpv3" ? "selected" : ""}>snmpv3</option>
+              <option value="rustmon" ${h.agent_type === "rustmon" ? "selected" : ""}>rustmon</option>
+            </select></td>
+            <td>${esc(h.parent_host || "-")}</td></tr>`).join("");
+          const more = preview.length > 100 ? `<p class="muted">Menampilkan 100 dari ${preview.length} host.</p>` : "";
+          wrap.innerHTML = `<div class="row" style="margin:8px 0"><strong>Preview (${preview.length} host siap diimpor)</strong><button type="button" class="green end" id="impCommitBtn">Import semua ke PostgreSQL</button></div>
+            <div class="scroll" style="max-height:240px"><table><thead><tr><th>Site</th><th>Host</th><th>Alias</th><th>IP / Endpoint</th><th>Tipe Agent</th><th>Parent</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`;
+          wrap.querySelectorAll("[data-imp-idx]").forEach((sel) => {
+            sel.onchange = () => { preview[Number(sel.dataset.impIdx)].agent_type = sel.value; };
+          });
+          $("impCommitBtn").onclick = async () => {
+            $("impCommitBtn").disabled = true;
+            $("impMsg").textContent = "Mengimpor...";
+            let imported = 0, updated = 0, skipped = 0, errs = [];
+            try {
+              for (let i = 0; i < preview.length; i += 500) {
+                const res = await api("hosts/import", { hosts: preview.slice(i, i + 500) });
+                imported += res.imported || 0;
+                updated += res.updated || 0;
+                skipped += res.skipped || 0;
+                (res.errors || []).forEach((e) => errs.push(`#${e.row + i} ${e.host}: ${e.error}`));
+              }
+              $("impMsg").innerHTML = `<div class="connResult ${skipped ? "err" : "ok"}">Selesai: <b>${imported}</b> baru, <b>${updated}</b> diperbarui, <b>${skipped}</b> dilewati.${errs.length ? "<br><small>" + esc(errs.slice(0, 8).join(" | ")) + "</small>" : ""}</div>`;
+              await hosts();
+            } catch (err) {
+              $("impMsg").innerHTML = `<div class="connResult err">${esc(err.message)}</div>`;
+            } finally { $("impCommitBtn").disabled = false; }
+          };
+        };
+        $("content").innerHTML = `<h2>Import Host dari Checkmk Raw</h2>
+          <p class="muted">Simpan permanen daftar host ke PostgreSQL <code>monitored_hosts</code> agar tetap ada meski Checkmk Raw dimatikan. Pilih <code>cmk-mtls</code> untuk PC yang akan didaftarkan ke Agent Receiver port 8001, atau <code>cmk</code> untuk TCP 6556 polos.</p>
+          <h3>A. Tarik Sekali dari Checkmk REST API</h3>
+          <form id="impApiForm" class="hostFields" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+            <label>Base URL (tanpa path /site)<input id="impBaseUrl" required placeholder="http://192.168.55.112:8081"></label>
+            <label>Site Checkmk<input id="impCmkSite" required value="cmk"></label>
+            <label>User Automation / Admin<input id="impUser" required value="cmkadmin"></label>
+            <label>Automation Secret<input id="impSecret" type="password" required autocomplete="off"></label>
+            <label>Site Fallback<input id="impFallbackSite" value="default"></label>
+            <label>Tipe Agent Default<select id="impDefaultType"><option value="cmk-mtls">cmk-mtls (Agent Receiver 8001)</option><option value="cmk">cmk (TCP 6556 polos)</option></select></label>
+            <button type="submit" class="chip active" style="grid-column:span 2">Tarik daftar host dari Checkmk API</button>
+          </form>
+          <h3>B. Paste atau Upload CSV / JSON</h3>
+          <p class="muted" style="margin:0 0 6px">Format CSV: <code>site,host,alias,ip,agent_type,parent_host</code> (header opsional). JSON mendukung array <code>[{site,host,alias,pull_address}]</code> atau ekspor mentah Checkmk <code>{value:[...]}</code>.</p>
+          <input type="file" id="impFile" accept=".csv,.json,.txt" style="margin-bottom:6px">
+          <textarea id="impText" rows="5" style="width:100%;font-family:monospace;font-size:12px" placeholder="MADIUN,BCPMDN-HCDANIAR,HCBP MADIUN,192.168.47.65,cmk-mtls"></textarea>
+          <div class="row" style="margin-top:6px"><button type="button" class="chip" id="impParseBtn">Parse &amp; Preview</button></div>
+          <div id="impMsg" style="margin-top:8px"></div>
+          <div id="impPreview"></div>`;
+        $("impFile").onchange = async () => {
+          const f = $("impFile").files && $("impFile").files[0];
+          if (f) $("impText").value = await f.text();
+        };
+        $("impApiForm").onsubmit = async (e) => {
+          e.preventDefault();
+          $("impMsg").innerHTML = '<div class="connResult">Menghubungi Checkmk REST API...</div>';
+          try {
+            const res = await api("hosts/import/checkmk-api", {
+              base_url: $("impBaseUrl").value.trim(),
+              site_name: $("impCmkSite").value.trim(),
+              username: $("impUser").value.trim(),
+              secret: $("impSecret").value,
+              default_site: $("impFallbackSite").value.trim() || "default",
+              default_agent_type: $("impDefaultType").value,
+            });
+            if (!res.ok) {
+              $("impMsg").innerHTML = `<div class="connResult err">${esc(res.error || "Gagal menarik dari Checkmk API")}</div>`;
+              return;
+            }
+            preview = res.hosts || [];
+            $("impMsg").innerHTML = `<div class="connResult ok">Ditarik ${preview.length} host dari Checkmk. Cek tipe agent lalu klik Import.</div>`;
+            renderPreview();
+          } catch (err) {
+            $("impMsg").innerHTML = `<div class="connResult err">${esc(err.message)}</div>`;
+          }
+        };
+        $("impParseBtn").onclick = () => {
+          try {
+            preview = parseImportText($("impText").value, $("impFallbackSite").value.trim() || "default", $("impDefaultType").value);
+            $("impMsg").innerHTML = preview.length
+              ? `<div class="connResult ok">${preview.length} host siap diimpor.</div>`
+              : '<div class="connResult err">Tidak ada baris host yang terbaca.</div>';
+            renderPreview();
+          } catch (err) {
+            $("impMsg").innerHTML = `<div class="connResult err">Format JSON/CSV tidak valid: ${esc(err.message)}</div>`;
+          }
+        };
+        if (!$("modal").open) $("modal").showModal();
       }
       async function refreshPendingBadge() {
         try {

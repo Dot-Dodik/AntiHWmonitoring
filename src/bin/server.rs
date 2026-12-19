@@ -864,6 +864,10 @@ async fn main() {
             "/api/hosts/test-connection",
             post(management::test_connection),
         )
+        .route(
+            "/api/hosts/import/checkmk-api",
+            post(management::fetch_checkmk_hosts),
+        )
         .route("/api/host-changes", post(management::host_changes))
         .route(
             "/api/hosts/{id}",
@@ -1094,6 +1098,15 @@ async fn main() {
         .route("/api/ingest", post(ingest))
         .route("/api/replay", post(replay))
         .layer(DefaultBodyLimit::max(16384))
+        .merge(
+            Router::new()
+                .route("/api/hosts/import", post(management::import_hosts))
+                .route_layer(axum::middleware::from_fn_with_state(
+                    a.clone(),
+                    identity::guard,
+                ))
+                .layer(DefaultBodyLimit::max(262_144)),
+        )
         .merge(
             Router::new()
                 .route("/api/ingest/batch", post(ingest_batch))

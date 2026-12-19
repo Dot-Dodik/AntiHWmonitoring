@@ -635,6 +635,360 @@ pub async fn delete_host(
 }
 
 #[derive(Deserialize)]
+pub struct HostImportItem {
+    site: String,
+    host: String,
+    #[serde(default)]
+    alias: String,
+    #[serde(default)]
+    parent_host: String,
+    #[serde(default = "default_import_mode")]
+    mode: String,
+    #[serde(default = "default_import_agent_type")]
+    agent_type: String,
+    #[serde(default)]
+    pull_address: String,
+    #[serde(default = "default_import_status")]
+    status: String,
+}
+fn default_import_mode() -> String {
+    "pull".to_string()
+}
+fn default_import_agent_type() -> String {
+    "cmk-mtls".to_string()
+}
+fn default_import_status() -> String {
+    "enabled".to_string()
+}
+
+#[derive(Deserialize)]
+pub struct HostImportRequest {
+    hosts: Vec<HostImportItem>,
+}
+
+pub async fn import_hosts(
+    State(a): Shared,
+    Extension(user): Extension<User>,
+    Json(req): Json<HostImportRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    if req.hosts.is_empty() || req.hosts.len() > 500 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let mut imported = 0usize;
+    let mut updated = 0usize;
+    let mut errors: Vec<Value> = Vec::new();
+    let writer = a.writers.next();
+    for (idx, it) in req.hosts.iter().enumerate() {
+        let site = it.site.trim();
+        let host = it.host.trim();
+        let alias = it.alias.trim();
+        let parent_host = it.parent_host.trim();
+        let mode = it.mode.trim();
+        let agent_type = it.agent_type.trim();
+        let status = it.status.trim();
+        let fail = |msg: &str, errs: &mut Vec<Value>| {
+            errs.push(serde_json::json!({ "row": idx + 1, "host": host, "error": msg }));
+        };
+        if !valid_id(site) || !valid_id(host) {
+            fail(
+                "Site/Host name tidak valid (ASCII huruf, angka, ., _, -)",
+                &mut errors,
+            );
+            continue;
+        }
+        if alias.len() > 200 {
+            fail("Alias maksimal 200 karakter", &mut errors);
+            continue;
+        }
+        if !parent_host.is_empty() && (!valid_id(parent_host) || parent_host == host) {
+            fail("Parent host tidak valid", &mut errors);
+            continue;
+        }
+        if !matches!(mode, "push" | "pull" | "hybrid")
+            || !matches!(status, "enabled" | "paused" | "archived")
+            || !matches!(agent_type, "rustmon" | "cmk" | "cmk-mtls" | "snmpv3")
+        {
+            fail("mode/status/agent_type tidak valid", &mut errors);
+            continue;
+        }
+        let Some(norm_pull) = validate_and_normalize_pull(agent_type, &it.pull_address) else {
+            fail(
+                "IPv4 / Host:Port tidak valid (BMS/CMK/SNMPv3 wajib IP privat LAN)",
+                &mut errors,
+            );
+            continue;
+        };
+        if mode != "push" && status == "enabled" && norm_pull.is_empty() {
+            fail(
+                "IPv4 / Host:Port wajib diisi untuk mode pull/hybrid",
+                &mut errors,
+            );
+            continue;
+        }
+        let row = writer
+            .db
+            .query_one(
+                "INSERT INTO monitored_hosts(site, host, alias, mode, status, parent_host, agent_type, pull_address)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (site, host) DO UPDATE SET
+                   alias = CASE WHEN EXCLUDED.alias <> '' THEN EXCLUDED.alias ELSE monitored_hosts.alias END,
+                   parent_host = CASE WHEN EXCLUDED.parent_host <> '' THEN EXCLUDED.parent_host ELSE monitored_hosts.parent_host END,
+                   mode = EXCLUDED.mode,
+                   status = EXCLUDED.status,
+                   agent_type = EXCLUDED.agent_type,
+                   pull_address = CASE WHEN EXCLUDED.pull_address <> '' THEN EXCLUDED.pull_address ELSE monitored_hosts.pull_address END,
+                   revision = monitored_hosts.revision + 1
+                 RETURNING (xmax = 0) AS inserted",
+                &[&site, &host, &alias, &mode, &status, &parent_host, &agent_type, &norm_pull],
+            )
+            .await
+            .map_err(db_err)?;
+        let inserted: bool = row.get(0);
+        if inserted {
+            imported += 1;
+        } else {
+            updated += 1;
+        }
+    }
+    a.ultimate.invalidate_cache();
+    let skipped = errors.len();
+    Ok(Json(serde_json::json!({
+        "imported": imported,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct CheckmkApiFetchRequest {
+    base_url: String,
+    site_name: String,
+    username: String,
+    secret: String,
+    #[serde(default)]
+    default_site: String,
+    #[serde(default = "default_import_agent_type")]
+    default_agent_type: String,
+}
+
+fn clean_site_from_folder(folder: &str, fallback: &str) -> String {
+    let seg = folder
+        .trim_matches(|c: char| c == '/' || c == '~' || c.is_whitespace())
+        .split(['/', '~'])
+        .rfind(|s| !s.is_empty())
+        .unwrap_or("");
+    let cleaned: String = seg
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string();
+    if valid_id(&cleaned) {
+        cleaned
+    } else if valid_id(fallback) {
+        fallback.to_string()
+    } else {
+        "default".to_string()
+    }
+}
+
+fn validate_checkmk_base_url(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let trimmed = raw.trim().trim_end_matches('/');
+    let (scheme, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        ("https", r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        return None;
+    };
+    if rest.contains(['/', '?', '#', '@', '\\']) || rest.chars().any(char::is_control) {
+        return None;
+    }
+    let (host, port_opt) = match rest.split_once(':') {
+        Some((h, p)) => (h, Some(p.parse::<u16>().ok().filter(|&n| n > 0)?)),
+        None => (rest, None),
+    };
+    if scheme == "http" {
+        let ip: std::net::Ipv4Addr = host.parse().ok()?;
+        if !(ip.is_private() || ip.is_loopback()) {
+            return None;
+        }
+    } else if !valid_id(host) || host == "169.254.169.254" {
+        return None;
+    }
+    Some(match port_opt {
+        Some(p) => format!("{scheme}://{host}:{p}"),
+        None => format!("{scheme}://{host}"),
+    })
+}
+
+fn curl_escape_config(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+pub async fn fetch_checkmk_hosts(
+    Extension(user): Extension<User>,
+    Json(req): Json<CheckmkApiFetchRequest>,
+) -> Result<Json<Value>> {
+    user.require(Role::Admin)?;
+    let Some(base_url) = validate_checkmk_base_url(&req.base_url) else {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": "URL Checkmk tidak valid (HTTP wajib IP privat LAN seperti http://192.168.55.112:8081, atau gunakan HTTPS)."
+        })));
+    };
+    let site_name = req.site_name.trim();
+    if !valid_id(site_name)
+        || req.username.trim().is_empty()
+        || req.secret.is_empty()
+        || req.username.chars().any(|c| c.is_control())
+        || req.secret.chars().any(|c| c.is_control())
+        || !matches!(
+            req.default_agent_type.as_str(),
+            "cmk" | "cmk-mtls" | "rustmon" | "snmpv3"
+        )
+    {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": "Parameter site Checkmk, username, secret, atau tipe agent tidak valid."
+        })));
+    }
+    let url =
+        format!("{base_url}/{site_name}/check_mk/api/1.0/domain-types/host_config/collections/all");
+    let auth_header = format!(
+        "Authorization: Bearer {} {}",
+        req.username.trim(),
+        req.secret
+    );
+    let curl_cfg = format!(
+        "url = \"{}\"\nheader = \"Accept: application/json\"\nheader = \"{}\"\n",
+        curl_escape_config(&url),
+        curl_escape_config(&auth_header)
+    );
+    let mut child = tokio::process::Command::new("curl")
+        .args([
+            "--config",
+            "-",
+            "--noproxy",
+            "*",
+            "--max-redirs",
+            "0",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "4194304",
+            "--silent",
+            "--show-error",
+            "--write-out",
+            "\n%{http_code}",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| {
+            rustmon::log_event("ERROR", "import", &format!("spawn curl gagal: {e}"));
+            Code::SERVICE_UNAVAILABLE
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        let _ = stdin.write_all(curl_cfg.as_bytes()).await;
+    }
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|_| Code::BAD_GATEWAY)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": format!("Gagal menghubungi Checkmk API: {}", stderr.trim())
+        })));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (body_text, code_str) = match text.rsplit_once('\n') {
+        Some((b, c)) => (b.trim(), c.trim()),
+        None => (text.trim(), ""),
+    };
+    if code_str != "200" {
+        return Ok(Json(serde_json::json!({
+            "ok": false,
+            "error": format!("Checkmk API mengembalikan HTTP {code_str} (cek site, user automation, dan secret)")
+        })));
+    }
+    let parsed: Value = serde_json::from_str(body_text).map_err(|_| Code::BAD_GATEWAY)?;
+    let items = parsed
+        .get("value")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let fallback_site = if req.default_site.trim().is_empty() {
+        "default"
+    } else {
+        req.default_site.trim()
+    };
+    let hosts: Vec<Value> = items
+        .iter()
+        .filter_map(|v| {
+            let host = v.get("id").and_then(Value::as_str)?.trim();
+            if host.is_empty() {
+                return None;
+            }
+            let ext = v.get("extensions");
+            let folder = ext
+                .and_then(|e| e.get("folder"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let attrs = ext.and_then(|e| e.get("attributes"));
+            let alias = attrs
+                .and_then(|a| a.get("alias"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let ip = attrs
+                .and_then(|a| a.get("ipaddress"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let parent = attrs
+                .and_then(|a| a.get("parents"))
+                .and_then(Value::as_array)
+                .and_then(|p| p.first())
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            Some(serde_json::json!({
+                "site": clean_site_from_folder(folder, fallback_site),
+                "host": host,
+                "alias": alias,
+                "parent_host": parent,
+                "mode": "pull",
+                "agent_type": req.default_agent_type,
+                "pull_address": ip,
+                "status": "enabled",
+            }))
+        })
+        .collect();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "total": hosts.len(),
+        "hosts": hosts,
+    })))
+}
+
+#[derive(Deserialize)]
 pub struct TestConnRequest {
     site: String,
     host: String,
@@ -1390,4 +1744,45 @@ pub async fn reporting(
         .await
         .map_err(db_err)?;
     Ok(Json(row.get(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_and_pull_helpers_validate_boundaries() {
+        assert_eq!(
+            validate_checkmk_base_url("http://192.168.55.112:8081/"),
+            Some("http://192.168.55.112:8081".into())
+        );
+        assert_eq!(
+            validate_checkmk_base_url("https://cmk.example.local"),
+            Some("https://cmk.example.local".into())
+        );
+        assert_eq!(validate_checkmk_base_url("http://169.254.169.254"), None);
+        assert_eq!(validate_checkmk_base_url("http://8.8.8.8:8081"), None);
+        assert_eq!(
+            validate_checkmk_base_url("http://192.168.55.112:8081/cmk"),
+            None
+        );
+        assert_eq!(
+            validate_checkmk_base_url("http://192.168.55.112:8081\n"),
+            None
+        );
+
+        assert_eq!(clean_site_from_folder("/kantor/MADIUN", "cmk"), "MADIUN");
+        assert_eq!(clean_site_from_folder("/", "cmk"), "cmk");
+        assert_eq!(clean_site_from_folder("~", ""), "default");
+
+        assert_eq!(curl_escape_config("a\"b\\c"), "a\\\"b\\\\c");
+        assert_eq!(
+            validate_and_normalize_pull("cmk", "192.168.47.65"),
+            Some("192.168.47.65:6556".into())
+        );
+        assert_eq!(
+            validate_and_normalize_pull("cmk-mtls", "192.168.47.65"),
+            Some("192.168.47.65:6556".into())
+        );
+    }
 }
