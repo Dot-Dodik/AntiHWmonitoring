@@ -3,7 +3,9 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
-  /><title>Checkmk Raw · AntiHWmonitoring v0.3.1</title>
+  />
+  <title>AntiHWmonitoring · RustMon v0.3.1</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d151a'/%3E%3Cpath d='M16 3l10 5.5v11L16 25 6 19.5v-11z' fill='%2313d389' fill-opacity='.18' stroke='%2313d389' stroke-width='2'/%3E%3Cpath d='M9 15h4l2-4 3 8 2-4h3' fill='none' stroke='%2313d389' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <style>
     * { box-sizing: border-box; }
     body {
@@ -398,7 +400,7 @@
     .invTree li { margin: 4px 0; font-size: 13px; }
     pre.cmd { background: #11191d; border: 1px solid #334249; border-radius: 4px; padding: 10px; overflow-x: auto; font-size: 12px; }
 
-    body:not([data-role="admin"]):not([data-role="superadmin"]) :is(#addHost, [data-edit], #editHost, #inventory button, .admin-only),
+    body:not([data-role="admin"]):not([data-role="superadmin"]) :is(#addHost, [data-edit], [data-delete], #editHost, #inventory button, .admin-only),
     body:not([data-role="admin"]):not([data-role="superadmin"]):not([data-role="auditor"]) :is(#audit, #navAudit, .auditor-only),
     body[data-role="viewer"] :is(#ack, #undo, #poll, [data-read], .operator-only),
     body[data-role="auditor"] :is(#ack, #undo, #poll, [data-read], .operator-only) { display: none !important; }
@@ -417,14 +419,32 @@
       #appBody { margin-left: 0; padding: 0 10px 24px; }
       .grid { grid-template-columns: 1fr; }
       .hostGrid { grid-template-columns: 1fr; }
-      #hostForm .hostFields { grid-template-columns: 1fr; }
+    #hostForm .hostFields { grid-template-columns: 1fr; }
     }
+    .brandLogo { width: 22px; height: 22px; flex-shrink: 0; vertical-align: middle; }
+    .btnDanger { background: rgba(255, 77, 87, 0.16); color: #ff8e95; border: 1px solid rgba(255, 77, 87, 0.45); }
+    .btnDanger:hover { background: #ff4d57; color: #fff; }
+    .connResult { margin-top: 8px; padding: 8px 10px; border-radius: 6px; font-size: 12px; }
+    .connResult.ok { background: rgba(19, 211, 137, 0.12); border: 1px solid rgba(19, 211, 137, 0.45); color: #9ff7d4; }
+    .connResult.err { background: rgba(255, 77, 87, 0.12); border: 1px solid rgba(255, 77, 87, 0.45); color: #ffadb2; }
+    .invKv { width: 100%; border-collapse: collapse; margin: 4px 0 8px; font-size: 12px; }
+    .invKv td { padding: 4px 8px; border-bottom: 1px solid #263139; vertical-align: top; }
+    .invKv td:first-child { width: 180px; color: #9eb0ba; font-weight: 600; }
+    .invSub { margin: 8px 0 4px; font-size: 12px; font-weight: 700; color: #13d389; }
+    .invPkgFilter { max-width: 280px; padding: 4px 8px; font-size: 12px; background: #11181d; color: #eef2f3; border: 1px solid #2d3942; border-radius: 4px; }
+    .chartWrap { position: relative; background: #10171c; border: 1px solid #263139; border-radius: 6px; padding: 8px 10px 6px; margin-top: 6px; }
+    .chartStats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; font-size: 11px; color: #9eb0ba; }
+    .chartStats b { color: #eef2f3; font-weight: 700; }
+    .chartWrap svg { display: block; width: 100%; height: auto; cursor: crosshair; }
+    .chartTip { position: absolute; pointer-events: none; z-index: 5; background: rgba(13, 21, 26, 0.96); border: 1px solid #13d389; border-radius: 5px; padding: 5px 8px; font-size: 11px; color: #eef2f3; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,0.45); transform: translate(-50%, -115%); }
+    .pullMeta { font-size: 11px; color: #9eb0ba; display: block; margin-top: 2px; }
+    .svgIcon { width: 13px; height: 13px; vertical-align: -2px; }
   </style>
 
   <body class="loginOnly">
     <nav id="ultimateSidebar" aria-label="Navigasi utama">
       <div class="brand">
-        <span>AntiHWmonitoring</span>
+        <span style="display:flex;align-items:center;gap:6px"><svg class="brandLogo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l10 5.5v11L16 25 6 19.5v-11z" fill="#082018" fill-opacity=".2" stroke="#082018" stroke-width="2.2"/><path d="M9 15h4l2-4 3 8 2-4h3" fill="none" stroke="#082018" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>AntiHWmonitoring</span>
         <small style="color:#082018">v0.3.1</small>
       </div>
       <div class="searchWrap">
@@ -472,7 +492,7 @@
     <main id="appBody">
       <article id="login" class="cmkLoginCard">
         <div class="cmkLoginBrand">
-          <strong>Checkmk Raw · AntiHWmonitoring</strong>
+          <strong style="display:flex;align-items:center;gap:8px"><svg class="brandLogo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0d151a"/><path d="M16 4l10 5.5v11L16 26 6 20.5v-11z" fill="#13d389" fill-opacity=".2" stroke="#13d389" stroke-width="2"/><path d="M9 15.5h4l2-4 3 8 2-4h3" fill="none" stroke="#13d389" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>AntiHWmonitoring</strong>
           <small>v0.3.1</small>
         </div>
         <form class="pad" id="cmkLoginForm">
@@ -806,6 +826,9 @@
         span.textContent = x == null ? "" : String(x);
         return span.innerHTML;
       }
+      function escAttr(x) {
+        return esc(x).replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+      }
       function uid() {
         return "blk-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
       }
@@ -815,7 +838,20 @@
       }
       function hostStateBadge(s) { return badge(s || "DOWN"); }
       function measurement(c) {
-        return c.value == null ? "—" : Number(c.value).toFixed(1) + " " + esc(c.unit || "%");
+        if (c.value == null) return "—";
+        const v = Number(c.value);
+        const u = c.unit || "%";
+        const svc = String(c.service || "").toLowerCase();
+        if (u === "rpm") return Math.round(v).toLocaleString("id-ID") + " rpm";
+        if (u === "s") {
+          if (svc === "uptime" || v >= 120) return fmtDur(v);
+          return Math.round(v) + " dtk";
+        }
+        if (u === "dBm") return v.toFixed(0) + " dBm";
+        if (u === "%") return v.toFixed(1) + " %";
+        if (u === "°C") return v.toFixed(1) + " °C";
+        if (u === "ms") return v.toFixed(1) + " ms";
+        return v.toFixed(1) + " " + esc(u);
       }
       function ring(name, total, nums, names) {
         let a = 0;
@@ -843,7 +879,7 @@
           const err = Error(
             res.status === 401 ? "Username, password, atau token tidak valid"
               : res.status === 409 ? "Data sudah berubah, host duplikat atau konflik admin terakhir. Muat ulang."
-              : res.status === 422 ? "Target pull belum terdaftar di PULL_TARGETS."
+              : res.status === 422 ? "Untuk mode Pull/Hybrid, isi IP/Host target (atau daftarkan di PULL_TARGETS)."
               : res.status === 429 ? "Terlalu banyak percobaan login gagal. Coba beberapa menit lagi."
               : [502, 504].includes(res.status) ? "Agen pull belum merespons. Periksa konfigurasi dan identitas host."
               : "API error " + res.status
@@ -874,9 +910,17 @@
       function renderPerfOMeter(s) {
         if (s.value == null) return '<span class="muted">-</span>';
         const val = Number(s.value);
-        const pct = s.unit === "%" ? Math.max(2, Math.min(100, val)) : Math.max(8, Math.min(100, val > 100 ? (val % 100) : val));
+        const u = s.unit || "%";
+        let pct = 50;
+        if (u === "%") pct = Math.max(2, Math.min(100, val));
+        else if (u === "rpm") pct = Math.max(3, Math.min(100, (val / 6500) * 100));
+        else if (u === "°C") pct = Math.max(3, Math.min(100, val));
+        else if (u === "ms") pct = Math.max(3, Math.min(100, (val / 500) * 100));
+        else if (u === "s") pct = String(s.service || "").toLowerCase() === "uptime" ? 100 : Math.max(8, Math.min(100, (val / 120) * 100));
+        else pct = Math.max(6, Math.min(100, Math.abs(val)));
         const fillColor = s.state === "CRIT" ? "#ff4d57" : s.state === "WARN" ? "#ffde44" : s.state === "UNKNOWN" ? "#e68b2e" : "#13d389";
-        return `<span class="perfMeter"><span class="perfTrack"><span class="perfFill" style="width:${pct.toFixed(1)}%;background:${fillColor}"></span></span><span>${measurement(s)}</span></span>`;
+        const tip = u === "s" ? `${Math.round(val).toLocaleString("id-ID")} detik` : measurement(s);
+        return `<span class="perfMeter" title="${escAttr(tip)}"><span class="perfTrack"><span class="perfFill" style="width:${pct.toFixed(1)}%;background:${fillColor}"></span></span><span>${measurement(s)}</span></span>`;
       }
 
       function renderBreadcrumb(parts) {
@@ -1287,15 +1331,118 @@
         $("hsInvWrap").hidden = tab !== "inventory";
       }
 
+      function fmtBytes(b) {
+        const n = Number(b || 0);
+        if (n <= 0) return "-";
+        if (n >= 1e12) return (n / 1e12).toFixed(2) + " TB";
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + " GB";
+        if (n >= 1e6) return (n / 1e6).toFixed(1) + " MB";
+        return Math.round(n / 1024) + " KB";
+      }
+      function invKvTable(pairs) {
+        const rows = pairs.filter(([, v]) => v != null && String(v).trim() !== "" && String(v).trim() !== "0/0");
+        if (!rows.length) return "";
+        return `<table class="invKv"><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(String(v))}</td></tr>`).join("")}</tbody></table>`;
+      }
+      function filterInvPackages(inp) {
+        const q = (inp.value || "").trim().toLowerCase();
+        const tbl = inp.closest("details").querySelector("tbody");
+        let shown = 0;
+        tbl.querySelectorAll("tr").forEach((tr) => {
+          const hit = !q || tr.dataset.search.includes(q);
+          tr.hidden = !hit;
+          if (hit) shown++;
+        });
+        const cnt = inp.closest("details").querySelector(".pkgCount");
+        if (cnt) cnt.textContent = shown + " tampil";
+      }
       function renderInventorySection(title, data) {
         if (!data || typeof data !== "object" || !Object.keys(data).length) {
           return `<details open><summary>${esc(title)}</summary><p class="pad muted">Belum ada data inventaris.</p></details>`;
         }
-        const items = Object.entries(data).map(([k, v]) => {
-          const valStr = Array.isArray(v) ? v.join(", ") : (typeof v === "object" ? JSON.stringify(v) : String(v));
-          return `<li><strong>${esc(k)}</strong>: ${esc(valStr)}</li>`;
-        }).join("");
-        return `<details open><summary>${esc(title)}</summary><ul>${items}</ul></details>`;
+        let html = "";
+        if (title.includes("Hardware")) {
+          const p = data.processor || {};
+          html += `<div class="invSub">Processor</div>` + invKvTable([
+            ["Model", p.model || data.cpu],
+            ["Arsitektur", p.architecture || data.arch],
+            ["Cores / Threads", (p.cores || p.threads) ? `${p.cores || "-"} core / ${p.threads || "-"} thread` : data.cpu_cores],
+            ["Kecepatan Maks", p.max_mhz ? `${(Number(p.max_mhz) / 1000).toFixed(2)} GHz` : ""],
+            ["Vendor", p.vendor],
+            ["Cache L2 / L3", (p.l2_cache_kb || p.l3_cache_kb) ? `${p.l2_cache_kb || 0} KiB / ${p.l3_cache_kb || 0} KiB` : ""],
+          ]);
+          const m = data.memory || {};
+          const mods = Array.isArray(m.modules) ? m.modules : [];
+          html += `<div class="invSub">Memory (RAM)</div>` + invKvTable([
+            ["Total RAM", (m.total_mb || data.memory_total_mb) ? `${(Number(m.total_mb || data.memory_total_mb) / 1024).toFixed(1)} GiB (${m.total_mb || data.memory_total_mb} MB)` : ""],
+            ["Slot Terpakai", m.total_slots ? `${m.used_slots}/${m.total_slots} ${m.ddr || ""}` : data.ram],
+            ["Merk / Speed", (m.brands || m.speed_mhz) ? `${m.brands || "-"} · ${m.speed_mhz || "-"} MHz` : ""],
+          ]);
+          if (mods.length) {
+            html += `<div class="scroll"><table><thead><tr><th>Ukuran</th><th>Tipe</th><th>Merk</th><th>Kecepatan</th></tr></thead><tbody>` +
+              mods.map((x) => `<tr><td>${esc(x.size)}</td><td>${esc(x.ddr)}</td><td>${esc(x.brand)}</td><td>${x.speed_mhz ? esc(x.speed_mhz + " MHz") : "-"}</td></tr>`).join("") + `</tbody></table></div>`;
+          }
+          const sys = data.system || {}, bios = data.bios || {};
+          if (sys.manufacturer || sys.model || bios.version) {
+            html += `<div class="invSub">System &amp; BIOS</div>` + invKvTable([
+              ["Manufacturer", sys.manufacturer], ["Model", sys.model], ["Serial Number", sys.serial || bios.serial],
+              ["BIOS Vendor", bios.vendor], ["BIOS Version", bios.version],
+            ]);
+          }
+          const devs = Array.isArray(data.storage_devices) ? data.storage_devices : [];
+          if (devs.length) {
+            html += `<div class="invSub">Storage (${devs.length})</div><div class="scroll"><table><thead><tr><th>Model</th><th>Tipe</th><th>Kapasitas</th><th>Serial</th><th>Health</th><th>Temp</th></tr></thead><tbody>` +
+              devs.map((d) => `<tr><td>${esc(d.model)}</td><td>${esc(d.media_type || d.interface || "-")}</td><td>${esc(d.capacity || fmtBytes(d.size_bytes))}</td><td>${esc(d.serial || "-")}</td><td>${d.health_pct != null ? esc(d.health_pct + "%") : esc(d.smart_status || "-")}</td><td>${d.temp_c ? esc(d.temp_c + " °C") : "-"}</td></tr>`).join("") +
+              `</tbody></table></div>`;
+          } else if (Array.isArray(data.disks) && data.disks.length) {
+            html += `<div class="invSub">Storage</div>` + invKvTable(data.disks.map((d, i) => [`Disk ${i}`, d]));
+          }
+          const gpus = Array.isArray(data.gpu) ? data.gpu : [];
+          if (gpus.length) {
+            html += `<div class="invSub">Graphic Cards</div><div class="scroll"><table><thead><tr><th>Nama</th><th>Driver</th><th>VRAM</th></tr></thead><tbody>` +
+              gpus.map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.driver_version || "-")}</td><td>${fmtBytes(g.memory_bytes)}</td></tr>`).join("") + `</tbody></table></div>`;
+          }
+          const bat = data.battery || {};
+          if (bat.present) {
+            html += `<div class="invSub">Battery</div>` + invKvTable([
+              ["Model", bat.name],
+              ["Design / Full Wh", (bat.design_wh > 0 || bat.full_wh > 0) ? `${Number(bat.design_wh).toFixed(1)} Wh / ${Number(bat.full_wh).toFixed(1)} Wh` : "Tidak terbaca"],
+              ["Cycle Count", bat.cycle_count > 0 ? bat.cycle_count : ""],
+            ]);
+          }
+          const nics = Array.isArray(data.network_adapters) ? data.network_adapters : [];
+          if (nics.length) {
+            html += `<div class="invSub">Network Adapters</div><div class="scroll"><table><thead><tr><th>Adapter</th><th>IPv4</th><th>RX Total</th><th>TX Total</th></tr></thead><tbody>` +
+              nics.map((n) => `<tr><td>${esc(n.name)}</td><td>${esc(n.ip)}</td><td>${fmtBytes(n.rx)}</td><td>${fmtBytes(n.tx)}</td></tr>`).join("") + `</tbody></table></div>`;
+          } else if (Array.isArray(data.network) && data.network.length) {
+            html += `<div class="invSub">Network</div>` + invKvTable(data.network.map((n, i) => [`NIC ${i}`, n]));
+          }
+        } else {
+          html += `<div class="invSub">Sistem Operasi &amp; Agen</div>` + invKvTable([
+            ["Operating System", data.os],
+            ["Version", data.version],
+            ["Build", data.build],
+            ["Arsitektur", data.arch],
+            ["Install Date", data.install_date],
+            ["License", data.license],
+            ["Office", data.office],
+            ["Remote Access", data.remote_access],
+            ["Agent Version", data.agent_version || data.checkmk_version],
+            ["Adapter", data.adapter],
+          ]);
+          const pkgs = Array.isArray(data.packages) ? data.packages : [];
+          if (pkgs.length) {
+            html += `<div class="row" style="margin:10px 0 6px"><span class="invSub" style="margin:0">Software Packages (${pkgs.length})</span><input class="invPkgFilter" placeholder="Cari aplikasi, publisher, versi..." oninput="filterInvPackages(this)" /><small class="muted pkgCount end">${pkgs.length} tampil</small></div>` +
+              `<div class="scroll" style="max-height:380px;overflow:auto"><table><thead><tr><th>Name</th><th>Version</th><th>Publisher</th><th>Install Date</th><th>Size</th><th>Path</th></tr></thead><tbody>` +
+              pkgs.map((p) => {
+                const srch = `${p.name || ""} ${p.version || ""} ${p.publisher || ""} ${p.path || ""}`.toLowerCase();
+                return `<tr data-search="${escAttr(srch)}"><td><strong>${esc(p.name || "-")}</strong></td><td>${esc(p.version || "-")}</td><td>${esc(p.publisher || "-")}</td><td>${esc(p.install_date || "-")}</td><td>${p.size_kb ? esc(Number(p.size_kb).toLocaleString("id-ID") + " KB") : "-"}</td><td style="font-size:11px;color:#9eb0ba">${esc(p.path || "-")}</td></tr>`;
+              }).join("") + `</tbody></table></div>`;
+          } else {
+            html += `<p class="muted" style="margin-top:8px">Daftar software terinstall belum diterima (menunggu agen v0.3.1+ terbaru atau pull BMS/Checkmk Agent dengan section <code>win_reg_uninstall</code>).</p>`;
+          }
+        }
+        return `<details open><summary>${esc(title)}</summary><div style="padding:6px 10px">${html}</div></details>`;
       }
 
       async function loadHostServices(hostId) {
@@ -1375,7 +1522,7 @@
               <small class="muted">${st.count ? `Min ${st.min} · Avg ${st.avg} · Max ${st.max} (${st.count} titik)` : "Belum ada data sampel"}</small>
               <button type="button" class="chip end" onclick="event.stopPropagation();detail(${id})">Rule, ACK &amp; Event History</button>
             </div>
-            <div style="max-width:720px">${chart(s.points || [], s.unit || unit || "%")}</div>
+            <div style="max-width:780px">${chart(s.points || [], s.unit || unit || "%", { service: tr.querySelector("td:nth-child(2) strong")?.textContent || "" })}</div>
           </td>`;
         } catch (err) {
           gRow.innerHTML = `<td colspan="7" class="err">${esc(err.message)}</td>`;
@@ -2085,21 +2232,88 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         } catch (e) { $("error").textContent = e.message; }
       }
 
-      function chart(points, unit) {
-        if (!points.length) return "<p>Belum ada sampel.</p>";
-        const values = points.map((p) => p.value);
-        const lo = unit === "%" ? 0 : Math.min(...values, 0);
-        const hi = unit === "%" ? 100 : Math.max(...values, 0, lo + 1);
-        const xy = points.map((s, i) => [36 + (i * 468) / Math.max(1, points.length - 1), 120 - (100 * (s.value - lo)) / (hi - lo)]);
-        return (
-          '<svg viewBox="0 0 520 150"><g fill="#bcd0db" font-size="11">' +
-          [0, 50, 100].map((n) => '<text x="6" y="' + (124 - n) + '">' + Number((lo + (n * (hi - lo)) / 100).toPrecision(3)) + '</text><path stroke="#334046" stroke-dasharray="3,4" d="M36 ' + (120 - n) + 'H504"/>').join("") +
-          '<text x="36" y="140">' + new Date(typeof points[0].ts === "number" ? points[0].ts * 1000 : points[0].ts).toLocaleTimeString() +
-          '</text><text text-anchor="end" x="504" y="140">' + new Date(typeof points.at(-1).ts === "number" ? points.at(-1).ts * 1000 : points.at(-1).ts).toLocaleTimeString() +
-          '</text></g><polyline stroke="#24d693" stroke-width="2" fill="none" points="' + xy.join(" ") + '"/>' +
-          xy.map(([x, y], i) => '<circle cx="' + x + '" cy="' + y + '" r="2" fill="#24d693"><title>' + new Date(typeof points[i].ts === "number" ? points[i].ts * 1000 : points[i].ts).toLocaleString() + " · " + measurement({ value: points[i].value, unit }) + "</title></circle>").join("") +
-          "</svg>"
-        );
+      function chart(points, unit, opts = {}) {
+        if (!points.length) return "<p class='muted'>Belum ada sampel.</p>";
+        const svc = opts.service || "";
+        const values = points.map((p) => Number(p.value));
+        const rawMin = Math.min(...values);
+        const rawMax = Math.max(...values);
+        const avg = values.reduce((a, b) => a + b, 0) / values.length;
+        const last = values[values.length - 1];
+        const warn = opts.warn != null && Number.isFinite(Number(opts.warn)) ? Number(opts.warn) : null;
+        const crit = opts.crit != null && Number.isFinite(Number(opts.crit)) ? Number(opts.crit) : null;
+        let lo = unit === "%" ? 0 : Math.min(rawMin, warn ?? rawMin, crit ?? rawMin);
+        let hi = unit === "%" ? 100 : Math.max(rawMax, warn ?? rawMax, crit ?? rawMax);
+        if (unit !== "%") {
+          const span = Math.max(1, hi - lo);
+          lo = Math.max(0, lo - span * 0.1);
+          hi = hi + span * 0.12;
+          if (unit === "dBm") { lo = Math.min(rawMin, warn ?? rawMin, crit ?? rawMin) - 5; hi = Math.max(rawMax, warn ?? rawMax, crit ?? rawMax) + 5; }
+        }
+        const W = 640, H = 175, PL = 56, PR = 18, PT = 14, PB = 28;
+        const PW = W - PL - PR, PH = H - PT - PB;
+        const toX = (i) => PL + (i * PW) / Math.max(1, points.length - 1);
+        const toY = (v) => PT + PH - ((v - lo) * PH) / Math.max(0.0001, hi - lo);
+        const xy = points.map((p, i) => [toX(i), toY(Number(p.value))]);
+        const linePath = xy.map(([x, y], i) => (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1)).join(" ");
+        const areaPath = linePath + ` L${xy.at(-1)[0].toFixed(1)} ${(PT + PH).toFixed(1)} L${xy[0][0].toFixed(1)} ${(PT + PH).toFixed(1)} Z`;
+        const gid = "cg_" + Math.random().toString(36).slice(2, 8);
+        const tsMs = (p) => typeof p.ts === "number" ? p.ts * 1000 : new Date(p.ts).getTime();
+        const midPt = points[Math.floor(points.length / 2)];
+        const fmtTick = (v) => unit === "rpm" ? Math.round(v).toLocaleString("id-ID") : unit === "s" && (svc.toLowerCase() === "uptime" || v >= 120) ? fmtDur(v) : Number(v.toPrecision(3)).toString();
+        const threshLine = (val, color, lbl) => {
+          if (val == null || val < lo || val > hi) return "";
+          const y = toY(val).toFixed(1);
+          return `<line x1="${PL}" x2="${W - PR}" y1="${y}" y2="${y}" stroke="${color}" stroke-width="1" stroke-dasharray="4,4" opacity="0.85"/><text x="${W - PR - 2}" y="${Number(y) - 3}" text-anchor="end" fill="${color}" font-size="9.5">${lbl} ${esc(fmtTick(val))}</text>`;
+        };
+        const payload = escAttr(JSON.stringify(points.map((p) => ({ t: tsMs(p), v: Number(p.value), st: p.state || "" }))));
+        const unitLabel = unit === "s" && svc.toLowerCase() === "uptime" ? "" : (" " + esc(unit));
+        return `<div class="chartWrap" data-unit="${esc(unit)}" data-svc="${esc(svc)}" data-lo="${lo}" data-hi="${hi}" data-pts="${payload}" onmousemove="hoverChart(event,this)" onmouseleave="leaveChart(this)">` +
+          `<div class="chartStats"><span>Min <b>${measurement({ value: rawMin, unit, service: svc })}</b></span><span>Avg <b>${measurement({ value: avg, unit, service: svc })}</b></span><span>Max <b>${measurement({ value: rawMax, unit, service: svc })}</b></span><span>Last <b>${measurement({ value: last, unit, service: svc })}</b></span><span class="end">${points.length} titik${unitLabel ? " · satuan " + esc(unit) : ""}</span></div>` +
+          `<svg viewBox="0 0 ${W} ${H}"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#13d389" stop-opacity="0.30"/><stop offset="100%" stop-color="#13d389" stop-opacity="0.02"/></linearGradient></defs>` +
+          `<g fill="#8fa3ad" font-size="10.5">` +
+          [0, 0.25, 0.5, 0.75, 1].map((f) => {
+            const val = lo + f * (hi - lo);
+            const y = toY(val).toFixed(1);
+            return `<text x="${PL - 6}" y="${Number(y) + 3.5}" text-anchor="end">${esc(fmtTick(val))}</text><line x1="${PL}" x2="${W - PR}" y1="${y}" y2="${y}" stroke="#233038" stroke-dasharray="3,4"/>`;
+          }).join("") +
+          `<text x="${PL}" y="${H - 8}">${new Date(tsMs(points[0])).toLocaleTimeString("id-ID")}</text>` +
+          `<text x="${PL + PW / 2}" text-anchor="middle" y="${H - 8}">${new Date(tsMs(midPt)).toLocaleTimeString("id-ID")}</text>` +
+          `<text x="${W - PR}" text-anchor="end" y="${H - 8}">${new Date(tsMs(points.at(-1))).toLocaleTimeString("id-ID")}</text></g>` +
+          threshLine(warn, "#ffde44", "WARN") + threshLine(crit, "#ff4d57", "CRIT") +
+          `<path d="${areaPath}" fill="url(#${gid})"/><path d="${linePath}" stroke="#13d389" stroke-width="2" fill="none"/>` +
+          xy.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.2" fill="${points[i].state === "CRIT" ? "#ff4d57" : points[i].state === "WARN" ? "#ffde44" : "#13d389"}"/>`).join("") +
+          `<line class="chartCross" x1="0" x2="0" y1="${PT}" y2="${PT + PH}" stroke="#9eb0ba" stroke-width="1" stroke-dasharray="2,2" hidden/>` +
+          `<circle class="chartDot" cx="0" cy="0" r="4.5" fill="#13d389" stroke="#0d151a" stroke-width="2" hidden/>` +
+          `</svg><div class="chartTip" hidden></div></div>`;
+      }
+      function hoverChart(e, wrap) {
+        const svg = wrap.querySelector("svg");
+        const pts = JSON.parse(wrap.dataset.pts || "[]");
+        if (!pts.length) return;
+        const rect = svg.getBoundingClientRect();
+        const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const W = 640, H = 175, PL = 56, PR = 18, PT = 14, PB = 28;
+        const PW = W - PL - PR, PH = H - PT - PB;
+        const svgX = relX * W;
+        const idx = Math.max(0, Math.min(pts.length - 1, Math.round(((svgX - PL) / PW) * Math.max(1, pts.length - 1))));
+        const p = pts[idx];
+        const lo = Number(wrap.dataset.lo), hi = Number(wrap.dataset.hi);
+        const cx = PL + (idx * PW) / Math.max(1, pts.length - 1);
+        const cy = PT + PH - ((p.v - lo) * PH) / Math.max(0.0001, hi - lo);
+        const cross = wrap.querySelector(".chartCross"), dot = wrap.querySelector(".chartDot"), tip = wrap.querySelector(".chartTip");
+        cross.setAttribute("x1", cx.toFixed(1)); cross.setAttribute("x2", cx.toFixed(1)); cross.removeAttribute("hidden");
+        dot.setAttribute("cx", cx.toFixed(1)); dot.setAttribute("cy", cy.toFixed(1)); dot.removeAttribute("hidden");
+        tip.innerHTML = `<strong>${measurement({ value: p.v, unit: wrap.dataset.unit, service: wrap.dataset.svc })}</strong>${p.st ? " · " + esc(p.st) : ""}<br><span class="muted">${new Date(p.t).toLocaleString("id-ID")}</span>`;
+        tip.style.left = Math.min(88, Math.max(12, (cx / W) * 100)) + "%";
+        tip.style.top = Math.max(22, (cy / H) * 100) + "%";
+        tip.hidden = false;
+      }
+      function leaveChart(wrap) {
+        const cross = wrap.querySelector(".chartCross"), dot = wrap.querySelector(".chartDot"), tip = wrap.querySelector(".chartTip");
+        if (cross) cross.setAttribute("hidden", "");
+        if (dot) dot.setAttribute("hidden", "");
+        if (tip) tip.hidden = true;
       }
 
       async function inbox(open = false) {
@@ -2185,8 +2399,8 @@ sh scripts/auto-update.sh --install-cron</pre>`;
             '<div class="row" id="rangeBar">' + ["1h", "6h", "24h", "7d", "30d", "90d"].map((r) => `<button type="button" class="chip" data-range="${r}">${r}</button>`).join("") +
             `<button type="button" class="chip" onclick="downloadCheckXlsx(${id}, 1)">Unduh XLSX (24j)</button>` +
             '<button type="button" class="chip end" onclick="openEmbeddedTool(\'export\');$(\'modal\').close()">Buka Excel Exporter →</button></div>' +
-            '<div id="detailChart">' + chart(d.history || [], c.unit || "%") + "</div>" +
-            '<small id="detailChartMeta">Hingga 120 sampel terakhir dalam satuan yang sama</small>' +
+            '<div id="detailChart">' + chart(d.history || [], c.unit || "%", { service: c.service, warn: c.rule_unit === c.unit ? c.rule_warn : null, crit: c.rule_unit === c.unit ? c.rule_crit : null }) + "</div>" +
+            '<small id="detailChartMeta">Arahkan kursor ke grafik untuk melihat detail waktu &amp; nilai</small>' +
             ruleForm(c) +
             (c.state === "OK" ? ""
               : c.ack ? "<p>ACK · " + esc(c.ack) + (c.ack_actor ? " (" + esc(c.ack_actor) + ")" : "") + '</p><button id="undo">Remove acknowledgement</button>'
@@ -2201,10 +2415,10 @@ sh scripts/auto-update.sh --install-cron</pre>`;
                 $("rangeBar").querySelectorAll("[data-range]").forEach((b) => b.classList.remove("active"));
                 btn.classList.add("active");
                 const s = await api("ultimate/checks/" + id + "/series?range=" + btn.dataset.range);
-                $("detailChart").innerHTML = chart(s.points || [], s.unit || "%");
+                $("detailChart").innerHTML = chart(s.points || [], s.unit || "%", { service: c.service, warn: c.rule_unit === c.unit ? c.rule_warn : null, crit: c.rule_unit === c.unit ? c.rule_crit : null });
                 const st = s.stats || {};
                 $("detailChartMeta").textContent = st.count
-                  ? `Rentang ${s.range} (${st.count} titik) · Min ${st.min} · Avg ${st.avg} · Max ${st.max}`
+                  ? `Rentang ${s.range} (${st.count} titik) · Min ${measurement({ value: st.min, unit: s.unit || c.unit, service: c.service })} · Avg ${measurement({ value: st.avg, unit: s.unit || c.unit, service: c.service })} · Max ${measurement({ value: st.max, unit: s.unit || c.unit, service: c.service })}`
                   : `Rentang ${s.range} · Belum ada data pada rentang ini`;
               } catch (err) { $("err").textContent = err.message; }
             };
@@ -2455,8 +2669,9 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           $("hostPrev").disabled = hPage === 0;
           $("hostNext").disabled = result.length < 51;
           $("hostPage").textContent = "Page " + (hPage + 1);
+          const agentLabel = (t) => t === "cmk" ? "BMS/CMK" : t === "cmk-mtls" ? "BMS mTLS" : t === "snmpv3" ? "SNMPv3" : "RustMon";
           $("hostRows").innerHTML = result.slice(0, 50).map((h) =>
-            `<tr data-i="${h.id}"><td><strong>${esc(h.host)}</strong><br><small>${esc(h.alias)}</small></td><td>${esc(h.site)}</td><td>${h.mode.toUpperCase()}</td><td>${h.status} · ${h.freshness}</td><td>${h.active}</td><td>${h.pending}</td><td>${h.vanished}</td><td><input type="checkbox" class="hmCheck admin-only" data-host-id="${h.id}" data-rev="${h.revision}" data-host-name="${esc(h.site)}/${esc(h.host)}" onclick="event.stopPropagation()"> <button class="chip active">Discovery</button> <button class="chip" data-edit>Edit</button></td></tr>`
+            `<tr data-i="${h.id}" data-name="${esc(h.site)}/${esc(h.host)}"><td><strong>${esc(h.host)}</strong><br><small>${esc(h.alias)}</small></td><td>${esc(h.site)}</td><td>${h.mode.toUpperCase()}${h.mode !== "push" ? `<span class="pullMeta">${esc(agentLabel(h.agent_type))}${h.pull_address ? " · " + esc(h.pull_address) : " · env"}</span>` : ""}</td><td>${h.status} · ${h.freshness}</td><td>${h.active}</td><td>${h.pending}</td><td>${h.vanished}</td><td style="white-space:nowrap"><input type="checkbox" class="hmCheck admin-only" data-host-id="${h.id}" data-rev="${h.revision}" data-host-name="${esc(h.site)}/${esc(h.host)}" onclick="event.stopPropagation()"> <button class="chip active">Discovery</button> <button class="chip" data-edit>Edit</button> <button class="chip btnDanger admin-only" data-delete title="Hapus host">Hapus</button></td></tr>`
           ).join("");
           $("hostEmpty").hidden = result.length > 0;
         } catch (e) { hostError(e); }
@@ -2488,24 +2703,86 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         }
       }
       function openHostDialog(html) { $("content").innerHTML = html + '<p role="alert" class="err" id="hostError"></p>'; if (!$("modal").open) $("modal").showModal(); }
-      function editHost(h = { site: "", host: "", alias: "", mode: "push", status: "enabled", parent_host: "" }) {
+      function editHost(h = { site: "", host: "", alias: "", mode: "pull", status: "enabled", parent_host: "", agent_type: "cmk", pull_address: "" }) {
         openHostDialog(`<h2>${h.id ? "Edit host" : "Add host"}</h2>
  <form id="hostForm">
- <div class="hostFields"><label>Site<input id="siteName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+"></label>
- <label>Host<input id="hostName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+"></label></div>
- <div class="hostFields"><label>Alias<input id="alias" maxlength="100"></label>
+ <div class="hostFields"><label>Site<input id="siteName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+" placeholder="KEDIRI"></label>
+ <label>Host name<input id="hostName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+" placeholder="ITMDN"></label></div>
+ <div class="hostFields"><label>Alias<input id="alias" maxlength="100" placeholder="PC Admin / Depo"></label>
  <label>Parent host (opsional)<input id="parentHost" maxlength="100" pattern="[A-Za-z0-9._\\x2d]*"></label></div>
- <div class="hostFields"><label>Mode<select id="mode"><option value="push">Push</option><option value="pull">Pull</option><option value="hybrid">Hybrid</option></select></label>
+ <div class="hostFields"><label>Mode<select id="mode"><option value="push">Push (Agen AntiHWmonitoring)</option><option value="pull">Pull (Tarik dari IP)</option><option value="hybrid">Hybrid (Push + Pull)</option></select></label>
  <label>Status<select id="managedStatus"><option value="enabled">Enabled</option><option value="paused">Paused</option><option value="archived">Archived</option></select></label></div>
- <p class="muted">Gunakan mode yang sama di agen. Isi Parent host agar host otomatis berstatus UNREACHABLE bila induknya DOWN.</p>
- <div class="row"><button class="green">Save host</button>${h.id ? '<button type="button" id="loadHostHist" class="chip admin-only">Riwayat revisi</button>' : ""}</div></form><div id="hostHistOut"></div>`);
-        $("siteName").value = h.site;
-        $("hostName").value = h.host;
+ <div id="pullBox" class="hostFields" style="margin-top:8px;padding:10px;border:1px solid #2d3942;border-radius:6px;background:#11181d">
+   <label>Tipe Agent (Pull)<select id="agentType">
+     <option value="cmk">BMS / Checkmk Agent (TCP 6556 — tanpa install ulang)</option>
+     <option value="cmk-mtls">BMS / Checkmk Agent mTLS (6556)</option>
+     <option value="rustmon">AntiHWmonitoring Pull Agent (HTTP 9876)</option>
+     <option value="snmpv3">SNMPv3 (UDP 161)</option>
+   </select></label>
+   <label>IPv4 Address / Host:Port<input id="pullAddress" maxlength="120" placeholder="192.168.47.126 (port otomatis :6556)"></label>
+ </div>
+ <p class="muted">Untuk PC yang sudah terpasang <strong>BMS Agent / cmkagent-rust</strong>, cukup pilih <strong>Pull</strong> + <strong>BMS / Checkmk Agent (TCP 6556)</strong> lalu masukkan IP seperti di Checkmk Raw.</p>
+ <div id="testConnOut"></div>
+ <div class="row" style="margin-top:10px">
+   <button type="submit" class="green">Save host</button>
+   <button type="button" id="saveAndDiscoverBtn" class="chip active">Save &amp; discover</button>
+   <button type="button" id="testConnBtn" class="chip">Test connection</button>
+   ${h.id ? '<button type="button" id="loadHostHist" class="chip admin-only">Riwayat revisi</button>' : ""}
+   ${h.id ? '<button type="button" id="deleteHostBtn" class="chip btnDanger admin-only end">Hapus host</button>' : ""}
+ </div></form><div id="hostHistOut"></div>`);
+        $("siteName").value = h.site || "";
+        $("hostName").value = h.host || "";
         $("siteName").readOnly = $("hostName").readOnly = !!h.id;
         $("alias").value = h.alias || "";
         $("parentHost").value = h.parent_host || "";
-        $("mode").value = h.mode;
-        $("managedStatus").value = h.status;
+        $("mode").value = h.mode || "pull";
+        $("managedStatus").value = h.status || "enabled";
+        $("agentType").value = h.agent_type || "cmk";
+        $("pullAddress").value = h.pull_address || "";
+        const syncPullUi = () => {
+          const isPull = $("mode").value !== "push";
+          $("pullBox").hidden = !isPull;
+          $("testConnBtn").hidden = !isPull;
+          $("saveAndDiscoverBtn").hidden = !isPull;
+          const t = $("agentType").value;
+          $("pullAddress").placeholder = t === "cmk" ? "192.168.47.126 (otomatis :6556)"
+            : t === "cmk-mtls" ? "192.168.47.126:6556 (opsional #uuid)"
+            : t === "snmpv3" ? "192.168.55.1 (otomatis :161)"
+            : "192.168.47.126:9876";
+        };
+        $("mode").onchange = syncPullUi;
+        $("agentType").onchange = syncPullUi;
+        syncPullUi();
+        $("testConnBtn").onclick = async () => {
+          const out = $("testConnOut");
+          out.innerHTML = '<div class="connResult">Menguji koneksi ke agent...</div>';
+          $("testConnBtn").disabled = true;
+          try {
+            const res = await api("hosts/test-connection", {
+              site: $("siteName").value.trim(),
+              host: $("hostName").value.trim(),
+              agent_type: $("agentType").value,
+              pull_address: $("pullAddress").value.trim(),
+            });
+            if (res.ok) {
+              out.innerHTML = `<div class="connResult ok"><strong>Koneksi BERHASIL</strong> (${esc(res.endpoint)}) · ${esc(res.agent_version || res.agent_type)} · OS: ${esc(res.agent_os || "-")} · <b>${res.metrics_count}</b> service${res.packages_count ? ` · <b>${res.packages_count}</b> software` : ""}<br><small>${esc((res.sample_services || []).join(", "))}</small></div>`;
+            } else {
+              out.innerHTML = `<div class="connResult err"><strong>Koneksi GAGAL:</strong> ${esc(res.error || "tidak diketahui")}</div>`;
+            }
+          } catch (err) {
+            out.innerHTML = `<div class="connResult err"><strong>Error:</strong> ${esc(err.message)}</div>`;
+          } finally { $("testConnBtn").disabled = false; }
+        };
+        if ($("deleteHostBtn")) {
+          $("deleteHostBtn").onclick = async () => {
+            if (!confirm(`Hapus permanen host ${h.site}/${h.host} beserta seluruh service dan riwayat sampelnya?`)) return;
+            try {
+              await api("hosts/" + h.id, null, "DELETE");
+              $("modal").close();
+              await hosts();
+            } catch (err) { hostError(err); }
+          };
+        }
         if ($("loadHostHist")) {
           $("loadHostHist").onclick = async () => {
             try {
@@ -2528,19 +2805,27 @@ sh scripts/auto-update.sh --install-cron</pre>`;
             } catch (err) { hostError(err); }
           };
         }
-        $("hostForm").onsubmit = async (e) => {
-          e.preventDefault();
+        const doSaveHost = async (pollNow) => {
           try {
+            const mode = $("mode").value;
             const row = await api("hosts", {
               id: h.id, revision: h.revision,
               site: $("siteName").value.trim(), host: $("hostName").value.trim(),
               alias: $("alias").value.trim(), parent_host: $("parentHost").value.trim(),
-              mode: $("mode").value, status: $("managedStatus").value,
+              mode, status: $("managedStatus").value,
+              agent_type: mode === "push" ? "rustmon" : $("agentType").value,
+              pull_address: mode === "push" ? "" : $("pullAddress").value.trim(),
             });
+            if (pollNow && mode !== "push" && row.status === "enabled") {
+              try { await api("hosts/" + row.id + "/poll", {}); }
+              catch (pe) { $("testConnOut").innerHTML = `<div class="connResult err">Host tersimpan, namun pull awal gagal: ${esc(pe.message)}</div>`; }
+            }
             await hosts();
             await discover(row.id);
           } catch (err) { hostError(err); }
         };
+        $("hostForm").onsubmit = (e) => { e.preventDefault(); doSaveHost(false); };
+        $("saveAndDiscoverBtn").onclick = () => doSaveHost(true);
       }
       function saveCsv(rows) {
         const keys = ["site","host","alias","status","mode","health","last_seen","active","pending","ignored","samples","ok_pct","last_problem"];
@@ -2671,7 +2956,18 @@ sh scripts/auto-update.sh --install-cron</pre>`;
           } catch (err) { hostError(err); }
         };
       }
-      $("hostRows").onclick = (e) => { if (e.target.closest(".hmCheck")) return; const tr = e.target.closest("tr"); if (tr) discover(tr.dataset.i, e.target.hasAttribute("data-edit")); };
+      $("hostRows").onclick = async (e) => {
+        if (e.target.closest(".hmCheck")) return;
+        const tr = e.target.closest("tr");
+        if (!tr) return;
+        if (e.target.hasAttribute("data-delete")) {
+          if (!confirm(`Hapus permanen host ${tr.dataset.name || "#" + tr.dataset.i} beserta seluruh service dan sampelnya?`)) return;
+          try { await api("hosts/" + tr.dataset.i, null, "DELETE"); await hosts(); }
+          catch (err) { hostError(err); }
+          return;
+        }
+        discover(tr.dataset.i, e.target.hasAttribute("data-edit"));
+      };
       $("hostQ").oninput = () => { hPage = 0; clearTimeout(hTimer); hTimer = setTimeout(hosts, 250); };
       $("hostStatus").onchange = () => { hPage = 0; hosts(); };
       $("hostPrev").onclick = () => { hPage--; hosts(); };
