@@ -488,7 +488,8 @@ pub fn build_ping_targets(gateway: &str) -> Vec<PingTarget> {
             crit_ms: 300.0,
         });
     }
-    let configured = env::var("PING_TARGETS").unwrap_or_else(|_| "8.8.8.8".to_string());
+    let configured =
+        env::var("PING_TARGETS").unwrap_or_else(|_| "192.168.122.10,8.8.8.8".to_string());
     for raw in configured
         .split(',')
         .map(str::trim)
@@ -916,13 +917,25 @@ pub fn build_inventory_json(
         .take(4)
         .map(|n| format!("{}: {}", n.name, n.ip))
         .collect();
+    let ram_label = if static_hw.ram_total_slots > 0 {
+        format!(
+            "{}/{} Slot {} {} {}",
+            static_hw.ram_used_slots,
+            static_hw.ram_total_slots,
+            static_hw.ram_ddr,
+            static_hw.ram_brands,
+            static_hw.ram_sizes
+        )
+    } else {
+        format!("{:.1} GiB", mem_total_mb as f64 / 1024.0)
+    };
     json!({
         "hardware": {
             "arch": env::consts::ARCH,
             "cpu": cpu_static.model,
             "cpu_cores": format!("{phys} cores / {} threads", cpu_static.logical_cores),
             "memory_total_mb": mem_total_mb,
-            "ram": format!("{}/{} {} {} {}", static_hw.ram_used_slots, static_hw.ram_total_slots, static_hw.ram_ddr, static_hw.ram_brands, static_hw.ram_sizes),
+            "ram": ram_label,
             "disks": disks,
             "network": nics
         },
@@ -935,6 +948,108 @@ pub fn build_inventory_json(
             "remote_access": os_info.remote_summary,
             "agent_version": env!("CARGO_PKG_VERSION"),
             "protocol": 2
+        }
+    })
+}
+
+pub fn build_full_inventory_json(
+    cpu_static: &CpuStaticInfo,
+    static_hw: &StaticHwCache,
+    dyn_sensors: &DynamicSensorCache,
+    os_info: &OsOfficeLicenseCache,
+    mem_total_mb: u64,
+    packages: Vec<Value>,
+) -> Value {
+    let phys = if static_hw.physical_cores > 0 {
+        static_hw.physical_cores
+    } else {
+        cpu_static.logical_cores
+    };
+    let storage_devices: Vec<Value> = static_hw
+        .disks
+        .iter()
+        .map(|d| {
+            json!({
+                "model": d.model,
+                "media_type": d.dtype,
+                "capacity": d.capacity,
+                "health_pct": d.health_pct,
+                "smart_status": d.smart_status,
+                "temp_c": d.temp_c,
+                "poh": d.poh,
+                "read_tb": d.read_tb,
+                "written_tb": d.written_tb,
+            })
+        })
+        .collect();
+    let ram_label = if static_hw.ram_total_slots > 0 {
+        format!(
+            "{}/{} Slot {} | {} | {} MHz | {}",
+            static_hw.ram_used_slots,
+            static_hw.ram_total_slots,
+            static_hw.ram_ddr,
+            static_hw.ram_brands,
+            static_hw.ram_speed,
+            static_hw.ram_sizes
+        )
+    } else {
+        format!("{:.1} GiB", mem_total_mb as f64 / 1024.0)
+    };
+    json!({
+        "hardware": {
+            "arch": env::consts::ARCH,
+            "cpu": cpu_static.model,
+            "cpu_cores": format!("{phys} cores / {} threads", cpu_static.logical_cores),
+            "memory_total_mb": mem_total_mb,
+            "ram": ram_label,
+            "processor": {
+                "model": cpu_static.model,
+                "max_mhz": cpu_static.mhz,
+                "cores": phys,
+                "threads": cpu_static.logical_cores,
+                "architecture": env::consts::ARCH,
+            },
+            "memory": {
+                "total_mb": mem_total_mb,
+                "used_slots": static_hw.ram_used_slots,
+                "total_slots": static_hw.ram_total_slots,
+                "ddr": static_hw.ram_ddr,
+                "brands": static_hw.ram_brands,
+                "speed_mhz": static_hw.ram_speed,
+                "modules": static_hw.ram_modules,
+            },
+            "system": {
+                "manufacturer": static_hw.sys_manufacturer,
+                "model": static_hw.sys_model,
+                "serial": static_hw.sys_serial,
+            },
+            "bios": {
+                "vendor": static_hw.bios_vendor,
+                "version": static_hw.bios_version,
+                "serial": static_hw.sys_serial,
+            },
+            "gpu": static_hw.gpu_list,
+            "storage_devices": storage_devices,
+            "network_adapters": dyn_sensors.nics,
+            "battery": {
+                "present": static_hw.battery_present,
+                "name": static_hw.battery_name,
+                "design_wh": static_hw.battery_design_wh,
+                "full_wh": static_hw.battery_full_wh,
+                "cycle_count": static_hw.battery_cycle_count,
+            }
+        },
+        "software": {
+            "os": os_info.os_product,
+            "version": os_info.os_version,
+            "build": os_info.os_build,
+            "arch": os_info.os_arch,
+            "license": os_info.os_license,
+            "office": os_info.office_summary,
+            "remote_access": os_info.remote_summary,
+            "agent_version": env!("CARGO_PKG_VERSION"),
+            "protocol": 2,
+            "packages": packages,
         }
     })
 }

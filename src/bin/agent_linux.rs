@@ -149,6 +149,9 @@ fn unit_status(name: &str) -> Option<f64> {
         _ => None,
     }
 }
+pub(super) fn full_inventory_json(_site: &str, _host: &str) -> Option<serde_json::Value> {
+    None
+}
 pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
     let seconds = fs::read_to_string("/proc/uptime")
         .ok()

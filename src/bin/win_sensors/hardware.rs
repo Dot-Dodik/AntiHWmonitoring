@@ -24,6 +24,21 @@ pub struct CpuStaticInfo {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RamModuleItem {
+    pub size: String,
+    pub brand: String,
+    pub speed_mhz: u64,
+    pub ddr: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GpuInvItem {
+    pub name: String,
+    pub driver_version: String,
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StaticHwCache {
     pub physical_cores: u32,
     pub ram_used_slots: usize,
@@ -35,6 +50,24 @@ pub struct StaticHwCache {
     pub battery_present: bool,
     pub battery_design_wh: f64,
     pub battery_full_wh: f64,
+    #[serde(default)]
+    pub battery_name: String,
+    #[serde(default)]
+    pub battery_cycle_count: u32,
+    #[serde(default)]
+    pub sys_manufacturer: String,
+    #[serde(default)]
+    pub sys_model: String,
+    #[serde(default)]
+    pub sys_serial: String,
+    #[serde(default)]
+    pub bios_vendor: String,
+    #[serde(default)]
+    pub bios_version: String,
+    #[serde(default)]
+    pub gpu_list: Vec<GpuInvItem>,
+    #[serde(default)]
+    pub ram_modules: Vec<RamModuleItem>,
     pub disks: Vec<DiskHealthItem>,
 }
 
@@ -104,16 +137,78 @@ pub fn read_cpu_static_info() -> CpuStaticInfo {
 }
 
 pub fn load_or_probe_static_hw() -> StaticHwCache {
-    if let Some(raw) = read_fresh_cache("win_static_hw_v1.dat", 14_400) {
+    if let Some(raw) = read_fresh_cache("win_static_hw_v2.dat", 14_400) {
+        if let Ok(parsed) = serde_json::from_str::<StaticHwCache>(&raw) {
+            let complete = parsed.ram_total_slots > 0
+                && (!parsed.battery_present || parsed.battery_design_wh > 0.0);
+            if complete {
+                return parsed;
+            }
+        }
+    }
+    if let Some(raw) = read_fresh_cache("win_static_hw_v2.dat", 60) {
         if let Ok(parsed) = serde_json::from_str::<StaticHwCache>(&raw) {
             return parsed;
         }
     }
     let fresh = probe_static_hw();
     if let Ok(raw) = serde_json::to_string(&fresh) {
-        write_cache("win_static_hw_v1.dat", &raw);
+        write_cache("win_static_hw_v2.dat", &raw);
     }
     fresh
+}
+
+pub fn load_or_probe_installed_packages() -> Vec<Value> {
+    if let Some(raw) = read_fresh_cache("win_sw_pkgs_v1.dat", 14_400) {
+        if let Ok(pkgs) = serde_json::from_str::<Vec<Value>>(&raw) {
+            if !pkgs.is_empty() {
+                return pkgs;
+            }
+        }
+    }
+    let script = r#"
+$paths = @(
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$items = @(Get-ItemProperty $paths -EA SilentlyContinue | Where-Object { $_.DisplayName -and $_.DisplayName.Trim().Length -gt 0 } | ForEach-Object {
+  [PSCustomObject]@{
+    name = ([string]$_.DisplayName).Trim()
+    version = ([string]$_.DisplayVersion).Trim()
+    publisher = ([string]$_.Publisher).Trim()
+    install_date = ([string]$_.InstallDate).Trim()
+    size_kb = if ($null -ne $_.EstimatedSize) { [uint64]$_.EstimatedSize } else { 0 }
+    path = ([string]$_.InstallLocation).Trim()
+    language = if ($null -ne $_.Language) { [string]$_.Language } else { "" }
+  }
+} | Sort-Object name, version -Unique | Select-Object -First 300)
+$items | ConvertTo-Json -Compress -Depth 2
+"#;
+    let Some(raw) = run_command_timeout(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ],
+        Duration::from_secs(12),
+    ) else {
+        return Vec::new();
+    };
+    let pkgs = match serde_json::from_str::<Value>(raw.trim()) {
+        Ok(Value::Array(arr)) => arr,
+        Ok(obj @ Value::Object(_)) => vec![obj],
+        _ => Vec::new(),
+    };
+    if !pkgs.is_empty() {
+        if let Ok(json) = serde_json::to_string(&pkgs) {
+            write_cache("win_sw_pkgs_v1.dat", &json);
+        }
+    }
+    pkgs
 }
 
 pub fn load_or_probe_dynamic_sensors() -> DynamicSensorCache {
@@ -280,12 +375,14 @@ $mems = @(Get-CimInstance Win32_PhysicalMemory -EA SilentlyContinue | ForEach-Ob
   $spd = if ($_.ConfiguredClockSpeed -gt 0) { [int]$_.ConfiguredClockSpeed } elseif ($_.Speed -gt 0) { [int]$_.Speed } else { 0 }
   [PSCustomObject]@{ sz = $sz; mfg = [string]$_.Manufacturer; spd = $spd; mtyp = [int]$_.SMBIOSMemoryType }
 })
-$hasBat = $false; $batDesign = 0.0; $batFull = 0.0
+$hasBat = $false; $batDesign = 0.0; $batFull = 0.0; $batName = ""; $batCycles = 0
 try {
   $b = Get-CimInstance Win32_Battery -EA SilentlyContinue | Select-Object -First 1
   if ($b) {
     $hasBat = $true
+    $batName = [string]$b.Name
     if ($b.DesignCapacity) { $batDesign = [double]$b.DesignCapacity / 1000.0 }
+    if ($b.FullChargeCapacity) { $batFull = [double]$b.FullChargeCapacity / 1000.0 }
   }
   $s = Get-CimInstance -Namespace root\WMI -ClassName BatteryStaticData -EA SilentlyContinue | Select-Object -First 1
   if ($s -and $s.DesignedCapacity) { $batDesign = [double]$s.DesignedCapacity / 1000.0; $hasBat = $true }
@@ -298,6 +395,8 @@ try {
       [xml]$doc = Get-Content $xmlPath -EA SilentlyContinue
       $bn = $doc.BatteryReport.Batteries.Battery | Select-Object -First 1
       if ($bn) {
+        if (-not $batName -and $bn.Id) { $batName = [string]$bn.Id }
+        if ($bn.CycleCount) { $batCycles = [int]$bn.CycleCount }
         if ($batDesign -le 0 -and $bn.DesignCapacity) { $batDesign = [double]$bn.DesignCapacity / 1000.0 }
         if ($batFull -le 0 -and $bn.FullChargeCapacity) { $batFull = [double]$bn.FullChargeCapacity / 1000.0 }
       }
@@ -305,6 +404,11 @@ try {
     }
   }
 } catch {}
+$cs = Get-CimInstance Win32_ComputerSystem -EA SilentlyContinue | Select-Object -First 1
+$bios = Get-CimInstance Win32_BIOS -EA SilentlyContinue | Select-Object -First 1
+$gpus = @(Get-CimInstance Win32_VideoController -EA SilentlyContinue | ForEach-Object {
+  [PSCustomObject]@{ name = [string]$_.Name; drv = [string]$_.DriverVersion; ram = if ($_.AdapterRAM) { [uint64]$_.AdapterRAM } else { 0 } }
+})
 $disks = @(Get-PhysicalDisk -EA SilentlyContinue | Where-Object { $_.FriendlyName -notmatch 'Virtual|Msft' } | ForEach-Object {
   $rel = $_ | Get-StorageReliabilityCounter -EA SilentlyContinue
   [PSCustomObject]@{
@@ -319,6 +423,13 @@ $disks = @(Get-PhysicalDisk -EA SilentlyContinue | Where-Object { $_.FriendlyNam
 [PSCustomObject]@{
   cores = [int]$cores; slots = $t17; mems = $mems;
   bat_has = $hasBat; bat_des = [math]::Round($batDesign, 2); bat_full = [math]::Round($batFull, 2);
+  bat_name = $batName; bat_cyc = $batCycles;
+  sys_mfg = if ($cs) { [string]$cs.Manufacturer } else { "" };
+  sys_model = if ($cs) { [string]$cs.Model } else { "" };
+  sys_serial = if ($bios) { [string]$bios.SerialNumber } else { "" };
+  bios_vendor = if ($bios) { [string]$bios.Manufacturer } else { "" };
+  bios_ver = if ($bios) { [string]$bios.SMBIOSBIOSVersion } else { "" };
+  gpus = $gpus;
   disks = $disks
 } | ConvertTo-Json -Compress -Depth 4
 "#;
@@ -333,13 +444,68 @@ $disks = @(Get-PhysicalDisk -EA SilentlyContinue | Where-Object { $_.FriendlyNam
             "-Command",
             script,
         ],
-        Duration::from_secs(6),
+        Duration::from_secs(18),
     ) {
         if let Ok(v) = serde_json::from_str::<Value>(raw.trim()) {
             out.physical_cores = v.get("cores").and_then(Value::as_u64).unwrap_or(0) as u32;
             out.battery_present = v.get("bat_has").and_then(Value::as_bool).unwrap_or(false);
             out.battery_design_wh = v.get("bat_des").and_then(Value::as_f64).unwrap_or(0.0);
             out.battery_full_wh = v.get("bat_full").and_then(Value::as_f64).unwrap_or(0.0);
+            out.battery_name = v
+                .get("bat_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.battery_cycle_count = v.get("bat_cyc").and_then(Value::as_u64).unwrap_or(0) as u32;
+            out.sys_manufacturer = v
+                .get("sys_mfg")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.sys_model = v
+                .get("sys_model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.sys_serial = v
+                .get("sys_serial")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.bios_vendor = v
+                .get("bios_vendor")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.bios_version = v
+                .get("bios_ver")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if let Some(arr) = v.get("gpus").and_then(Value::as_array) {
+                out.gpu_list = arr
+                    .iter()
+                    .filter_map(|g| {
+                        let name = g.get("name")?.as_str()?.trim().to_string();
+                        (!name.is_empty()).then(|| GpuInvItem {
+                            name,
+                            driver_version: g
+                                .get("drv")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string(),
+                            memory_bytes: g.get("ram").and_then(Value::as_u64).unwrap_or(0),
+                        })
+                    })
+                    .collect();
+            }
             populate_ram_summary(&v, &mut out);
             out.disks = parse_ps_disks(v.get("disks"));
         }
@@ -421,7 +587,7 @@ fn populate_ram_summary(v: &Value, out: &mut StaticHwCache) {
         let mfg = d.get("mfg").and_then(Value::as_str).unwrap_or("");
         let brand = map_jedec_ram_brand(mfg);
         if !brands.contains(&brand) && brand != "Unknown" {
-            brands.push(brand);
+            brands.push(brand.clone());
         }
         let spd = d.get("spd").and_then(Value::as_u64).unwrap_or(0);
         if spd > 0 {
@@ -434,6 +600,21 @@ fn populate_ram_summary(v: &Value, out: &mut StaticHwCache) {
         if !sz.is_empty() {
             sizes.push(sz.to_string());
         }
+        let ddr_item = match mtyp {
+            20 => "DDR",
+            21 => "DDR2",
+            24 => "DDR3",
+            26 => "DDR4",
+            27..=30 => "LPDDR",
+            34 | 35 => "DDR5",
+            _ => "RAM",
+        };
+        out.ram_modules.push(RamModuleItem {
+            size: sz.to_string(),
+            brand,
+            speed_mhz: spd,
+            ddr: ddr_item.to_string(),
+        });
     }
     out.ram_ddr = if ddr.is_empty() { "RAM".into() } else { ddr };
     out.ram_brands = if brands.is_empty() {
@@ -949,15 +1130,11 @@ pub fn build_hardware_metrics(
         }
         out.push(Metric {
             id: "FAN_Health".into(),
-            unit: if dyn_sensors.cpu_temp_c.is_some() {
-                Unit::Celsius
-            } else {
-                Unit::Percent
-            },
-            value: dyn_sensors.cpu_temp_c.map(|t| t as f64),
-            limits: dyn_sensors.cpu_temp_c.map(|_| Limits {
-                warn: 75.0,
-                crit: 85.0,
+            unit: Unit::Rpm,
+            value: Some(rpm as f64),
+            limits: Some(Limits {
+                warn: 5500.0,
+                crit: 6000.0,
             }),
             summary: Some(clean_text(
                 &format!(
@@ -965,7 +1142,7 @@ pub fn build_hardware_metrics(
                 ),
                 300,
             )),
-            perfdata: Some(format!("fan_speed={rpm};5500;6000;0;6500{temp_perf}")),
+            perfdata: Some(format!("fan_speed={rpm}rpm;5500;6000;0;6500{temp_perf}")),
             state_override: Some(fan_state.to_string()),
         });
     } else {
@@ -1023,49 +1200,82 @@ pub fn build_hardware_metrics(
         } else {
             "discharging"
         };
-        let mut health = if static_hw.battery_design_wh > 0.0 && static_hw.battery_full_wh > 0.0 {
-            ((static_hw.battery_full_wh / static_hw.battery_design_wh) * 100.0).round() as i64
-        } else {
-            100
-        }
-        .clamp(0, 100);
-        let mut full_wh = static_hw.battery_full_wh;
         let stuck_dead = level == 0 || (level <= 5 && ac_online && !charging);
-        let remark = if stuck_dead {
-            health = 0;
-            full_wh = 0.0;
-            " | Remark: Battery Drop/Dead (AC Only)"
+        let cycle_extra = if static_hw.battery_cycle_count > 0 {
+            format!(" | Cycles: {}", static_hw.battery_cycle_count)
         } else {
-            ""
+            String::new()
         };
-        let st = if health <= 39 {
-            "CRIT"
-        } else if health <= 59 {
-            "WARN"
+        if stuck_dead {
+            out.push(Metric {
+                id: "Health_Battery".into(),
+                unit: Unit::Percent,
+                value: Some(0.0),
+                limits: Some(Limits {
+                    warn: 59.0,
+                    crit: 39.0,
+                }),
+                summary: Some(clean_text(
+                    &format!(
+                        "Status Battery: {} | Design: {:.1} Wh | Current: 0.0 Wh | Health: 0% | Level: {}%{} | Remark: Battery Drop/Dead (AC Only)",
+                        st_text, static_hw.battery_design_wh, level, cycle_extra
+                    ),
+                    360,
+                )),
+                perfdata: Some(format!(
+                    "health=0%;59;39|level={level}%|design_wh={:.1}|full_wh=0.0",
+                    static_hw.battery_design_wh
+                )),
+                state_override: Some("CRIT".to_string()),
+            });
+        } else if static_hw.battery_design_wh > 0.0 && static_hw.battery_full_wh > 0.0 {
+            let health = ((static_hw.battery_full_wh / static_hw.battery_design_wh) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as i64;
+            let st = if health <= 39 {
+                "CRIT"
+            } else if health <= 59 {
+                "WARN"
+            } else {
+                "OK"
+            };
+            out.push(Metric {
+                id: "Health_Battery".into(),
+                unit: Unit::Percent,
+                value: Some(health as f64),
+                limits: Some(Limits {
+                    warn: 59.0,
+                    crit: 39.0,
+                }),
+                summary: Some(clean_text(
+                    &format!(
+                        "Status Battery: {} | Design: {:.1} Wh | Current: {:.1} Wh | Health: {}% | Level: {}%{}",
+                        st_text, static_hw.battery_design_wh, static_hw.battery_full_wh, health, level, cycle_extra
+                    ),
+                    360,
+                )),
+                perfdata: Some(format!(
+                    "health={health}%;59;39|level={level}%|design_wh={:.1}|full_wh={:.1}",
+                    static_hw.battery_design_wh, static_hw.battery_full_wh
+                )),
+                state_override: Some(st.to_string()),
+            });
         } else {
-            "OK"
-        };
-        out.push(Metric {
-            id: "Health_Battery".into(),
-            unit: Unit::Percent,
-            value: Some(health as f64),
-            limits: Some(Limits {
-                warn: 59.0,
-                crit: 39.0,
-            }),
-            summary: Some(clean_text(
-                &format!(
-                    "Status Battery: {} | Design: {:.1} Wh | Current: {:.1} Wh | Health: {}% | Level: {}%{}",
-                    st_text, static_hw.battery_design_wh, full_wh, health, level, remark
-                ),
-                360,
-            )),
-            perfdata: Some(format!(
-                "health={health}%;59;39|level={level}%|design_wh={:.1}|full_wh={full_wh:.1}",
-                static_hw.battery_design_wh
-            )),
-            state_override: Some(st.to_string()),
-        });
+            out.push(Metric {
+                id: "Health_Battery".into(),
+                unit: Unit::Percent,
+                value: None,
+                limits: None,
+                summary: Some(clean_text(
+                    &format!(
+                        "Status Battery: {st_text} | Level: {level}% | Kapasitas desain tidak terbaca (cek driver/ACPI){cycle_extra}"
+                    ),
+                    360,
+                )),
+                perfdata: Some(format!("level={level}%")),
+                state_override: Some("OK".to_string()),
+            });
+        }
     } else {
         out.push(Metric {
             id: "Health_Battery".into(),

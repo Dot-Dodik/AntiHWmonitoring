@@ -306,17 +306,61 @@ fn main() -> Result<()> {
     run_agent_loop()
 }
 
+fn send_inventory(addr: &str, key: &str, body: &str) {
+    use std::net::ToSocketAddrs;
+    let Ok(addrs) = addr.to_socket_addrs() else {
+        return;
+    };
+    let mut stream = None;
+    for dest in addrs.take(2) {
+        if let Ok(s) = TcpStream::connect_timeout(&dest, Duration::from_secs(4)) {
+            stream = Some(s);
+            break;
+        }
+    }
+    let Some(mut s) = stream else { return };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(8)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(8)));
+    let _ = write!(
+        s,
+        "POST /api/inventory HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut response = String::new();
+    let _ = s.take(1024).read_to_string(&mut response);
+}
+
 fn push_loop(
     addr: String,
     key: String,
     interval: u64,
     buffer: Option<buffer::Buffer>,
 ) -> Result<()> {
+    let mut last_inv_sent: Option<std::time::Instant> = None;
     while !STOP_REQUESTED.load(Ordering::Relaxed) {
         let res = (|| -> Result<()> {
-            let body = serde_json::to_string(&encode(collect()?)?)?;
+            let report = collect()?;
+            let site = report.site.clone();
+            let host = report.host.clone();
+            let body = serde_json::to_string(&encode(report)?)?;
+            let is_once = env::args().any(|v| v == "--once");
             let Some(q) = &buffer else {
-                return send(&addr, &key, &body, None, false);
+                send(&addr, &key, &body, None, false)?;
+                if !is_once
+                    && last_inv_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(14_400))
+                {
+                    if let Some(inv_body) = platform::full_inventory_json(&site, &host) {
+                        if let Ok(inv_str) = serde_json::to_string(&inv_body) {
+                            if inv_str.len() <= 250_000 {
+                                send_inventory(&addr, &key, &inv_str);
+                            }
+                            last_inv_sent = Some(std::time::Instant::now());
+                        }
+                    } else {
+                        last_inv_sent = Some(std::time::Instant::now());
+                    }
+                }
+                return Ok(());
             };
             let ms = buffer::now()?;
             if let Err(e) = send(&addr, &key, &body, Some(ms), false) {
@@ -329,6 +373,19 @@ fn push_loop(
                     }
                 }
                 return Err(e);
+            }
+            if !is_once && last_inv_sent.is_none_or(|t| t.elapsed() >= Duration::from_secs(14_400))
+            {
+                if let Some(inv_body) = platform::full_inventory_json(&site, &host) {
+                    if let Ok(inv_str) = serde_json::to_string(&inv_body) {
+                        if inv_str.len() <= 250_000 {
+                            send_inventory(&addr, &key, &inv_str);
+                        }
+                        last_inv_sent = Some(std::time::Instant::now());
+                    }
+                } else {
+                    last_inv_sent = Some(std::time::Instant::now());
+                }
             }
             q.drain(
                 |stamp, data| match send(&addr, &key, data, Some(stamp), true) {

@@ -22,14 +22,14 @@ use windows_sys::Win32::{
 mod win_sensors;
 
 use win_sensors::hardware::{
-    build_hardware_metrics, load_or_probe_dynamic_sensors, load_or_probe_static_hw,
-    probe_dynamic_sensors, probe_static_hw, read_cpu_static_info, DynamicSensorCache,
-    StaticHwCache,
+    build_hardware_metrics, load_or_probe_dynamic_sensors, load_or_probe_installed_packages,
+    load_or_probe_static_hw, probe_dynamic_sensors, probe_static_hw, read_cpu_static_info,
+    DynamicSensorCache, StaticHwCache,
 };
 use win_sensors::system_net::{
-    build_inventory_json, build_system_and_net_metrics, load_or_probe_os_office,
-    load_or_probe_ping, probe_os_office_remote, probe_ping_now, OsOfficeLicenseCache,
-    PingCacheSnapshot,
+    build_full_inventory_json, build_inventory_json, build_system_and_net_metrics,
+    load_or_probe_os_office, load_or_probe_ping, probe_os_office_remote, probe_ping_now,
+    OsOfficeLicenseCache, PingCacheSnapshot,
 };
 use win_sensors::{clean_text, enforce_snapshot_budget, now_unix_secs, push_unique_metric, wide};
 
@@ -537,6 +537,41 @@ pub(super) fn enrich(s: &mut Snapshot) -> Result<()> {
 
     enforce_snapshot_budget(s);
     Ok(())
+}
+
+pub fn full_inventory_json(site: &str, host: &str) -> Option<serde_json::Value> {
+    if env::var("AGENT_INVENTORY").as_deref() == Ok("0") {
+        return None;
+    }
+    let cpu_static = read_cpu_static_info();
+    let static_hw = load_or_probe_static_hw();
+    let dyn_sensors = load_or_probe_dynamic_sensors();
+    let os_info = load_or_probe_os_office();
+    let packages = load_or_probe_installed_packages();
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: MEMORYSTATUSEX is properly initialized with dwLength.
+    let mem_ok = unsafe { GlobalMemoryStatusEx(&mut mem) != 0 };
+    let mem_mb = if mem_ok {
+        mem.ullTotalPhys / (1024 * 1024)
+    } else {
+        0
+    };
+    let inv = build_full_inventory_json(
+        &cpu_static,
+        &static_hw,
+        &dyn_sensors,
+        &os_info,
+        mem_mb,
+        packages,
+    );
+    Some(serde_json::json!({
+        "site": site,
+        "host": host,
+        "inventory": inv
+    }))
 }
 
 #[cfg(test)]
