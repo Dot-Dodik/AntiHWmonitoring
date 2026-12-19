@@ -2703,7 +2703,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         }
       }
       function openHostDialog(html) { $("content").innerHTML = html + '<p role="alert" class="err" id="hostError"></p>'; if (!$("modal").open) $("modal").showModal(); }
-      function editHost(h = { site: "", host: "", alias: "", mode: "pull", status: "enabled", parent_host: "", agent_type: "cmk", pull_address: "" }) {
+      function editHost(h = { site: "", host: "", alias: "", mode: "push", status: "enabled", parent_host: "", agent_type: "cmk", pull_address: "" }) {
         openHostDialog(`<h2>${h.id ? "Edit host" : "Add host"}</h2>
  <form id="hostForm">
  <div class="hostFields"><label>Site<input id="siteName" required maxlength="100" pattern="[A-Za-z0-9._\\x2d]+" placeholder="KEDIRI"></label>
@@ -2735,7 +2735,7 @@ sh scripts/auto-update.sh --install-cron</pre>`;
         $("siteName").readOnly = $("hostName").readOnly = !!h.id;
         $("alias").value = h.alias || "";
         $("parentHost").value = h.parent_host || "";
-        $("mode").value = h.mode || "pull";
+        $("mode").value = h.mode || "push";
         $("managedStatus").value = h.status || "enabled";
         $("agentType").value = h.agent_type || "cmk";
         $("pullAddress").value = h.pull_address || "";
