@@ -207,6 +207,9 @@ mod win32 {
     const ID_EDIT_HOST: isize = 104;
     const ID_BTN_SAVE: isize = 201;
     const ID_BTN_CLOSE: isize = 202;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION: u32 = 20;
+    const SW_SHOWNORMAL: i32 = 1;
 
     #[repr(C)]
     struct ServiceStatus {
@@ -266,11 +269,37 @@ mod win32 {
             h_service_status: Handle,
             lp_service_status: *const ServiceStatus,
         ) -> i32;
+        fn OpenProcessToken(
+            process_handle: Handle,
+            desired_access: u32,
+            token_handle: *mut Handle,
+        ) -> i32;
+        fn GetTokenInformation(
+            token_handle: Handle,
+            token_information_class: u32,
+            token_information: *mut c_void,
+            token_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
     }
 
     #[link(name = "kernel32")]
     extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> Hinstance;
+        fn GetCurrentProcess() -> Handle;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: Hwnd,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
     }
 
     #[link(name = "gdi32")]
@@ -550,7 +579,7 @@ mod win32 {
                 add_ctrl(
                     hwnd,
                     "BUTTON",
-                    "Simpan & Jalankan Service",
+                    "Simpan && Jalankan Service",
                     WS_TABSTOP | BS_DEFPUSHBUTTON,
                     (16, 198, 210, 32),
                     ID_BTN_SAVE,
@@ -583,7 +612,17 @@ mod win32 {
                         return 0;
                     }
                     if let Err(e) = save_config(&srv, &tok, &site, &host, "15") {
-                        let msg = wide(&format!("Gagal menyimpan konfigurasi: {e}"));
+                        let detail = format!("{e}");
+                        let text = if detail.contains("os error 5")
+                            || detail.to_ascii_lowercase().contains("access is denied")
+                        {
+                            format!(
+                                "Gagal menyimpan konfigurasi: memerlukan hak akses Administrator (Run as administrator).\n\nDetail: {detail}"
+                            )
+                        } else {
+                            format!("Gagal menyimpan konfigurasi: {detail}")
+                        };
+                        let msg = wide(&text);
                         MessageBoxW(hwnd, msg.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
                         return 0;
                     }
@@ -614,9 +653,57 @@ mod win32 {
         }
     }
 
+    unsafe fn is_process_elevated() -> bool {
+        let mut token: Handle = ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevated: u32 = 0;
+        let mut ret_len: u32 = 0;
+        let ok = GetTokenInformation(
+            token,
+            TOKEN_ELEVATION,
+            (&mut elevated as *mut u32).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+            &mut ret_len,
+        );
+        let _ = CloseHandle(token);
+        ok != 0 && elevated != 0
+    }
+
     pub fn run_setup_gui() -> std::result::Result<(), Box<dyn std::error::Error>> {
-        // SAFETY: Registers a standard Win32 window class and runs a modal message loop on the main thread.
+        // SAFETY: Queries process elevation token, re-launches with UAC "runas" if needed,
+        // and registers a standard Win32 window class with a modal message loop.
         unsafe {
+            let skip_elevate = env::args().any(|a| a == "--no-elevate");
+            if !is_process_elevated() && !skip_elevate {
+                let exe = env::current_exe()?;
+                let exe_w = wide(&exe.to_string_lossy());
+                let verb = wide("runas");
+                let params = wide("setup-gui --no-elevate");
+                let rc = ShellExecuteW(
+                    ptr::null_mut(),
+                    verb.as_ptr(),
+                    exe_w.as_ptr(),
+                    params.as_ptr(),
+                    ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+                if rc > 32 {
+                    return Ok(());
+                }
+                let title = wide("AntiHWmonitoring Agent");
+                let msg = wide(
+                    "Konfigurasi memerlukan hak akses Administrator.\nKlik kanan 'AntiHWmonitoring Agent Setup' lalu pilih 'Run as administrator'.",
+                );
+                MessageBoxW(
+                    ptr::null_mut(),
+                    msg.as_ptr(),
+                    title.as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
+                return Ok(());
+            }
             let h_inst = GetModuleHandleW(ptr::null());
             let cls_name = wide("AntiHWmonitoringSetupClass");
             let wnd_title = wide("AntiHWmonitoring Agent v0.3.1 - Konfigurasi");
